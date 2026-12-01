@@ -12,15 +12,18 @@ waiting on the maintainer.
   pull-first transport (ADR-0005), internal first with kill criteria (ADR-0007),
   the log is truth and SQLite is a disposable view (ADR-0008), Rust core with a
   second reader later (ADR-0009), any owned device can be a blind store (ADR-0010).
-- **Not yet written:** ADR-0006 (which audited crypto crates). It is the first
-  output of M0.
-- **Built and tested:** six crates, about 1,600 lines of source. `kibiina-core`
-  (types, roles, ids, errors, traits), `kibiina-store` (the `Store` trait and an
+- **Written since:** ADR-0006 (crypto crates), ADR-0011 (open source). ADR-0003
+  is decided for M1 by default because the spike was not run (G-015).
+- **Built and tested:** seven crates. `kibiina-core` (types, roles, ids, errors,
+  traits, plus the M1 log core: strict CBOR, codec, seal and open, ingest checks,
+  forks, clock, replay), `kibiina-crypto` (the only crate with crypto
+  dependencies), `kibiina-sim` (seeded faults, a `World` of devices, scenarios
+  S01 to S04, S06 to S08, S10, S11, S13, S37, S38 and a soak), `kibiina-store` (the `Store` trait and an
   in-memory store), `kibiina-sync` (segment names, the `BlindStore` trait, a folder
   store), `kibiina-backup` (the health rule and phrase strength), `kibiina-sim`
   (seeded faults, scenario list), `kibiina-cli` (named commands, none implemented).
-- **Not built:** every cryptographic operation, membership, persistence, recovery,
-  the browser build. Nothing past the scaffold exists.
+- **Not built:** membership and roles (M2), persistence, folder sync, bundles and
+  the CLI (M3), recovery and health (M4), the browser build (M5).
 - **Plan:** `docs/BUILD_PLAN.md`. Critical path M0, M1, M2, M3, M5, then the farm
   pilot. M4 (tested restore) must land before anyone is told their data is safe.
 - **The picture:** `docs/map/implementation-map.html` is a single page with the
@@ -29,7 +32,12 @@ waiting on the maintainer.
 
 ## Your first session
 
-Work through `docs/briefs/BRIEF-01-foundations-and-log-core.md`.
+M1 is built (see `docs/BUILD_PLAN.md`). Next is `docs/briefs/BRIEF-02-membership-persistence-recovery.md`
+(M2). The leftovers of BRIEF-01 are: the real spike and the iPad WebAssembly run
+(G-015), `cargo audit` and `cargo deny` in CI (G-020), and Part 2, which is a
+maintainer job.
+
+Original brief: `docs/briefs/BRIEF-01-foundations-and-log-core.md`.
 
 1. **Part 1, confirm the scaffold.** Run `./scripts/check.sh`. It must be green on
    a fresh clone. Fix anything that differs.

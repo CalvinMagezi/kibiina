@@ -217,6 +217,16 @@ impl Log {
         self.payloads.get(id).map(Vec::as_slice)
     }
 
+    /// Authors we hold entries from.
+    pub fn authors(&self) -> impl Iterator<Item = &DeviceId> {
+        self.chains.keys()
+    }
+
+    /// One author's entries in seq order, with no gaps.
+    pub fn chain(&self, author: &DeviceId) -> &[Entry] {
+        self.chains.get(author).map_or(&[], Vec::as_slice)
+    }
+
     /// Highest contiguous seq held for an author. Zero if none.
     pub fn head_seq(&self, author: &DeviceId) -> u64 {
         self.chains.get(author).map_or(0, |c| c.len() as u64)

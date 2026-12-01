@@ -12,5 +12,8 @@ publish.workspace = true
 kibiina-core = { path = "../kibiina-core" }
 kibiina-store = { path = "../kibiina-store" }
 
+[dev-dependencies]
+kibiina-crypto = { path = "../kibiina-crypto" }
+
 [lints]
 workspace = true

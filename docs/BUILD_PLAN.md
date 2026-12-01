@@ -10,7 +10,7 @@ first three are in `docs/briefs/`.
 | Milestone | Name | State |
 |-----------|------|-------|
 | M0 | Foundations and spike | partly done: ADR-0006 written, SECURITY.md and CI done, personal-data guard added; spike and probe canary still open (G-015, Lab 0) |
-| M1 | Log core | built except the simulator scenarios (S01 to S57 subset) and the iPad run: codec, seal and open, seven ingest checks, forks, clock, replay, state hash, vectors V001 to V020 with a second reader, S47 measured |
+| M1 | Log core | built except S57 and the iPad run of the core as WebAssembly: codec, seal and open, seven ingest checks, forks, clock, replay, state hash, vectors V001 to V020 with a second reader, S47 measured |
 | M2 | Circle and membership | not started |
 | M3 | Persistence, folder sync, blind store, bundles, CLI | not started |
 | M4 | Recovery and health | not started |
@@ -80,7 +80,7 @@ Tasks:
 - [x] Deterministic replay order and a state hash over (id, order) for comparison.
 - [x] Vectors V001 to V020 in `conformance/vectors/` (see its README), including negative vectors. V010 moves to M3 with the segment format.
 - [x] Property tests: any shuffle, any duplication, same state (S06, S07). 50 seeds in `kibiina-crypto/tests/ingest.rs`.
-- [ ] Sim scenarios S01 to S04, S06 to S08, S10, S11, S13, S37 to S39, S47, S57 running in `kibiina-sim`.
+- [x] Sim scenarios S01 to S04, S06 to S08, S10, S11, S13, S37, S38 run in `kibiina-sim` (`tests/scenarios.rs`), S39 and S47 as unit tests, plus a 50-seed soak under the full fault mix. S57 (`cargo audit`, `cargo deny`) is not wired yet: CI step still to add.
 - [x] Measure entry overhead; change the format now if S47 fails. It failed at 289, the format changed, now 244 (`docs/measurements.md`).
 
 Gate: quick set green; vectors committed and reproduced by a second

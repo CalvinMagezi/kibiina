@@ -42,6 +42,7 @@ first session does not rediscover them.
 | G-017 | The second reader cannot open XChaCha20-Poly1305, so check 7 (open) is checked by Rust tests only. We will not write a cipher to fix this | low | accepted | ADR-0006 |
 | G-018 | `Log::get` and the pending scan walk every chain. Fine for tests, too slow for a real farm history. Index by id when the persistent store lands in M3 | low | open | `kibiina-core::log` |
 | G-019 | A pending entry (key missing) is stored in the chain before its payload opens. If its key later arrives but the payload does not open, the entry stays pending forever and the author's later entries pile up behind it. Needs a rule in M2 (hold, or mark bad and report) | medium | open | spec 03 check 7 |
+| G-020 | S57 is not wired: no `cargo audit` or `cargo deny` step in CI yet, and the pinned crypto crates have not been checked against advisories in CI | medium | open | ADR-0006, `.github/workflows/check.yml` |
 
 ## Template
 

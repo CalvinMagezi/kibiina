@@ -38,6 +38,26 @@ pub enum Error {
     NotImplemented(&'static str),
 }
 
+impl Error {
+    /// A short stable name for reports and test vectors.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Error::BadEncoding(_) => "BadEncoding",
+            Error::UnknownVersion(_) => "UnknownVersion",
+            Error::WrongCircle => "WrongCircle",
+            Error::BadId => "BadId",
+            Error::BadSignature => "BadSignature",
+            Error::NonContiguous { .. } => "NonContiguous",
+            Error::BadChain { .. } => "BadChain",
+            Error::Fork { .. } => "Fork",
+            Error::AuthorQuarantined { .. } => "AuthorQuarantined",
+            Error::NotPermitted => "NotPermitted",
+            Error::OpenFailed => "OpenFailed",
+            Error::NotImplemented(_) => "NotImplemented",
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

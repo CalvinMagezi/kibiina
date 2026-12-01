@@ -231,6 +231,7 @@ name = "kibiina-sim"
 version = "0.0.0"
 dependencies = [
  "kibiina-core",
+ "kibiina-crypto",
  "kibiina-store",
 ]
 

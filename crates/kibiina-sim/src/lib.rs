@@ -8,6 +8,10 @@
 //! which is read straight from `docs/TEST_PLAN.md` so the plan and the code
 //! cannot drift apart.
 
+pub mod world;
+
+pub use world::{Report, SimDevice, World};
+
 /// Small seeded generator (xorshift64*). Not for cryptography. Same seed,
 /// same sequence, on every machine.
 #[derive(Debug, Clone)]
