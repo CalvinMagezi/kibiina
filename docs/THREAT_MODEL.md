@@ -1,0 +1,92 @@
+# Threat model
+
+Draft v0. Not reviewed by anyone outside. Until it is, the README says
+"experimental" and nobody should store anything they cannot afford to lose or
+leak. Updating this file is part of every milestone that changes what can be
+seen or done.
+
+## Assets
+
+1. **The history**: records written by members. Loss and silent alteration both matter.
+2. **Confidentiality of the history** from anyone outside the circle.
+3. **Members' keys**: device keys, epoch keys, recovery words.
+4. **Availability**: members can read and write when they need to.
+
+## Who we worry about
+
+| Actor | Can | Cannot |
+|-------|-----|--------|
+| Static host operator | Serve different code to some users | Read data at rest elsewhere |
+| Blind store operator or anyone with its credentials | Read names and sizes, delete or withhold segments, serve old ones, add junk | Read or alter entries without detection |
+| Relay operator | Observe who connects and when | Read content |
+| Network observer | See that devices exchange bytes | Read content |
+| Lost or stolen device, unlocked | Read everything the device holds, write as that device until removed | Read entries sealed after removal |
+| Removed member | Keep everything it already read, try to write under old keys | Pass the ingest checks beyond its pin |
+| Careless member | Share the invite, lose a phone, type a wrong word | Do more than their role allows |
+| Malicious member | Write false entries within their role, copy data out | Rewrite others' entries, remove admins unless admin |
+| Someone who learns the words | Impersonate the recovery member and join | Read data without also reaching the store |
+| Someone who can read the store and has a short phrase | Guess the phrase offline | Succeed against a long phrase with a slow derivation |
+
+## Out of scope
+
+A compromised unlocked device, malware on a member's phone, a member who
+photographs the screen, traffic analysis by a state, and coercion. These are
+named so nobody believes the system covers them.
+
+## Threats and answers
+
+| Threat | Answer | Scenario |
+|--------|--------|----------|
+| Entry tampered in transit or at rest | id and signature checks, AEAD with the header as associated data | S10, S11 |
+| Entry moved to another circle | circle id bound into header and encryption | S13 |
+| Old data replayed | idempotent merge, heads never move backward | S12 |
+| Store serves a stale or doctored view | heads from several roads, checkpoints, "quiet member" health | S32, S33 |
+| Store deletes data | every replica holds a full copy and can re-upload | S34 |
+| Fork from a cloned key | detect, keep evidence, quarantine, tell the admin | S27, S30 |
+| Removed device backdates entries | pin recorded at removal | S17, S18 |
+| One bad clock poisons ordering | drift bound, flag, local monotonic clock | S37, S38, S39 |
+| Lost device with data on it | remove and rotate; limited by what it already read | S52 |
+| Words guessed offline | length, slow derivation, optional second factor | Q2, S25 |
+| Phishing look-alike of the app | bundle signing and update pinning, documented install source | HOSTING |
+| Hostile or buggy dependency | minimal dependencies, audit and deny in CI, no `unsafe` | S57 |
+| Parser crash on hostile input | strict decoding, size limits, fuzzing | S56 |
+
+## The weakest point to say out loud
+
+A web app delivered from a free host trusts that host on every first load. If
+the host is compromised, it can serve code that reads decrypted data in the
+page. Mitigations, in order of strength:
+
+1. Install to the home screen and update only on an explicit action.
+2. Sign the bundle with a release key and have the service worker refuse unsigned updates (milestone M5).
+3. Keep the bundle small and build it reproducibly so anyone can check a published hash.
+4. Mirror the bundle on a second host and compare hashes.
+
+None of these protects the very first install. The honest line for users is:
+install from a link you got from a person you trust.
+
+## What each party sees, as a contract
+
+This table is the contract for S55. If the code starts leaking more, either the
+code or this table is wrong.
+
+| Party | Sees |
+|-------|------|
+| Static host | requests for the app's files |
+| Blind store | object names (random-looking tags and hex ranges), sizes, times, connecting addresses |
+| Relay | encrypted frames, device ids of both ends, times, sizes |
+| Another circle's member | nothing |
+
+## Reporting
+
+A `SECURITY.md` with a contact route is written at M0 before the repository is
+public. Until then the repository stays private.
+
+## Data protection
+
+Records about people (workers, customers) are personal data. Uganda's Data
+Protection and Privacy Act, 2019 applies to some of this, including rights to
+correct and to erase. Append-only history sits awkwardly with erasure. The
+tentative answer is a redaction entry that hides a value for readers and a
+rotation that drops old keys for devices that sync again. Get local legal
+advice before storing customer records (Q8). This is not legal advice.

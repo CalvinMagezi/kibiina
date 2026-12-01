@@ -1,0 +1,14 @@
+/target
+**/target
+*.swp
+.DS_Store
+.env
+.env.*
+*.key
+*.secret
+.vault/
+node_modules/
+dist/
+# Local scratch for the spike. Its build output is large; keep it out of git.
+/spike/target
+/spike/**/target

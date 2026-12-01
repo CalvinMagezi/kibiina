@@ -1,0 +1,16 @@
+[package]
+name = "kibiina-sim"
+description = "Circle: deterministic simulator for many devices, bad networks and bad days."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kibiina-core = { path = "../kibiina-core" }
+kibiina-store = { path = "../kibiina-store" }
+
+[lints]
+workspace = true

@@ -1,0 +1,28 @@
+# Vectors to produce in M1
+
+| Id | Purpose | Kind |
+|----|---------|------|
+| V001 | Canonical CBOR of a minimal header | positive |
+| V002 | Header with every field set, including null `prev` and `control_head` | positive |
+| V003 | Entry id from header and ciphertext hash | positive |
+| V004 | Signature over an entry id with a throwaway key | positive |
+| V005 | Seal and open a payload under a throwaway epoch key | positive |
+| V006 | Two entries chained: `prev` equals the first id | positive |
+| V007 | Hybrid clock steps: normal, equal wall time, backward wall time | positive |
+| V008 | Replay order of ten entries from three authors | positive |
+| V009 | State hash of that replay | positive |
+| V010 | Segment envelope for three entries | positive |
+| V011 | Non-canonical encoding of V001 | negative: strict decode |
+| V012 | Unknown format version | negative: strict decode |
+| V013 | Oversize `kind` | negative: strict decode |
+| V014 | Wrong circle id | negative: circle check |
+| V015 | Changed `seq` after signing | negative: id check |
+| V016 | Signature from another key | negative: signature check |
+| V017 | Gap in seq | negative: chain check |
+| V018 | Two entries at the same seq with different ids | negative: fork |
+| V019 | Flipped bit in ciphertext | negative: open |
+| V020 | Header changed but ciphertext kept | negative: associated data |
+
+Later milestones add vectors for membership (M2), segment names and bundles
+(M3), recovery key derivation and the recovery pointer (M4), and checkpoints
+(M4).

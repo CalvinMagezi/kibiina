@@ -1,0 +1,79 @@
+<p align="center"><img src="brand/logo/kibiina-horizontal-color-on-light.svg" alt="kibiina" width="320"></p>
+
+# Kibiina
+
+*Kibiina* is the Luganda word for a group. Encrypted, replicated logs for a small group of devices that belong to the same people. Open source, MIT or Apache-2.0.
+
+> **Experimental. Not reviewed. Do not store anything you cannot afford to lose
+> or leak.** See `docs/THREAT_MODEL.md` for what it does and does not protect.
+
+A group of devices keeps one private history together. Every device can write
+offline. Any device can be lost without losing the history. Whoever hosts the
+app page or stores the backups cannot read any of it. A person who is not
+technical can join and add records.
+
+It is infrastructure for apps, not an app. It exists so small teams, starting
+with a dairy farm and reaching to the systems on a rural estate
+(`docs/ESTATE.md`), can keep their own records safely in a place where data is
+expensive and the connection comes and goes, without renting a server. The
+first consumers decide what gets built first (`docs/adr/0007-internal-first.md`,
+`docs/adr/0011-open-source.md`). There is no hosted service and no support
+promise. Contributions are welcome: see `CONTRIBUTING.md`.
+
+## The idea in one picture
+
+```
+app page (static, holds no data)        free host, any host, a folder
+        |
+   your devices  <------ a blind store (a folder, a share, a bucket) ------>  your other devices
+   each writes its own signed, encrypted log          sees only scrambled bytes
+        |
+   recovery words + a restore test that proves you can get it back
+```
+
+Each app's data lives in its own **circle**: only that circle's devices hold it.
+A dairy farm's devices do not hold a coffee farm's records, and a laptop
+can belong to both without mixing them. The log is the truth and the local
+database is a view rebuilt from it (`docs/adr/0008-log-is-truth-projection-is-a-view.md`).
+
+## Where it stands
+
+| Part | State |
+|------|-------|
+| Spec | draft v0 in `spec/` |
+| Types, merge helpers, folder store, segment names, health rules | built and tested |
+| Signing, sealing, circle membership | next (M1, M2) |
+| Browser build, recovery, the farm pilot | after that (M3 to M5) |
+
+Starting a session: `docs/HANDOVER.md`. The picture of the whole thing: `docs/map/implementation-map.html`. Plan: `docs/BUILD_PLAN.md`. Tests: `docs/TEST_PLAN.md`. Open decisions:
+`docs/OPEN_QUESTIONS.md`. Known gaps: `docs/GAPS.md`.
+
+## Try what exists
+
+```sh
+./scripts/disk-check.sh      # how much room is left
+./scripts/check.sh           # format, lint, tests, docs lint
+cargo run -p kibiina-cli -- help
+```
+
+Nothing in the command line works yet. It lists what will.
+
+## Test where a page can live
+
+`apps/hosting-probe` is a static page that reports what a device and a host can
+do: install to the home screen, keep storage, work offline, run WebAssembly,
+and whether stored data survives for days. Put it on a free host, open it on
+the devices you care about, and read `docs/HOSTING.md`.
+
+## What to do first
+
+Read `CONTRIBUTING.md`, `CLAUDE.md` and `docs/PRODUCT.md`. The most useful thing right now is
+Lab 0 in `docs/LAB.md`: it needs no protocol code and uses the phones and
+laptops you already have. Run the hosting probe, leave the heartbeat script
+running on the old laptop and a spare phone, and send a test file through each
+road you use. Then read `spec/` and `docs/THREAT_MODEL.md` and say what is wrong.
+
+## Licence
+
+Dual licensed under MIT or Apache-2.0, at your option. See `LICENSE-MIT` and
+`LICENSE-APACHE`.

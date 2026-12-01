@@ -1,0 +1,43 @@
+# Open questions
+
+Decisions that need a human, or facts nobody has yet. Each has a default so a
+build session is never blocked: it proceeds on the default, says so, and
+records the answer when it arrives. "Needed by" is the milestone that cannot
+finish without the answer.
+
+Owner: **C** is the maintainer. **B** is the build session.
+
+| # | Question | Owner | Default if unanswered | Needed by |
+|---|----------|-------|-----------------------|-----------|
+| Q1 | Working name. Decided: Kibiina (ADR-0001). A Luganda speaker and a Runyoro speaker should still say it sounds natural. Registry searches are dropped (ADR-0007) | C | use Kibiina in brand and docs | M5 |
+| Q2 | Recovery phrase length. Six words is 66 bits. Eight is 88. Do we also mix in a short passcode as a second factor | C and B | eight words, with a passcode optional | M4 |
+| Q3 | First blind store: a Drive folder (already in use), an object bucket with a free tier, or WebDAV on the home laptop behind a tunnel | C and B | folder store for tests, pick for M5 after measuring from the farm | M5 |
+| Q4 | Adopt p2panda for the log and sync, or write a minimal log (iroh-docs is out, see `docs/PRIOR_ART.md`) | B (spike) | the spike decides by the numbers in ADR-0003 | M0 |
+| Q5 | Who is admin in the farm circle: only the owner, or the owner and a second person so one lost laptop does not lock everyone out | C | the owner plus one trusted second person | M5 |
+| Q6 | May the farm manager's iPad hold admin | C | no. Writer only | M5 |
+| Q7 | Which phones do relatives with old records use, and can they open a link in a browser | C | assume an Android phone with Chrome and WhatsApp, and test one iPhone | M5 |
+| Q8 | Data protection duties and erasure for records about people. Get local advice | C | store no customer personal data in pilots | before any customer data |
+| Q9 | Read-only access for investors and partners: a signed export, a separate view circle, or checkpoints only | C and B | checkpoints and signed exports only | M7 |
+| Q10 | Should a personal assistant app adopt this, and if so through which adapter | C | decide after the M3 dogfood week | M7 |
+| Q11 | Coffee business: does the family server write into a circle, or does the circle only back up what the server holds | C | backup only | M7 |
+| Q12 | Licence. Answered: dual MIT and Apache-2.0 (ADR-0011) | C | dual MIT and Apache-2.0 | done |
+| Q13 | Who does the named internal security review before resident data goes in, and does it include an outsider | C | a team member who did not write the code, plus one outside reader if one can be found at no cost | before resident data |
+| Q14 | Bookkeeping pilot: Android native binding first, or a PWA first | C | PWA first, to reuse the farm work | M7 |
+| Q15 | Farm manager's iPad model and iOS version | C | assume a recent iPad on a current iOS; the probe will say | M5 |
+| Q16 | Does the milking shed have Wi-Fi, and how reliable is the farm's connection | C | assume none in the shed, slow Wi-Fi at the house | M5 |
+| Q17 | Where do the later records live (notebooks, phones, chat history, who holds them) | C | assume scattered; plan photo capture through relatives | M5 |
+| Q18 | Generalise consumer names before the source is public. Answered: done, and a scan keeps it so (ADR-0011) | C | done | done |
+| Q19 | Uptime of the home laptop and its connection | C and B | log uptime for two weeks with the lab protocol before relying on it | M5 |
+| Q20 | A budget in time or money for anything that costs: a domain, a second host, a security review | C | none; everything stays free until a gate needs otherwise | M5 |
+| Q21 | What do users see: "a kibiina" (the Luganda word for one group) or "a circle" (the English word). The code and specs say circle today | C | circle in code and specs, kibiina as the project name, decide after the farm pilot hears both aloud | M5 |
+| Q22 | Which estate system is built first after the pilot farm, and when | C | none; plan only for the pilot farm, the bookkeeping app, coffee and the assistant app | M7 |
+| Q23 | Where will the first always-on hub be (mains power and Wi-Fi) | C | the old laptop at home stands in | M5 |
+| Q24 | Roughly how many sensors, and how often does each report, in the first two estate systems | C | one reading an hour per sensor in the log, raw kept at the hub | M7 |
+| Q25 | How many staff devices in the first year, and are they personal or shared phones | C | personal phones, a few shared tablets | M5 |
+| Q26 | Inventory: which phones, laptops and servers do we already own, and which are spare (`docs/LAB.md`) | C | Lab 0 starts with whatever is to hand | now |
+
+## How to answer one
+
+Edit the row: put the answer in the Question column's follow-up note, change
+"Default if unanswered" to "Decided: ...", and write an ADR if it changes the
+spec. Do not delete rows.

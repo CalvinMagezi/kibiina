@@ -1,0 +1,15 @@
+[package]
+name = "kibiina-sync"
+description = "Circle: blind stores, segment names and transports."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kibiina-core = { path = "../kibiina-core" }
+
+[lints]
+workspace = true

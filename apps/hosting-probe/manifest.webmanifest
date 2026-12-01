@@ -1,0 +1,14 @@
+{
+  "name": "Hosting probe",
+  "short_name": "Probe",
+  "description": "Checks what this device and this host can do. Sends nothing anywhere.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#231F20",
+  "theme_color": "#231F20",
+  "icons": [
+    { "src": "icon-180.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

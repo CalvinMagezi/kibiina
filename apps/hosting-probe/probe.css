@@ -1,0 +1,81 @@
+:root {
+  --bg: #f6f4ee;
+  --fg: #1d1d1b;
+  --muted: #5a5a55;
+  --line: #d8d4c8;
+  --ok: #1e6b3a;
+  --warn: #8a5a00;
+  --fail: #a02020;
+  --info: #3a4a5a;
+  --accent: #1f3d2b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #161815;
+    --fg: #ecebe4;
+    --muted: #a9a89f;
+    --line: #34362f;
+    --ok: #6fd08c;
+    --warn: #e6b34d;
+    --fail: #ff8a80;
+    --info: #9fb4c8;
+    --accent: #6fd08c;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--fg);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+main { max-width: 52rem; margin: 0 auto; padding: 1rem; }
+h1 { font-size: 1.6rem; margin: 0.5rem 0; }
+h2 { font-size: 1.15rem; margin: 1.5rem 0 0.5rem; }
+.lead { color: var(--muted); }
+.small { font-size: 0.9rem; color: var(--muted); }
+
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 1rem 0 0.25rem; }
+button {
+  min-height: 48px;
+  padding: 0 1rem;
+  font: inherit;
+  color: var(--bg);
+  background: var(--accent);
+  border: 0;
+  border-radius: 8px;
+}
+button:focus-visible { outline: 3px solid var(--warn); outline-offset: 2px; }
+
+table { width: 100%; border-collapse: collapse; font-size: 0.95rem; }
+th, td { text-align: left; vertical-align: top; padding: 0.5rem 0.5rem; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; }
+td.name { font-weight: 600; white-space: nowrap; }
+td.detail { color: var(--muted); overflow-wrap: anywhere; }
+td.status { font-weight: 700; white-space: nowrap; }
+td.status.ok { color: var(--ok); }
+td.status.warn { color: var(--warn); }
+td.status.fail { color: var(--fail); }
+td.status.info { color: var(--info); }
+
+textarea {
+  width: 100%;
+  font: 0.85rem/1.4 ui-monospace, Menlo, Consolas, monospace;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.5rem;
+}
+
+.steps { padding-left: 1.25rem; }
+.steps li { margin: 0.35rem 0; }
+
+@media (max-width: 36rem) {
+  td.name { white-space: normal; }
+}

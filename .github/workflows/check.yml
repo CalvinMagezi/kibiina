@@ -1,0 +1,72 @@
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  personal-data:
+    name: Personal-data scan (baseline)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: The scan catches what it claims to
+        run: bash scripts/personal-data-scan-test.sh
+      - name: Scan tracked files against the in-repo baseline
+        run: bash scripts/personal-data-scan.sh
+      - name: Scan every line ever added, in every branch
+        run: bash scripts/personal-data-scan.sh --history
+
+  # The private denylist is a repository secret. Fork pull requests never
+  # receive secrets, so this runs on pushes to main only. Pull requests get the
+  # baseline scan above.
+  personal-data-denylist:
+    name: Personal-data scan (private denylist)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan files and history against the baseline and the private denylist
+        env:
+          PERSONAL_DENYLIST: ${{ secrets.PERSONAL_DENYLIST }}
+        run: |
+          bash scripts/personal-data-scan.sh
+          bash scripts/personal-data-scan.sh --history
+
+  gates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: Swatinem/rust-cache@v2
+      - run: ./scripts/check.sh
+        env:
+          KIBIINA_MIN_FREE_GB: "5"
+
+  all-green:
+    name: All required checks
+    needs: [personal-data, gates]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: No needed job failed or was cancelled
+        env:
+          BAD: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: |
+          if [ "$BAD" = "true" ]; then echo "a needed job did not pass"; exit 1; fi

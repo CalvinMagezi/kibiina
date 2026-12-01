@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# The gates. Run before any pull request.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+echo "== disk"
+./scripts/disk-check.sh
+
+echo "== personal data"
+bash scripts/personal-data-scan-test.sh
+bash scripts/personal-data-scan.sh
+
+echo "== format"
+cargo fmt --all -- --check
+
+echo "== clippy"
+cargo clippy --workspace --all-targets -- -D warnings
+
+echo "== tests"
+cargo test --workspace
+
+echo "== doc tests"
+cargo test --workspace --doc
+
+echo "== docs lint"
+python3 -I scripts/lint-docs.py
+
+if command -v node >/dev/null 2>&1; then
+  echo "== probe script syntax"
+  node --check apps/hosting-probe/probe.js
+  node --check apps/hosting-probe/sw.js
+fi
+
+echo "all gates green"

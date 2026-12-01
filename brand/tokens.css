@@ -1,0 +1,42 @@
+/*
+ * Kibiina brand tokens. Values are the MTS design system's, copied here so the
+ * repository stands alone. If MTS changes, change these. Do not invent colours.
+ * Dark is the default ground. Use text-blue and text-green on light grounds.
+ */
+:root {
+  --kb-blue: #00ADEE;
+  --kb-green: #22FF37;
+  --kb-charcoal: #231F20;
+  --kb-black: #000000;
+  --kb-white: #FFFFFF;
+  --kb-indigo: #2E3191;
+  --kb-sky: #00C6FA;
+}
+:root[data-theme="dark"], :root {
+  --kb-surface-0: #000000;
+  --kb-surface-1: #231F20;
+  --kb-surface-2: #322E2F;
+  --kb-ink: #FFFFFF;
+  --kb-ink-muted: #D0D2D3;
+  --kb-line: #8A8687;
+  --kb-hairline: #4A4647;
+  --kb-text-blue: #00ADEE;
+  --kb-text-green: #22FF37;
+  --kb-danger: #FF6B6B;
+  --kb-focus: #00ADEE;
+}
+:root[data-theme="light"] {
+  --kb-surface-0: #F9F9F9;
+  --kb-surface-1: #FFFFFF;
+  --kb-surface-2: #F1F2F2;
+  --kb-ink: #000000;
+  --kb-ink-muted: #555555;
+  --kb-line: #767676;
+  --kb-hairline: #D0D2D3;
+  --kb-text-blue: #00668F;
+  --kb-text-green: #006B1A;
+  --kb-danger: #C4001A;
+  --kb-focus: #00668F;
+}
+/* Clear Sans (Apache 2.0) for body copy and the wordmark. Not bundled here. */
+:root { --kb-font: "Clear Sans", system-ui, -apple-system, "Segoe UI", sans-serif; }

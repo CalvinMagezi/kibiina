@@ -1,0 +1,101 @@
+# CLAUDE.md
+
+Instructions for AI coding sessions on this repository. Humans start with
+`README.md`. This file is loaded into every session, so it stays short. Deeper
+notes live beside the code they cover.
+
+## What this is
+
+Kibiina (Luganda for a group; the crates and the command are `kibiina`, while the word "circle" still names one group of devices in the specs and types, see ADR-0001 and Q21): an
+open source library and a few tools that let a small group of devices keep
+one encrypted history together, offline first, with no server we must run. It
+exists to power apps: first a pilot dairy farm app, then a bookkeeping
+assistant, a coffee business, a personal assistant app and the systems on a
+rural estate (`docs/ESTATE.md`). It is infrastructure, not an app, and not a
+hosted product. Read `docs/adr/0007-internal-first.md` (who we build for first)
+and `docs/adr/0011-open-source.md` (why the repository is open) before anything else.
+
+Status: **skeleton plus plan**. Types, pure helpers, a folder blind store and the
+health rules exist and are tested. Everything cryptographic is still to build.
+The device lab (`docs/LAB.md`, Lab 0) can run today on devices we already own.
+
+## Read in this order
+
+0. `docs/HANDOVER.md` if you are picking this up fresh: state, what a cloud session cannot do, what waits on the maintainers.
+1. `docs/PRODUCT.md` for the problem and the bar, and `docs/ESTATE.md` for what it will serve.
+2. `docs/ARCHITECTURE.md` for the layers, and ADR-0007 to ADR-0010 for the founding decisions.
+3. `docs/PRIOR_ART.md` for what we borrow and what we skip, then `spec/README.md` and the spec files you touch.
+4. `docs/BUILD_PLAN.md` for your milestone, and the matching brief in `docs/briefs/`.
+5. `docs/TEST_PLAN.md`, `docs/GAPS.md`, `docs/OPEN_QUESTIONS.md`.
+
+## Working agreements
+
+Write for the next contributor, who may be a stranger. Assume nothing about
+one machine, one person's paths or any private service, so a fresh clone builds
+and tests pass. Consumers still set the order of work (ADR-0007): no marketing
+site, no registry name hunts, no extra language SDKs, no brand work (ADR-0011).
+
+- **Gates before any pull request:** `./scripts/check.sh` must pass. It runs the personal-data scan, format check, clippy with warnings denied, all tests, doc tests and the docs lint.
+- **Install the hook once per clone:** `./scripts/install-hooks.sh`. It blocks a commit that carries personal data or a secret, and formats staged Rust files.
+- **Disk space.** The developer's laptop fills up. Run `./scripts/disk-check.sh` before any build. Stop if free space is under 20 GB. Prefer `cargo check` and `cargo nextest run -p <crate>` over full builds. Keep any spike's build output out of the workspace and delete it when done. Do not install large toolchains (Android NDK, emulators) without asking.
+- **One branch per task, small commits.** Do not commit or push unless asked. If asked, end commit messages with the attribution lines the session supplies.
+- **Specs and code agree.** Change the spec and add an ADR in the same change when the code must differ. Never let them drift.
+- **Every surprise goes to `docs/GAPS.md` the same session, before it is fixed.**
+- **Stop at each checkpoint in your brief** and summarise for the developer before going on. When you must choose and cannot ask, take the default in `docs/OPEN_QUESTIONS.md`, say so, and record it.
+
+## Hard rules
+
+1. **No invented cryptography.** Use audited implementations of standard constructions only. Choices are recorded in ADR-0006. Never write a cipher, a hash or a signature scheme.
+2. **No consensus, tokens or blockchain.** See ADR-0002.
+3. **`kibiina-core` does no I/O, reads no clock and draws no randomness.** All of that comes in through traits. Do not add a dependency to it without an ADR.
+4. **The protocol never parses payloads.** See ADR-0004.
+5. **Nothing instance-specific in the repo.** No real hostnames, tokens, chat ids, store credentials, personal names, family or business names, home paths or device names in code, docs, tests or fixtures. Use placeholders (`example.com`, `<owner>/<repo>`, `farm iPad`, "the owner"). `scripts/personal-data-scan.sh` enforces the generic shapes in CI. Names live only in a private denylist (`PERSONAL_DENYLIST`), never in a file here. Test keys are throwaway and labelled.
+6. **No unsafe code in our crates.** The workspace forbids it.
+7. **No file over 1,500 lines of production code.** Split by concern.
+8. **Tests that need external state** (a real browser, a cloud store, a device) are marked `#[ignore = "reason"]` with the opt-in command in the reason.
+9. **No frontend product work here.** `apps/hosting-probe` and the later `examples/ledger-pwa` are testbeds. The farm app and the bookkeeping app live in their own repositories.
+10. **Do not hand-deploy anything.** Hosting is a decision for the developer (`docs/HOSTING.md`).
+
+## Writing style
+
+For docs, comments and any text a user may see: plain words, short sentences,
+no em dashes (use commas, periods, colons or brackets), no "in today's
+landscape" openers, no "in conclusion" closers, and none of the stock words
+the docs lint rejects. Write like a person. User-facing text is written for a
+farmer's relative on a cheap phone, not for engineers.
+
+## Where things live
+
+| Path | What |
+|------|------|
+| `spec/` | The protocol. Normative |
+| `conformance/` | Test vectors, byte exact |
+| `crates/kibiina-core` | Types, rules, merge. Pure |
+| `crates/kibiina-store` | The `Store` trait and an in-memory store |
+| `crates/kibiina-sync` | Blind stores, segment names, roads |
+| `crates/kibiina-backup` | Recovery maths and health |
+| `crates/kibiina-sim` | Deterministic simulator and scenario list read from the test plan |
+| `crates/kibiina-cli` | The `kibiina` command |
+| `apps/hosting-probe` | Static page that tests hosts and devices |
+| `docs/` | Product, plan, tests, threats, consumers, hosting, lab |
+| `docs/briefs/` | One brief per build session |
+| `scripts/` | `check.sh`, `disk-check.sh`, `lint-docs.py` |
+
+## Development
+
+```sh
+./scripts/disk-check.sh                 # first, always
+cargo check
+cargo test -p kibiina-core               # fast loop for one crate
+./scripts/check.sh                      # before any PR
+```
+
+## Product manager hat
+
+Before building anything, answer two questions in the PR text or the brief
+notes: what problem does this solve for a person who has little money and a
+poor connection, and how much value does it deliver at the scale we are aiming
+at? Push back when a task is protocol elegance with no user, when it is built
+for outsiders, or when a feature adds minutes, bytes or things to remember for
+the people this is for. If no estate or farm app needs it this quarter, write
+it down and wait.
