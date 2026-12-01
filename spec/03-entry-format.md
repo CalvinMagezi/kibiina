@@ -1,30 +1,41 @@
 # 03. Entry format
 
-Status: proposed. The byte layout is frozen only when the first conformance
-vectors are committed in M1. Until then change it freely, but update the
-vectors plan and the size budget in the same change.
+Status: proposed. First conformance vectors (V001 to V009, V011 to V020) are
+committed in `conformance/vectors/`, so the layout below is now pinned for
+format version 0. A change is a new vector set and an ADR. V010 (segment
+envelope) arrives with spec 05 in M3.
 
 ## Encoding
 
 Entries use deterministic CBOR (RFC 8949, section 4.2): definite lengths,
-sorted map keys, smallest integer encoding. The same entry has exactly one
-byte string, which is what gets hashed and signed.
+smallest integer encoding, no floats, no tags. The same entry has exactly one
+byte string, which is what gets hashed and signed. Only unsigned integers,
+byte strings, text, null and arrays are used. There are no maps: fixed
+positions mean fixed meaning, and no key bytes are paid for.
 
 ## Header
 
-| Field | Type | Notes |
-|-------|------|-------|
-| `v` | uint | Format version. 0 for now |
-| `circle` | 32 bytes | Circle id. Bound into the encryption too, so an entry cannot move circles |
-| `author` | 32 bytes | Device id |
-| `seq` | uint | Starts at 1, no gaps |
-| `prev` | 32 bytes or null | Id of the author's previous entry. Null only at seq 1 |
-| `epoch` | uint | Which epoch key sealed the payload |
-| `class` | `control` or `data` | |
-| `hlc` | wall ms, counter | Hybrid logical clock |
-| `control_head` | 32 bytes or null | Newest control entry the author had seen. Null only in the genesis entry |
-| `kind` | text | App-defined name such as `farm.milk_sale`. At most 64 bytes |
-| `schema` | uint | App-defined payload version |
+A CBOR array of 11 items, in this order. Version is first so a reader can
+stop at a version it does not know.
+
+| Position | Field | Type | Notes |
+|----------|-------|------|-------|
+| 0 | `v` | uint | Format version. 0 for now |
+| 1 | `circle` | 32 bytes | Circle id. Bound into the encryption too, so an entry cannot move circles |
+| 2 | `author` | 32 bytes | Device id |
+| 3 | `seq` | uint | Starts at 1, no gaps |
+| 4 | `prev` | 32 bytes or null | Id of the author's previous entry. Null only at seq 1 |
+| 5 | `epoch` | uint | Which epoch key sealed the payload |
+| 6 | `class` | uint | 0 = control, 1 = data |
+| 7 | `hlc` | array of 2 uints | Hybrid logical clock: wall ms, counter |
+| 8 | `control_head` | 32 bytes or null | Newest control entry the author had seen. Null only in the genesis entry |
+| 9 | `kind` | text | App-defined name such as `farm.milk_sale`. At most 64 bytes |
+| 10 | `schema` | uint | App-defined payload version |
+
+An entry on the wire is a CBOR array of three items: the header, the sealed
+payload (24-byte nonce, then the ciphertext and 16-byte tag) and the 64-byte
+signature. **The id is not sent.** It is derived from the header and ciphertext,
+so it can never disagree with them. Payloads are capped at 1 MiB on the wire.
 
 ## Sealing
 
@@ -49,9 +60,9 @@ the vectors.
 
 A replica MUST run all of these and MUST NOT store the entry if any fails.
 
-1. Decode strictly. Reject unknown versions, oversize fields, non-canonical encodings.
+1. Decode strictly. Reject unknown versions, oversize fields, non-canonical encodings. Decoding also derives the `id`.
 2. `circle` matches the circle being synced.
-3. Recompute `id`. It must match the claimed id.
+3. The `id` matches the header and ciphertext. Entries from the wire satisfy this by construction, so a header changed after signing shows up as a bad signature (check 4). The check still guards entries handed over as in-memory values.
 4. Verify the signature against `author`.
 5. Check the chain: `seq` is next, `prev` equals the id of the stored entry at `seq - 1`. An entry at a known seq with a different id is a **fork**: keep the evidence, quarantine the author, tell the user (S27).
 6. Check membership and role at `control_head` (02), including the pin.
@@ -75,8 +86,8 @@ ordering aid.
 
 | Case | Budget | Why |
 |------|--------|-----|
-| Entry sent alone, 100-byte payload | at most 256 bytes added | WhatsApp and slow links |
-| Entry inside a segment | at most 140 bytes added | Segments carry circle and author once and drop `prev`, which is implied by order and rechecked on read |
+| Entry sent alone, 100-byte payload | at most 256 bytes added | WhatsApp and slow links. Measured: 244 (`docs/measurements.md`) |
+| Entry inside a segment | at most 140 bytes added | Segments carry circle and author once and drop `prev`, which is implied by order and rechecked on read. Estimated 142 today, to be measured when spec 05 is built (G-016) |
 
 Scenario S47 measures this. If the budget cannot be met, change the format
 now, not after the first release.

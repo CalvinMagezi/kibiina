@@ -10,7 +10,7 @@ pub enum EntryClass {
 }
 
 /// Hybrid logical clock. Orders by wall time, then counter.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Hlc {
     pub wall_ms: u64,
     pub counter: u32,

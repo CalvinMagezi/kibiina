@@ -1,6 +1,27 @@
 # ADR-0003: Adopt before build
 
-Status: proposed. Decided at the end of M0 by the spike.
+Status: decided for M1 on 2026-12-01 (build the minimal log), with the spike
+checks below still open. The decision is reversible: the conformance vectors
+are the contract, so a library can replace our code later if it reproduces them.
+
+## What was decided, and what was not tested
+
+The cloud session that started M1 could not run the full spike. It cannot reach
+an iPad, so the browser test (WebAssembly size, iPad Safari, SQLite size and
+replay time) is untested. p2panda and Evolu were read about but not built and
+measured. We took the rule this ADR already sets: adopt a library only if it
+passes the browser test and lets us keep the circle rules above it without
+forking it. Neither could be shown, so the default applies and we wrote the
+minimal log of `spec/03`.
+
+Numbers we do have, from our own log (`docs/measurements.md`): 244 bytes added
+to a 100-byte payload standing alone, a strict CBOR subset and codec in the core,
+and no dependencies in the core. The bar for adopting a library instead is real
+data from a real iPad, not a guess.
+
+Checks that stay open and are tracked in `docs/GAPS.md` (G-015): the p2panda
+try, the Evolu look, WebAssembly size, SQLite for the browser. M5 runs the
+browser ones on the real devices before the farm depends on them.
 
 ## Context
 

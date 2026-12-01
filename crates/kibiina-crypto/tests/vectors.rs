@@ -1,0 +1,558 @@
+//! Generates and checks the conformance vectors in `conformance/vectors/`.
+//!
+//! `cargo test -p kibiina-crypto --test vectors` compares freshly generated
+//! vectors with the committed files, byte for byte. To write them (only when a
+//! format change is intended and the spec changed with it):
+//! `KIBIINA_WRITE_VECTORS=1 cargo test -p kibiina-crypto --test vectors`.
+//! All keys are throwaway test values.
+
+mod common;
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use common::*;
+use kibiina_core::codec::{encode_entry, encode_header};
+use kibiina_core::crypto::{Hasher, Signer};
+use kibiina_core::entry::{Entry, EntryClass, Header, Hlc};
+use kibiina_core::error::Error;
+use kibiina_core::hex;
+use kibiina_core::hlc::HlcClock;
+use kibiina_core::ids::{CircleId, DeviceId, EntryId, Epoch};
+use kibiina_core::log::{AllowAll, Log};
+use kibiina_core::seal::{LABEL_ENTRY_ID, entry_id, signing_message};
+use kibiina_crypto::{Ed25519Signer, Suite};
+
+enum J {
+    S(String),
+    N(u64),
+    Null,
+    A(Vec<J>),
+    O(Vec<(&'static str, J)>),
+}
+
+fn s(v: &str) -> J {
+    J::S(v.to_string())
+}
+fn hx(b: &[u8]) -> J {
+    J::S(hex::encode(b))
+}
+
+fn render(j: &J, depth: usize, out: &mut String) {
+    let pad = "  ".repeat(depth + 1);
+    let end = "  ".repeat(depth);
+    match j {
+        J::S(v) => write!(out, "\"{v}\"").unwrap(),
+        J::N(v) => write!(out, "{v}").unwrap(),
+        J::Null => out.push_str("null"),
+        J::A(v) if v.is_empty() => out.push_str("[]"),
+        J::A(v) => {
+            out.push_str("[\n");
+            for (i, x) in v.iter().enumerate() {
+                out.push_str(&pad);
+                render(x, depth + 1, out);
+                out.push_str(if i + 1 < v.len() { ",\n" } else { "\n" });
+            }
+            write!(out, "{end}]").unwrap();
+        }
+        J::O(v) => {
+            out.push_str("{\n");
+            for (i, (k, x)) in v.iter().enumerate() {
+                write!(out, "{pad}\"{k}\": ").unwrap();
+                render(x, depth + 1, out);
+                out.push_str(if i + 1 < v.len() { ",\n" } else { "\n" });
+            }
+            write!(out, "{end}}}").unwrap();
+        }
+    }
+}
+
+fn vector(id: &str, purpose: &str, inputs: J, expected: J) -> (String, String) {
+    let j = J::O(vec![
+        ("id", s(id)),
+        ("purpose", s(purpose)),
+        (
+            "note",
+            s("Keys and secrets in this file are throwaway test values."),
+        ),
+        ("format_version", J::N(0)),
+        ("inputs", inputs),
+        ("expected", expected),
+    ]);
+    let mut out = String::new();
+    render(&j, 0, &mut out);
+    out.push('\n');
+    (id.to_string(), out)
+}
+
+fn err_name(e: &Error) -> &'static str {
+    match e {
+        Error::BadEncoding(_) => "BadEncoding",
+        Error::UnknownVersion(_) => "UnknownVersion",
+        Error::WrongCircle => "WrongCircle",
+        Error::BadId => "BadId",
+        Error::BadSignature => "BadSignature",
+        Error::NonContiguous { .. } => "NonContiguous",
+        Error::BadChain { .. } => "BadChain",
+        Error::Fork { .. } => "Fork",
+        Error::AuthorQuarantined { .. } => "AuthorQuarantined",
+        Error::NotPermitted => "NotPermitted",
+        Error::OpenFailed => "OpenFailed",
+        Error::NotImplemented(_) => "NotImplemented",
+    }
+}
+
+fn check_no(e: &Error) -> u64 {
+    match e {
+        Error::BadEncoding(_) | Error::UnknownVersion(_) => 1,
+        Error::WrongCircle => 2,
+        Error::BadId => 3,
+        Error::BadSignature => 4,
+        Error::NonContiguous { .. } | Error::BadChain { .. } | Error::Fork { .. } => 5,
+        Error::NotPermitted => 6,
+        Error::OpenFailed => 7,
+        _ => 0,
+    }
+}
+
+const NOW: u64 = 1_700_000_100_000;
+
+fn sample_header(seq: u64, prev: Option<EntryId>) -> Header {
+    Header {
+        circle: CIRCLE,
+        author: Ed25519Signer::from_seed([1; 32]).device_id(),
+        seq,
+        prev,
+        epoch: Epoch(1),
+        class: EntryClass::Data,
+        hlc: Hlc {
+            wall_ms: 1_700_000_000_000,
+            counter: 3,
+        },
+        control_head: Some(EntryId([0xAB; 32])),
+        kind: "farm.milk_sale".into(),
+        schema: 1,
+    }
+}
+
+fn context(circle: &CircleId, prior: &[&Entry]) -> J {
+    J::O(vec![
+        ("circle_hex", hx(&circle.0)),
+        ("epoch", J::N(0)),
+        ("epoch_key_hex", hx(&EPOCH_KEY)),
+        ("now_ms", J::N(NOW)),
+        (
+            "prior_entries_hex",
+            J::A(prior.iter().map(|e| hx(&encode_entry(e))).collect()),
+        ),
+    ])
+}
+
+/// Run the real implementation on a negative vector so the file records what
+/// it does, not what we hoped.
+fn outcome(circle: CircleId, prior: &[&Entry], bad: &Entry) -> Error {
+    let suite = Suite::default();
+    let mut log = Log::new(circle);
+    log.add_epoch_key(&suite.aead, Epoch(0), EPOCH_KEY);
+    for p in prior {
+        log.ingest(&suite.crypto(), &AllowAll, NOW, (*p).clone())
+            .unwrap();
+    }
+    // Through the bytes, as a replica receives it: the id is derived on decode.
+    log.ingest_bytes(&suite.crypto(), &AllowAll, NOW, &encode_entry(bad))
+        .unwrap_err()
+}
+
+fn negative_entry(
+    id: &str,
+    purpose: &str,
+    circle: CircleId,
+    prior: &[&Entry],
+    bad: &Entry,
+) -> (String, String) {
+    let e = outcome(circle, prior, bad);
+    vector(
+        id,
+        purpose,
+        J::O(vec![
+            ("entry_hex", hx(&encode_entry(bad))),
+            ("context", context(&circle, prior)),
+        ]),
+        J::O(vec![
+            ("accepted", J::S("false".into())),
+            ("error", s(err_name(&e))),
+            ("check", J::N(check_no(&e))),
+        ]),
+    )
+}
+
+fn resign(w: &Writer, e: &mut Entry) {
+    let suite = Suite::default();
+    e.id = entry_id(&suite.hasher, &encode_header(&e.header), &e.ciphertext);
+    e.signature = w.signer.sign(&signing_message(&e.id));
+}
+
+fn all_vectors() -> Vec<(String, String)> {
+    let suite = Suite::default();
+    let mut v = Vec::new();
+
+    // V001 and V002: headers.
+    let min = Header {
+        seq: 1,
+        prev: None,
+        epoch: Epoch(0),
+        control_head: None,
+        hlc: Hlc {
+            wall_ms: 0,
+            counter: 0,
+        },
+        kind: "k".into(),
+        schema: 0,
+        ..sample_header(1, None)
+    };
+    v.push(vector(
+        "V001",
+        "Canonical CBOR of a minimal header",
+        J::O(vec![("header", header_json(&min))]),
+        J::O(vec![("header_hex", hx(&encode_header(&min)))]),
+    ));
+    let full = sample_header(2, Some(EntryId([0xCD; 32])));
+    v.push(vector(
+        "V002",
+        "Header with every field set, including non-null prev and control_head",
+        J::O(vec![("header", header_json(&full))]),
+        J::O(vec![("header_hex", hx(&encode_header(&full)))]),
+    ));
+
+    // V003: entry id.
+    let header_bytes = encode_header(&full);
+    let ciphertext: Vec<u8> = (0u8..60).collect();
+    let ct_hash = suite.hasher.hash(LABEL_ENTRY_ID, &[&ciphertext]);
+    let id = entry_id(&suite.hasher, &header_bytes, &ciphertext);
+    v.push(vector(
+        "V003",
+        "Entry id from header and ciphertext hash",
+        J::O(vec![
+            ("header_hex", hx(&header_bytes)),
+            ("ciphertext_hex", hx(&ciphertext)),
+        ]),
+        J::O(vec![("ct_hash_hex", hx(&ct_hash)), ("id_hex", hx(&id.0))]),
+    ));
+
+    // V004: signature.
+    let signer = Ed25519Signer::from_seed([1; 32]);
+    let msg = signing_message(&id);
+    v.push(vector(
+        "V004",
+        "Signature over an entry id with a throwaway key",
+        J::O(vec![("seed_hex", hx(&[1; 32])), ("id_hex", hx(&id.0))]),
+        J::O(vec![
+            ("device_id_hex", hx(&signer.device_id().0)),
+            ("message_hex", hx(&msg)),
+            ("signature_hex", hx(&signer.sign(&msg))),
+        ]),
+    ));
+
+    // V005: seal and open.
+    let nonce = [0x24u8; 24];
+    let payload = b"milk 12 litres".to_vec();
+    let sealed =
+        kibiina_core::crypto::Aead::seal(&suite.aead, &EPOCH_KEY, &nonce, &header_bytes, &payload);
+    v.push(vector(
+        "V005",
+        "Seal and open a payload under a throwaway epoch key",
+        J::O(vec![
+            ("epoch_key_hex", hx(&EPOCH_KEY)),
+            ("nonce_hex", hx(&nonce)),
+            ("aad_header_hex", hx(&header_bytes)),
+            ("payload_hex", hx(&payload)),
+        ]),
+        J::O(vec![("sealed_hex", hx(&sealed))]),
+    ));
+
+    // V006: two chained entries.
+    let mut w = Writer::new(1);
+    let e1 = w.write(1_700_000_000_000, "farm.milk_sale", b"first");
+    let e2 = w.write(1_700_000_000_500, "farm.milk_sale", b"second");
+    v.push(vector(
+        "V006",
+        "Two entries chained: prev of the second equals the id of the first",
+        J::O(vec![
+            ("seed_hex", hx(&[1; 32])),
+            ("epoch_key_hex", hx(&EPOCH_KEY)),
+            ("payloads", J::A(vec![hx(b"first"), hx(b"second")])),
+        ]),
+        J::O(vec![
+            (
+                "entries_hex",
+                J::A(vec![hx(&encode_entry(&e1)), hx(&encode_entry(&e2))]),
+            ),
+            ("ids_hex", J::A(vec![hx(&e1.id.0), hx(&e2.id.0)])),
+        ]),
+    ));
+
+    // V007: hybrid clock.
+    v.push(clock_vector());
+
+    // V008 and V009: replay of ten entries from three authors.
+    let mut entries = Vec::new();
+    for (n, walls) in [
+        (1u8, vec![100u64, 100, 140, 190]),
+        (2, vec![100, 150, 150]),
+        (3, vec![90, 190, 300]),
+    ] {
+        let mut w = Writer::new(n);
+        for (i, wall) in walls.iter().enumerate() {
+            entries.push(w.write(*wall, "test.event", format!("a{n}-{i}").as_bytes()));
+        }
+    }
+    let mut log = Log::new(CIRCLE);
+    log.add_epoch_key(&suite.aead, Epoch(0), EPOCH_KEY);
+    for e in entries.iter().rev() {
+        let _ = log.ingest(&suite.crypto(), &AllowAll, NOW, e.clone());
+    }
+    for e in &entries {
+        let _ = log.ingest(&suite.crypto(), &AllowAll, NOW, e.clone());
+    }
+    assert_eq!(log.len(), 10);
+    let order: Vec<J> = log.replay().iter().map(|e| hx(&e.id.0)).collect();
+    let entries_json = J::A(entries.iter().map(|e| hx(&encode_entry(e))).collect());
+    v.push(vector(
+        "V008",
+        "Replay order of ten entries from three authors: by hlc, then author, then seq",
+        J::O(vec![("entries_hex", entries_json)]),
+        J::O(vec![("order_ids_hex", J::A(order))]),
+    ));
+    v.push(vector(
+        "V009",
+        "State hash over the ids of V008 in replay order",
+        J::O(vec![
+            ("vector", s("V008")),
+            ("label", s("circle/v0/state-hash")),
+        ]),
+        J::O(vec![("state_hash_hex", hx(&log.state_hash(&suite.hasher)))]),
+    ));
+
+    // V011 to V013: strict decoding of headers.
+    let mut b = encode_header(&min);
+    b.splice(0..1, [0x98, 0x0b]);
+    v.push(header_negative(
+        "V011",
+        "Non-canonical encoding of V001: the array length 11 written in two bytes",
+        &b,
+        "BadEncoding",
+    ));
+    let mut b = encode_header(&min);
+    b[1] = 1;
+    v.push(header_negative(
+        "V012",
+        "Unknown format version",
+        &b,
+        "UnknownVersion",
+    ));
+    let long = Header {
+        kind: "k".repeat(65),
+        ..min.clone()
+    };
+    v.push(header_negative(
+        "V013",
+        "Oversize kind (65 bytes, limit 64)",
+        &encode_header(&long),
+        "BadEncoding",
+    ));
+
+    // V014 to V020: ingest checks.
+    let mut a = Writer::new(1);
+    let a1 = a.write(1_700_000_000_000, "test.event", b"one");
+    let a2 = a.write(1_700_000_000_001, "test.event", b"two");
+    let a3 = a.write(1_700_000_000_002, "test.event", b"three");
+    v.push(negative_entry(
+        "V014",
+        "Wrong circle id: valid entry offered to another circle",
+        CircleId([0xEE; 32]),
+        &[],
+        &a1,
+    ));
+
+    let mut stale = a2.clone();
+    stale.header.seq = 3;
+    v.push(negative_entry(
+        "V015",
+        "Changed seq after signing: the derived id changes, so the signature no longer fits",
+        CIRCLE,
+        &[&a1],
+        &stale,
+    ));
+
+    let mut other = a2.clone();
+    other.signature = Ed25519Signer::from_seed([9; 32]).sign(&signing_message(&other.id));
+    v.push(negative_entry(
+        "V016",
+        "Signature made by another key",
+        CIRCLE,
+        &[&a1],
+        &other,
+    ));
+
+    v.push(negative_entry(
+        "V017",
+        "Gap in seq: seq 3 arrives after seq 1",
+        CIRCLE,
+        &[&a1],
+        &a3,
+    ));
+
+    let mut twin = Writer::new(1);
+    let t1 = twin.write(1_700_000_000_000, "test.event", b"other contents");
+    v.push(negative_entry(
+        "V018",
+        "Two entries at the same seq with different ids: fork, both kept",
+        CIRCLE,
+        &[&a1],
+        &t1,
+    ));
+
+    let mut flipped = a1.clone();
+    let last = flipped.ciphertext.len() - 1;
+    flipped.ciphertext[last] ^= 1;
+    let aw = Writer::new(1);
+    resign(&aw, &mut flipped);
+    v.push(negative_entry(
+        "V019",
+        "Flipped bit in the ciphertext, id and signature recomputed: opening fails",
+        CIRCLE,
+        &[],
+        &flipped,
+    ));
+
+    let mut moved = a1.clone();
+    moved.header.kind = "test.other".into();
+    resign(&aw, &mut moved);
+    v.push(negative_entry(
+        "V020",
+        "Header changed but ciphertext kept: the header is the associated data, opening fails",
+        CIRCLE,
+        &[],
+        &moved,
+    ));
+
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v
+}
+
+fn header_json(h: &Header) -> J {
+    J::O(vec![
+        ("v", J::N(0)),
+        ("circle_hex", hx(&h.circle.0)),
+        ("author_hex", hx(&h.author.0)),
+        ("seq", J::N(h.seq)),
+        ("prev_hex", h.prev.map_or(J::Null, |p| hx(&p.0))),
+        ("epoch", J::N(u64::from(h.epoch.0))),
+        (
+            "class",
+            s(if h.class == EntryClass::Control {
+                "control"
+            } else {
+                "data"
+            }),
+        ),
+        ("hlc_wall_ms", J::N(h.hlc.wall_ms)),
+        ("hlc_counter", J::N(u64::from(h.hlc.counter))),
+        (
+            "control_head_hex",
+            h.control_head.map_or(J::Null, |p| hx(&p.0)),
+        ),
+        ("kind", s(&h.kind)),
+        ("schema", J::N(u64::from(h.schema))),
+    ])
+}
+
+fn header_negative(id: &str, purpose: &str, bytes: &[u8], want: &str) -> (String, String) {
+    let e = kibiina_core::codec::decode_header(bytes).unwrap_err();
+    assert_eq!(err_name(&e), want);
+    vector(
+        id,
+        purpose,
+        J::O(vec![("header_hex", hx(bytes))]),
+        J::O(vec![
+            ("accepted", s("false")),
+            ("error", s(want)),
+            ("check", J::N(1)),
+        ]),
+    )
+}
+
+fn clock_vector() -> (String, String) {
+    // (op, wall, remote wall, remote counter)
+    let steps: [(&str, u64, u64, u32); 7] = [
+        ("tick", 100, 0, 0),
+        ("tick", 100, 0, 0),
+        ("tick", 40, 0, 0),
+        ("tick", 101, 0, 0),
+        ("observe", 101, 150, 7),
+        ("observe", 101, 101 + 24 * 3600 * 1000 + 1, 0),
+        ("tick", 102, 0, 0),
+    ];
+    let mut c = HlcClock::new();
+    let mut inputs = Vec::new();
+    let mut outs = Vec::new();
+    for (op, wall, rw, rc) in steps {
+        let mut step = vec![("op", s(op)), ("wall_ms", J::N(wall))];
+        let mut out = Vec::new();
+        if op == "tick" {
+            let h = c.tick(wall);
+            out.push(("wall_ms", J::N(h.wall_ms)));
+            out.push(("counter", J::N(u64::from(h.counter))));
+        } else {
+            step.push(("remote_wall_ms", J::N(rw)));
+            step.push(("remote_counter", J::N(u64::from(rc))));
+            let suspect = c.observe(
+                wall,
+                Hlc {
+                    wall_ms: rw,
+                    counter: rc,
+                },
+            );
+            out.push(("suspect", s(if suspect { "true" } else { "false" })));
+            out.push(("last_wall_ms", J::N(c.last().wall_ms)));
+            out.push(("last_counter", J::N(u64::from(c.last().counter))));
+        }
+        inputs.push(J::O(step));
+        outs.push(J::O(out));
+    }
+    vector(
+        "V007",
+        "Hybrid clock steps: normal, equal wall time, backward wall time, a near stamp, a stamp over 24 hours ahead",
+        J::O(vec![("steps", J::A(inputs))]),
+        J::O(vec![("results", J::A(outs))]),
+    )
+}
+
+fn dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/vectors")
+}
+
+#[test]
+fn committed_vectors_match_the_implementation() {
+    let write = std::env::var_os("KIBIINA_WRITE_VECTORS").is_some();
+    for (id, text) in all_vectors() {
+        let path = dir().join(format!("{id}.json"));
+        if write {
+            std::fs::write(&path, &text).unwrap();
+        } else {
+            let on_disk = std::fs::read_to_string(&path)
+                .unwrap_or_else(|_| panic!("{id}: missing. Run with KIBIINA_WRITE_VECTORS=1"));
+            assert_eq!(on_disk, text, "{id} differs from the implementation");
+        }
+    }
+}
+
+#[test]
+fn device_ids_in_vectors_are_the_keys_they_claim() {
+    // Guards the fixtures: seed 1 is the author used throughout.
+    assert_eq!(
+        Ed25519Signer::from_seed([1; 32]).device_id(),
+        sample_header(1, None).author
+    );
+    let _ = DeviceId([0; 32]);
+}

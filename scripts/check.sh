@@ -27,6 +27,9 @@ cargo test --workspace --doc
 echo "== docs lint"
 python3 -I scripts/lint-docs.py
 
+echo "== conformance vectors, second reader"
+python3 -I conformance/check_vectors.py
+
 if command -v node >/dev/null 2>&1; then
   echo "== probe script syntax"
   node --check apps/hosting-probe/probe.js

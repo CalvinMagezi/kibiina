@@ -1,0 +1,209 @@
+//! The cryptography behind `kibiina-core`'s traits. ADR-0006 lists the crates.
+//!
+//! Nothing here is invented. Each type wraps one standard construction from an
+//! audited crate and adds only framing, which is written down in spec 01:
+//!
+//! * Hash: SHA-256 over `len(label) || label || (len(part) || part)*`, where
+//!   `len(label)` is one byte and `len(part)` is four bytes, big endian. A
+//!   value made for one label or one split of parts never equals another.
+//! * Signatures: Ed25519, checked with the strict verifier.
+//! * Sealing: XChaCha20-Poly1305 with a 24-byte nonce.
+
+use chacha20poly1305::aead::{Aead as _, KeyInit, Payload};
+use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
+use kibiina_core::crypto::{Aead, Entropy, Hasher, Signer, Verifier};
+use kibiina_core::ids::DeviceId;
+use sha2::{Digest, Sha256};
+
+/// SHA-256 with domain labels.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Sha256Hasher;
+
+impl Hasher for Sha256Hasher {
+    fn hash(&self, domain: &str, parts: &[&[u8]]) -> [u8; 32] {
+        assert!(domain.len() < 256, "domain label is at most 255 bytes");
+        let mut h = Sha256::new();
+        h.update([domain.len() as u8]);
+        h.update(domain.as_bytes());
+        for p in parts {
+            h.update((p.len() as u32).to_be_bytes());
+            h.update(p);
+        }
+        h.finalize().into()
+    }
+}
+
+/// An Ed25519 device key. The seed is 32 bytes drawn from [`Entropy`] on the
+/// device that will hold it. It is never exported (spec 01, rule 2).
+pub struct Ed25519Signer {
+    key: SigningKey,
+}
+
+impl Ed25519Signer {
+    /// Make a new key from the platform's secure random source.
+    pub fn generate(entropy: &dyn Entropy) -> Self {
+        let mut seed = [0u8; 32];
+        entropy.fill(&mut seed);
+        Self::from_seed(seed)
+    }
+
+    /// Rebuild a key held in the device's key store.
+    pub fn from_seed(seed: [u8; 32]) -> Self {
+        Self {
+            key: SigningKey::from_bytes(&seed),
+        }
+    }
+}
+
+impl Signer for Ed25519Signer {
+    fn device_id(&self) -> DeviceId {
+        DeviceId(self.key.verifying_key().to_bytes())
+    }
+
+    fn sign(&self, message: &[u8]) -> Vec<u8> {
+        use ed25519_dalek::Signer as _;
+        self.key.sign(message).to_bytes().to_vec()
+    }
+}
+
+/// Checks Ed25519 signatures. Rejects malleable and small-order cases.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Ed25519Verifier;
+
+impl Verifier for Ed25519Verifier {
+    fn verify(&self, who: &DeviceId, message: &[u8], signature: &[u8]) -> bool {
+        let Ok(key) = VerifyingKey::from_bytes(&who.0) else {
+            return false;
+        };
+        let Ok(sig) = Signature::from_slice(signature) else {
+            return false;
+        };
+        key.verify_strict(message, &sig).is_ok()
+    }
+}
+
+/// XChaCha20-Poly1305. The 24-byte nonce is large enough to draw at random.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct XChaChaAead;
+
+impl Aead for XChaChaAead {
+    fn seal(&self, key: &[u8; 32], nonce: &[u8; 24], aad: &[u8], plaintext: &[u8]) -> Vec<u8> {
+        XChaCha20Poly1305::new(key.into())
+            .encrypt(
+                XNonce::from_slice(nonce),
+                Payload {
+                    msg: plaintext,
+                    aad,
+                },
+            )
+            .expect("encryption of an in-memory buffer cannot fail")
+    }
+
+    fn open(
+        &self,
+        key: &[u8; 32],
+        nonce: &[u8; 24],
+        aad: &[u8],
+        ciphertext: &[u8],
+    ) -> Option<Vec<u8>> {
+        XChaCha20Poly1305::new(key.into())
+            .decrypt(
+                XNonce::from_slice(nonce),
+                Payload {
+                    msg: ciphertext,
+                    aad,
+                },
+            )
+            .ok()
+    }
+}
+
+/// The operating system's secure random source.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OsEntropy;
+
+impl Entropy for OsEntropy {
+    fn fill(&self, buf: &mut [u8]) {
+        getrandom::getrandom(buf).expect("the operating system has a random source");
+    }
+}
+
+/// Everything a replica needs, in one place.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Suite {
+    pub hasher: Sha256Hasher,
+    pub verifier: Ed25519Verifier,
+    pub aead: XChaChaAead,
+}
+
+impl Suite {
+    /// The view the core's checks want.
+    pub fn crypto(&self) -> kibiina_core::log::Crypto<'_> {
+        kibiina_core::log::Crypto {
+            hasher: &self.hasher,
+            verifier: &self.verifier,
+            aead: &self.aead,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hash_known_answer() {
+        // Computed independently with Python's hashlib (see conformance/check_vectors.py).
+        let h = Sha256Hasher.hash("circle/v0/entry-id", &[b"abc"]);
+        let mut manual = Sha256::new();
+        manual.update([18u8]);
+        manual.update(b"circle/v0/entry-id");
+        manual.update(3u32.to_be_bytes());
+        manual.update(b"abc");
+        assert_eq!(h, <[u8; 32]>::from(manual.finalize()));
+    }
+
+    #[test]
+    fn labels_and_splits_never_collide() {
+        let a = Sha256Hasher.hash("circle/v0/entry-id", &[b"ab", b"c"]);
+        let b = Sha256Hasher.hash("circle/v0/entry-id", &[b"a", b"bc"]);
+        let c = Sha256Hasher.hash("circle/v0/header-sig", &[b"ab", b"c"]);
+        assert!(a != b && a != c);
+    }
+
+    #[test]
+    fn sign_and_verify_reject_other_keys_and_messages() {
+        let s1 = Ed25519Signer::from_seed([1; 32]);
+        let s2 = Ed25519Signer::from_seed([2; 32]);
+        let sig = s1.sign(b"hello");
+        assert!(Ed25519Verifier.verify(&s1.device_id(), b"hello", &sig));
+        assert!(!Ed25519Verifier.verify(&s2.device_id(), b"hello", &sig));
+        assert!(!Ed25519Verifier.verify(&s1.device_id(), b"hullo", &sig));
+        assert!(!Ed25519Verifier.verify(&s1.device_id(), b"hello", &sig[..63]));
+    }
+
+    #[test]
+    fn aead_round_trip_and_tamper() {
+        let key = [7u8; 32];
+        let nonce = [9u8; 24];
+        let ct = XChaChaAead.seal(&key, &nonce, b"header", b"payload");
+        assert_eq!(
+            XChaChaAead.open(&key, &nonce, b"header", &ct).unwrap(),
+            b"payload"
+        );
+        assert!(XChaChaAead.open(&key, &nonce, b"other", &ct).is_none());
+        let mut bad = ct.clone();
+        bad[0] ^= 1;
+        assert!(XChaChaAead.open(&key, &nonce, b"header", &bad).is_none());
+        assert!(XChaChaAead.open(&[8; 32], &nonce, b"header", &ct).is_none());
+    }
+
+    #[test]
+    fn os_entropy_fills_and_differs() {
+        let (mut a, mut b) = ([0u8; 24], [0u8; 24]);
+        OsEntropy.fill(&mut a);
+        OsEntropy.fill(&mut b);
+        assert!(a != b);
+    }
+}

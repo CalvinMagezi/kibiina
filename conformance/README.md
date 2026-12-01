@@ -4,8 +4,19 @@ Fixed test vectors that any implementation of the protocol must reproduce
 byte for byte. They are what lets the Rust core, the WebAssembly build, a
 Kotlin binding and a hundred-line checking script agree.
 
-Status: empty. The first vectors arrive with M1 and freeze the entry format.
-`vectors/README.md` lists what to produce.
+Status: V001 to V009 and V011 to V020 are committed (format version 0). V010 waits
+for the segment format in M3. `vectors/README.md` lists what each one is.
+
+Check them two ways:
+
+```sh
+cargo test -p kibiina-crypto --test vectors   # the Rust code reproduces every file
+python3 -I conformance/check_vectors.py       # a second, independent reader agrees
+```
+
+The Python script reads the spec, not our code. It uses the standard library
+and, for Ed25519 only, the `cryptography` package if it is installed. It cannot
+open XChaCha20-Poly1305, so V005, V019 and V020 are only partly checked there.
 
 ## Rules
 

@@ -37,6 +37,11 @@ first session does not rediscover them.
 | G-012 | OpenDAL supports `if_not_exists` only on services that advertise it and refuses otherwise. Each store driver needs a capability check at startup | medium | open | ADR-0010 |
 | G-013 | n0's public iroh relays are rate limited and can change at any time. A relay we depend on must be one we run, or we use direct-only | medium | open | PRIOR_ART |
 | G-014 | Garage documents no support for conditional writes or versioning. Test before using it as a store | low | open | ADR-0010 |
+| G-015 | The ADR-0003 spike was not run in the cloud session: no p2panda try, no Evolu look, no WebAssembly size, no SQLite-in-browser numbers, no iPad. The minimal log was built by the ADR's default rule | medium | open | ADR-0003, M5 gate |
+| G-016 | S47: the first format (id on the wire, integer-keyed map) added 289 bytes against a 256 budget. Dropping the id and using a positional array gives 244. The in-segment estimate is 142 against 140. Settle with the real segment layout, for example by sending `control_head` only when it changes | medium | decided (alone), open (segment) | spec 03, `docs/measurements.md` |
+| G-017 | The second reader cannot open XChaCha20-Poly1305, so check 7 (open) is checked by Rust tests only. We will not write a cipher to fix this | low | accepted | ADR-0006 |
+| G-018 | `Log::get` and the pending scan walk every chain. Fine for tests, too slow for a real farm history. Index by id when the persistent store lands in M3 | low | open | `kibiina-core::log` |
+| G-019 | A pending entry (key missing) is stored in the chain before its payload opens. If its key later arrives but the payload does not open, the entry stays pending forever and the author's later entries pile up behind it. Needs a rule in M2 (hold, or mark bad and report) | medium | open | spec 03 check 7 |
 
 ## Template
 

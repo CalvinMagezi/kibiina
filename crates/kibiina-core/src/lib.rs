@@ -5,18 +5,23 @@
 //! That keeps it small enough to compile to WebAssembly, to run under a
 //! deterministic simulator, and to review.
 //!
-//! Status: skeleton. Types and pure helpers are real and tested. Signing,
-//! verification and the circle state machine arrive in milestones M1 and M2
-//! (see `docs/BUILD_PLAN.md`). No cryptographic implementation ships here
-//! until the spike in ADR-0003 has chosen one.
+//! Status: M1. Deterministic encoding, sealing, the seven ingest checks, forks,
+//! the clock and replay are here. Circle membership arrives in M2 (see
+//! `docs/BUILD_PLAN.md`). No cryptographic implementation lives in this crate:
+//! `kibiina-crypto` supplies one behind the traits in [`crypto`] (ADR-0006).
 
+pub mod cbor;
+pub mod codec;
 pub mod crypto;
 pub mod entry;
 pub mod error;
 pub mod heads;
 pub mod hex;
+pub mod hlc;
 pub mod ids;
+pub mod log;
 pub mod role;
+pub mod seal;
 
 pub use entry::{Entry, EntryClass, Header, Hlc};
 pub use error::Error;

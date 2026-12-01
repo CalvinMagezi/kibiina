@@ -16,3 +16,8 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 dbg_macro = "warn"
 print_stdout = "allow"
+
+# Crypto in a debug build is very slow. Optimise dependencies only, so the
+# tests that sign and verify hundreds of entries stay quick.
+[profile.dev.package."*"]
+opt-level = 2

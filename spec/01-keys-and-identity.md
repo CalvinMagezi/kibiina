@@ -31,8 +31,20 @@ Use audited implementations only. Do not write primitives.
 | `circle/v0/recovery-keys` | Deriving the recovery key pair |
 | `circle/v0/blob-key` | Per-blob encryption key |
 | `circle/v0/checkpoint` | Checkpoint hash |
+| `circle/v0/state-hash` | Hash over entry ids in replay order, to compare two replicas |
 
 Adding a label means editing this table in the same change.
+
+## Hash framing
+
+`H(label, part...)` is SHA-256 over: one byte, the label length; the label in
+UTF-8; then for each part a four-byte big-endian length and the part. The label
+is at most 255 bytes. Because every part is length-prefixed, `("ab", "c")` and
+`("a", "bc")` hash differently, and because the label is first, a value made
+under one label cannot match another. Signatures are Ed25519 over the label
+`circle/v0/header-sig` followed directly by the 32-byte entry id (no length
+prefix). Signatures are checked with the strict rules (no malleable signatures,
+no small-order keys). The crates are in ADR-0006.
 
 ## Where secrets live, by platform
 

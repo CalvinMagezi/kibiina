@@ -9,8 +9,8 @@ first three are in `docs/briefs/`.
 
 | Milestone | Name | State |
 |-----------|------|-------|
-| M0 | Foundations and spike | not started (scaffold done) |
-| M1 | Log core | not started |
+| M0 | Foundations and spike | partly done: ADR-0006 written, SECURITY.md and CI done, personal-data guard added; spike and probe canary still open (G-015, Lab 0) |
+| M1 | Log core | built except the simulator scenarios (S01 to S57 subset) and the iPad run: codec, seal and open, seven ingest checks, forks, clock, replay, state hash, vectors V001 to V020 with a second reader, S47 measured |
 | M2 | Circle and membership | not started |
 | M3 | Persistence, folder sync, blind store, bundles, CLI | not started |
 | M4 | Recovery and health | not started |
@@ -47,12 +47,12 @@ adopt one.
 Tasks:
 
 - [ ] Run `scripts/check.sh` and `scripts/disk-check.sh` on the laptop and fix anything that differs from the container run.
-- [ ] Add `SECURITY.md` with a contact route and a "do not use for anything you cannot lose" notice.
-- [ ] Add CI (format, clippy, tests) that runs without secrets.
+- [x] Add `SECURITY.md` with a contact route and a "do not use for anything you cannot lose" notice.
+- [x] Add CI (format, clippy, tests, personal-data scan) that runs without secrets. The private denylist scan runs on pushes to main when the `PERSONAL_DENYLIST` secret is set.
 - [ ] Deploy `apps/hosting-probe` to at least two candidate hosts (`docs/HOSTING.md`) and open it on an iPad, an Android phone and a laptop. Start the 14-day canary.
 - [ ] Spike: build the same tiny scenario two ways in `spike/` (outside the workspace): p2panda and our minimal log, each with iroh as the road and OpenDAL as the store driver. Scenario: three writers, one offline for a "week", a blind store folder, a restore from nothing. Measure bytes per entry, lines of glue code, WebAssembly size and whether it runs in a browser at all.
 - [ ] Write ADR-0003 with the decision and the numbers. Delete the spike's build output when done.
-- [ ] Choose the crypto crates (audited, small) and record the list and versions in ADR-0006.
+- [x] Choose the crypto crates (audited, small) and record the list and versions in ADR-0006.
 - [x] Rename the folder and crates from `circle` to `kibiina` (ADR-0001), done when the GitHub repository was created. The only name check left is a Luganda and a Runyoro speaker saying it sounds natural.
 - [ ] Reshape the spike as in `docs/PRIOR_ART.md`: p2panda against our minimal log, both using iroh as the road and OpenDAL as the store driver, Evolu as the fall-back reference. Measure SQLite for the browser on the oldest phone and the iPad (ADR-0003, ADR-0008, L0-7).
 - [ ] Read the Keyhive notebook, the Subduction notes and the Willow Sideloading spec before freezing specs 02, 04 and 06.
@@ -71,17 +71,17 @@ everywhere, with the first conformance vectors.
 
 Tasks:
 
-- [ ] Implement `Hasher`, `Signer`, `Verifier`, `Aead`, `Entropy` using the chosen crates, in a separate crate or feature so `kibiina-core` stays free of them.
-- [ ] Deterministic CBOR encoding and strict decoding of the header and entry.
-- [ ] Seal and open (spec 03). Compute id. Sign. Verify.
-- [ ] The ingest checks in order, each with its own error and its own test.
-- [ ] Per-author chain with fork detection and evidence kept.
-- [ ] Hybrid logical clock with the drift bound and the flag.
-- [ ] Deterministic replay order and a state hash over (id, order) for comparison.
-- [ ] Vectors V001 to V020 in `conformance/vectors/` (see its README), including negative vectors.
-- [ ] Property tests: any shuffle, any duplication, same state (S06, S07).
+- [x] Implement `Hasher`, `Signer`, `Verifier`, `Aead`, `Entropy` using the chosen crates, in a separate crate or feature so `kibiina-core` stays free of them (`kibiina-crypto`).
+- [x] Deterministic CBOR encoding and strict decoding of the header and entry.
+- [x] Seal and open (spec 03). Compute id. Sign. Verify.
+- [x] The ingest checks in order, each with its own error and its own test.
+- [x] Per-author chain with fork detection and evidence kept.
+- [x] Hybrid logical clock with the drift bound and the flag.
+- [x] Deterministic replay order and a state hash over (id, order) for comparison.
+- [x] Vectors V001 to V020 in `conformance/vectors/` (see its README), including negative vectors. V010 moves to M3 with the segment format.
+- [x] Property tests: any shuffle, any duplication, same state (S06, S07). 50 seeds in `kibiina-crypto/tests/ingest.rs`.
 - [ ] Sim scenarios S01 to S04, S06 to S08, S10, S11, S13, S37 to S39, S47, S57 running in `kibiina-sim`.
-- [ ] Measure entry overhead; change the format now if S47 fails.
+- [x] Measure entry overhead; change the format now if S47 fails. It failed at 289, the format changed, now 244 (`docs/measurements.md`).
 
 Gate: quick set green; vectors committed and reproduced by a second
 implementation of the encoder (a 100-line script in another language is enough

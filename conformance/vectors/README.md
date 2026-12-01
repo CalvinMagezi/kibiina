@@ -11,7 +11,7 @@
 | V007 | Hybrid clock steps: normal, equal wall time, backward wall time | positive |
 | V008 | Replay order of ten entries from three authors | positive |
 | V009 | State hash of that replay | positive |
-| V010 | Segment envelope for three entries | positive |
+| V010 | Segment envelope for three entries | positive. Moved to M3 with spec 05, not yet produced |
 | V011 | Non-canonical encoding of V001 | negative: strict decode |
 | V012 | Unknown format version | negative: strict decode |
 | V013 | Oversize `kind` | negative: strict decode |

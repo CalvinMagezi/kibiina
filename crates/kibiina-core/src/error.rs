@@ -18,6 +18,22 @@ pub enum Error {
     /// Two different entries claim the same (author, seq). This is evidence
     /// that a device key was cloned or a device is misbehaving. See spec 03.
     Fork { author: DeviceId, seq: u64 },
+    /// The format version is not one this code reads (check 1).
+    UnknownVersion(u64),
+    /// The entry belongs to another circle (check 2).
+    WrongCircle,
+    /// The claimed id is not the hash of the header and ciphertext (check 3).
+    BadId,
+    /// The signature does not verify for the claimed author (check 4).
+    BadSignature,
+    /// `prev` is not the id of the author's stored entry at `seq - 1` (check 5).
+    BadChain { author: DeviceId, seq: u64 },
+    /// The author is quarantined after a fork. Nothing more is accepted from it.
+    AuthorQuarantined { author: DeviceId },
+    /// The author's role does not allow this entry (check 6, from M2).
+    NotPermitted,
+    /// The payload did not open under the epoch key (check 7).
+    OpenFailed,
     /// A feature that belongs to a later milestone.
     NotImplemented(&'static str),
 }
@@ -40,6 +56,18 @@ impl fmt::Display for Error {
                     "fork: two different entries from {author:?} at seq {seq}"
                 )
             }
+            Error::UnknownVersion(v) => write!(f, "unknown format version {v}"),
+            Error::WrongCircle => write!(f, "entry belongs to another circle"),
+            Error::BadId => write!(f, "entry id does not match its contents"),
+            Error::BadSignature => write!(f, "signature does not verify"),
+            Error::BadChain { author, seq } => {
+                write!(f, "chain broken for {author:?} at seq {seq}")
+            }
+            Error::AuthorQuarantined { author } => {
+                write!(f, "{author:?} is quarantined after a fork")
+            }
+            Error::NotPermitted => write!(f, "role does not allow this entry"),
+            Error::OpenFailed => write!(f, "payload did not open"),
             Error::NotImplemented(what) => write!(f, "not implemented yet: {what}"),
         }
     }

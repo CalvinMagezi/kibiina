@@ -11,7 +11,7 @@ says it supersedes the old one.
 | 0003 | Adopt before build: the spike | proposed, to be decided in M0 |
 | 0004 | Opaque payloads | accepted |
 | 0005 | Pull-first transport through blind stores | accepted |
-| 0006 | Crypto crates | to be written in M0 |
+| 0006 | Crypto crates | accepted |
 | 0007 | Internal first | accepted |
 | 0008 | The log is the truth, the database is a view | accepted, subject to spike numbers |
 | 0009 | Rust core, a second reader later, no Go | accepted |
