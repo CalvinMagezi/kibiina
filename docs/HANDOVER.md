@@ -20,8 +20,7 @@ waiting on the maintainer.
   dependencies), `kibiina-sim` (seeded faults, a `World` of devices, scenarios
   S01 to S04, S06 to S08, S10, S11, S13, S37, S38 and a soak), `kibiina-store` (the `Store` trait and an
   in-memory store), `kibiina-sync` (segment names, the `BlindStore` trait, a folder
-  store), `kibiina-backup` (the health rule and phrase strength), `kibiina-sim`
-  (seeded faults, scenario list), `kibiina-cli` (named commands, none implemented).
+  store), `kibiina-backup` (the health rule and phrase strength), `kibiina-cli` (named commands, none implemented).
 - **Not built:** membership and roles (M2), persistence, folder sync, bundles and
   the CLI (M3), recovery and health (M4), the browser build (M5).
 - **Plan:** `docs/BUILD_PLAN.md`. Critical path M0, M1, M2, M3, M5, then the farm
