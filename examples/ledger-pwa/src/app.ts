@@ -2,7 +2,7 @@
 // real app (the farm's, in its own repository) will ask of it, in plain words.
 import * as wasm from "../../../packages/kibiina-web/pkg/kibiina_wasm.js";
 import { HttpStore, Kibiina, KibiinaError } from "../../../packages/kibiina-web/src/index.js";
-import type { BlindStoreClient, EntryView, Member } from "../../../packages/kibiina-web/src/index.js";
+import type { BlindStoreClient, EntryView, Member, PhotoRef } from "../../../packages/kibiina-web/src/index.js";
 import { RELEASE_PUBLIC_KEY_HEX } from "./config.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -142,6 +142,11 @@ function mountLedger(): void {
       <label for="text">What happened</label><input id="text" maxlength="200">
       <label for="amount">Amount (optional)</label><input id="amount" inputmode="decimal">
       <button id="add" type="button">Save</button></section>
+    <section class="card"><h2>Add a photo of a page</h2>
+      <p>Take a picture of a page of an old record book. It is made smaller and sent when there is a connection.</p>
+      <label for="photo">The picture</label><input id="photo" type="file" accept="image/*">
+      <label for="caption">Which page is it (optional)</label><input id="caption" maxlength="200">
+      <button id="addphoto" type="button">Save the photo</button></section>
     <section><h2>Records <span class="pill" id="count">0</span></h2>
       <button id="sync" type="button" class="quiet">Sync now</button>
       <table><thead><tr><th>When</th><th>Who</th><th>Kind</th><th>Record</th></tr></thead><tbody id="rows"></tbody></table></section>
@@ -161,6 +166,22 @@ function mountLedger(): void {
     await k.append(($("kind") as HTMLSelectElement).value, amount ? { text, amount: Number(amount) } : { text });
     ($("text") as HTMLInputElement).value = "";
     ($("amount") as HTMLInputElement).value = "";
+  });
+  $("addphoto").onclick = () => run(async () => {
+    const file = ($("photo") as HTMLInputElement).files?.[0];
+    if (!file) {
+      notice("Choose a picture first.", true);
+      return;
+    }
+    notice("Saving the picture.");
+    await k.addPhoto(file, { kind: "ledger.old_record", caption: ($("caption") as HTMLInputElement).value.trim() });
+    ($("photo") as HTMLInputElement).value = "";
+    ($("caption") as HTMLInputElement).value = "";
+    notice("Saved. It will be sent when there is a connection.");
+  });
+  $("rows").addEventListener("click", (ev) => {
+    const img = (ev.target as HTMLElement).closest("img.thumb") as HTMLImageElement | null;
+    if (img) void showFull(img);
   });
   $("sync").onclick = () => run(async () => {
     const r = await k.sync();
@@ -183,6 +204,31 @@ function mountLedger(): void {
   });
 }
 
+const photos = new Map<string, PhotoRef>();
+
+/** Say, beside a picture, when its full size is still on its way. */
+async function markUnsent(): Promise<void> {
+  for (const span of Array.from(document.querySelectorAll<HTMLElement>("span.sending"))) {
+    const ref = photos.get(span.dataset.key ?? "");
+    span.textContent = ref && !(await k.photoIsSent(ref)) ? "full picture not sent yet" : "";
+  }
+}
+
+/** Open the full picture in place of the small one. */
+async function showFull(img: HTMLImageElement): Promise<void> {
+  const ref = photos.get(img.dataset.key ?? "");
+  if (!ref) return;
+  try {
+    notice("Getting the full picture.");
+    const blob = await k.getPhoto(ref, (done, total) => notice(`Getting the full picture: ${done} of ${total}.`));
+    img.src = URL.createObjectURL(blob);
+    img.classList.add("full");
+    notice("");
+  } catch (e) {
+    notice(e instanceof Error ? e.message : "Could not get the picture.", true);
+  }
+}
+
 function updateLedger(): void {
   const members = k.members();
   const entries: EntryView[] = k.entries();
@@ -197,14 +243,19 @@ function updateLedger(): void {
     .slice()
     .reverse()
     .map((e) => {
-      let text = e.text;
+      let text = esc(e.text);
       try {
-        const p = JSON.parse(e.text) as { text?: string; amount?: number };
-        text = `${p.text ?? ""}${p.amount !== undefined ? ` (${p.amount})` : ""}`;
+        const p = JSON.parse(e.text) as { text?: string; amount?: number; photo?: PhotoRef };
+        text = esc(`${p.text ?? ""}${p.amount !== undefined ? ` (${p.amount})` : ""}`);
+        if (p.photo && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p.photo.thumb)) {
+          photos.set(`${e.author}:${e.seq}`, p.photo);
+          text += ` <img class="thumb" src="${p.photo.thumb}" alt="Photo of a record page" data-key="${e.author}:${e.seq}"> <span class="sending" data-key="${e.author}:${e.seq}"></span>`;
+        }
       } catch { /* plain text */ }
-      return `<tr><td>${new Date(e.ms).toLocaleString()}</td><td class="${e.author === k.deviceId ? "me" : ""}">${esc(who(members, e.author))}</td><td>${esc(e.kind.replace("ledger.", ""))}</td><td>${esc(text)}</td></tr>`;
+      return `<tr><td>${new Date(e.ms).toLocaleString()}</td><td class="${e.author === k.deviceId ? "me" : ""}">${esc(who(members, e.author))}</td><td>${esc(e.kind.replace("ledger.", ""))}</td><td>${text}</td></tr>`;
     })
     .join("");
+  void markUnsent();
   $("people").innerHTML = `<p>${h.freshCopies} recent copies in ${h.places} places. ${esc(h.reasons.join(". "))}</p>
     <table>${members.map((m) => `<tr><td>${esc(m.label)}${m.device === k.deviceId ? " (this device)" : ""}</td><td>${esc(m.role)}</td><td><code>${m.device.slice(0, 8)}</code></td></tr>`).join("")}</table>`;
   const gone = $("gone") as HTMLSelectElement;

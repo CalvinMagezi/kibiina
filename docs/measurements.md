@@ -59,6 +59,8 @@ Not measured on a real phone or over a real link. The 2G figure is arithmetic.
 | The same with the CPU slowed 4x (a cheap phone's order of speed, not measured on one) | 16.8 s |
 | Restore from eight words in the browser, small circle, Argon2id at 64 MiB | under 2 s including the test setup |
 
+Photos of record pages (`photos.test.mjs`, Chromium): a 480 by 360 test page with handwriting-like strokes is a few tens of kilobytes after `prepareImage`, a dense 1600 by 1200 one a few hundred, and the thumbnail inside the record is under 12 KB. Fifty photos over a link that failed every third send: 24 failures, finished after 25 syncs, one file per distinct piece in the store. WebAssembly grew from 514,610 to 524,589 bytes for the blob layer.
+
 The 4x figure is an estimate of a phone, not a measurement of one. A circle of
 100,000 entries would take about 80 s at that speed, past the one-minute stop
 number in ADR-0008. See G-037.

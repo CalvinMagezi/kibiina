@@ -45,6 +45,8 @@ named so nobody believes the system covers them.
 | Fork from a cloned key | detect, keep evidence, quarantine, tell the admin | S27, S30 |
 | Someone with the store but not the words wants the keys | the pointer is a sealed box to a key derived from 88 bits through Argon2id; guessing costs 2^88 attempts at 64 MiB each | V024, S25 |
 | The store learns that a recovery pointer exists and how many key changes there have been | accepted: names are `<tag>/<epoch>.ptr` | G-032 |
+| The store learns how many pictures a circle holds and their sizes | accepted: `blobs/<tag>/<hash>` names and file sizes are visible | spec 07, S55 |
+| The store tests whether a circle holds a known public file | closed: chunk keys depend on the epoch key | ADR-0016 |
 | Removed device backdates entries | pin recorded at removal, judged by seq, never by the claimed head (ADR-0012) | S17, S18 |
 | Demoted device keeps writing under its old role by naming an old head | `role.change` carries a pin, the new role applies above it (ADR-0012) | S23 |
 | Removed or demoted member fills storage with entries that never count | not closed: verdicts keep evidence. Needs a per-author cap | G-022 |

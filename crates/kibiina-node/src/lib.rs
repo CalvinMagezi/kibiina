@@ -2,6 +2,7 @@
 //! join requests and invites, `.circle` bundles, folder sync, recovery and
 //! health. The `kibiina` command is a thin layer over [`Profile`].
 
+pub mod blob;
 pub mod bundle;
 pub mod card;
 pub mod checkpoint;

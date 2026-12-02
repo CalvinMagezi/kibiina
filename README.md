@@ -47,7 +47,8 @@ database is a view rebuilt from it (`docs/adr/0008-log-is-truth-projection-is-a-
 | Persistence (SQLite), folder sync, `.circle` bundles, join by code, the `kibiina` command | built and tested (M3). The dogfood week is next |
 | Recovery by eight words, a restore test that writes nothing, health, removal, checkpoints | built and tested (M4). The human cold-start run (S53) is next |
 | Browser build: WebAssembly engine, TypeScript library, an installable ledger page that works offline | built and tested in desktop Chromium (M5). Not yet on an iPad |
-| Photos of records, the farm's chosen store, the human scenarios | next |
+| Photos of record pages: made small on the device, sealed, sent in the background, shown as a tiny picture at once | built and tested in Chromium (ADR-0016) |
+| The farm's chosen store, iPad camera photos, the human scenarios | next |
 
 Starting a session: `docs/HANDOVER.md`. The picture of the whole thing: `docs/map/implementation-map.html`. Plan: `docs/BUILD_PLAN.md`. Tests: `docs/TEST_PLAN.md`. Open decisions:
 `docs/OPEN_QUESTIONS.md`. Known gaps: `docs/GAPS.md`.

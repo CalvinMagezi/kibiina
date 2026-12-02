@@ -31,6 +31,10 @@ export interface RawEngine {
   restoreAdopt(names: string[], fileNames: string[], files: Uint8Array[]): void;
   restoreFinish(): string;
   restoreTest(words: string, names: string[], fileNames: string[], files: Uint8Array[]): string;
+  blobSeal(bytes: Uint8Array): [string, [string, Uint8Array][]];
+  blobOpen(epoch: number, size: number, content: string, chunkHashes: string[], chunks: Uint8Array[]): Uint8Array;
+  blobDir(epoch: number): string;
+  blobChunkOk(hash: string, bytes: Uint8Array): boolean;
   checkpoint(): string;
   proof(code: string): Uint8Array;
   forkCount(): number;

@@ -48,6 +48,23 @@ export interface SyncResult {
   rounds: number;
   /** Files sent to the store. */
   uploaded: number;
+  /** Pieces of photographs sent in this sync. */
+  chunksSent: number;
+  /** Pieces still waiting to be sent (a bad link, or still going). */
+  chunksPending: number;
+}
+
+/** What an app keeps in its record to find a photograph again. */
+export interface PhotoRef {
+  epoch: number;
+  size: number;
+  content: string;
+  chunks: string[];
+  mediaType: string;
+  width: number;
+  height: number;
+  /** A tiny picture as a data URL, shown at once in a list. */
+  thumb: string;
 }
 
 export type Role = "admin" | "writer" | "contributor" | "reader";

@@ -458,6 +458,80 @@ impl Engine {
         ))
     }
 
+    /// Seal a photograph or other file. Returns `[reference as JSON, [[hash, bytes], ...]]`:
+    /// the reference goes in the app's own entry, the sealed chunks are stored
+    /// locally and sent to the store under [`Engine::blob_dir`].
+    #[wasm_bindgen(js_name = blobSeal)]
+    pub fn blob_seal(&self, bytes: Vec<u8>) -> Result<Array, JsError> {
+        let (r, chunks) = self.profile.blob_seal(&bytes).map_err(err)?;
+        let names: Vec<String> = r
+            .chunks
+            .iter()
+            .map(|c| json_str(&kibiina_core::hex::encode(c)))
+            .collect();
+        let meta = format!(
+            "{{\"epoch\":{},\"size\":{},\"content\":{},\"chunks\":[{}]}}",
+            r.epoch.0,
+            r.size,
+            json_str(&kibiina_core::hex::encode(&r.content)),
+            names.join(",")
+        );
+        let list = Array::new();
+        for (hash, ct) in chunks {
+            let row = Array::new();
+            row.push(&kibiina_core::hex::encode(&hash).into());
+            row.push(&Uint8Array::from(ct.as_slice()));
+            list.push(&row);
+        }
+        let out = Array::new();
+        out.push(&meta.into());
+        out.push(&list);
+        Ok(out)
+    }
+
+    /// Open a file from its reference fields and its sealed chunks.
+    #[wasm_bindgen(js_name = blobOpen)]
+    pub fn blob_open(
+        &self,
+        epoch: u32,
+        size: f64,
+        content: &str,
+        chunk_hashes: Vec<String>,
+        chunks: Array,
+    ) -> Result<Vec<u8>, JsError> {
+        let hash = |h: &str| kibiina_core::hex::decode_array::<32>(h).map_err(err);
+        let blob = kibiina_node::blob::BlobRef {
+            epoch: kibiina_core::ids::Epoch(epoch),
+            size: size as u64,
+            content: hash(content)?,
+            chunks: chunk_hashes
+                .iter()
+                .map(|h| hash(h))
+                .collect::<Result<_, _>>()?,
+        };
+        let sealed: Vec<Vec<u8>> = chunks.iter().map(|c| bytes_of(&c)).collect();
+        self.profile.blob_open(&blob, &sealed).map_err(err)
+    }
+
+    /// Is this sealed piece the one its name says it is? Checked before a piece
+    /// fetched from the store is kept.
+    #[wasm_bindgen(js_name = blobChunkOk)]
+    pub fn blob_chunk_ok(&self, hash: &str, bytes: Vec<u8>) -> bool {
+        use kibiina_core::crypto::Hasher;
+        let Ok(want) = kibiina_core::hex::decode_array::<32>(hash) else {
+            return false;
+        };
+        kibiina_crypto::Sha256Hasher.hash(kibiina_node::blob::LABEL_BLOB_CHUNK, &[&bytes]) == want
+    }
+
+    /// The directory (`blobs/<tag>/`) that holds an epoch's chunks.
+    #[wasm_bindgen(js_name = blobDir)]
+    pub fn blob_dir(&self, epoch: u32) -> Result<String, JsError> {
+        self.profile
+            .blob_dir(kibiina_core::ids::Epoch(epoch))
+            .map_err(err)
+    }
+
     /// A signed checkpoint code a partner can keep.
     pub fn checkpoint(&mut self) -> Result<String, JsError> {
         Ok(self.profile.checkpoint().map_err(err)?.to_code())

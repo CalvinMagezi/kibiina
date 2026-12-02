@@ -223,6 +223,49 @@ impl Profile {
             .collect())
     }
 
+    /// Seal a photograph or other file for a record. Returns its reference, to
+    /// keep in the app's own entry, and the sealed chunks `(hash, bytes)` to
+    /// store under [`Profile::blob_dir`]. Uses the newest epoch key.
+    pub fn blob_seal(
+        &self,
+        bytes: &[u8],
+    ) -> Result<(crate::blob::BlobRef, crate::blob::SealedChunks), Error> {
+        let suite = Suite::default();
+        let c = self.need_circle()?;
+        let epoch = c.state().epoch;
+        let key = self.keys.get(&epoch).ok_or(Error::BadEncoding(
+            "this device does not hold the current key",
+        ))?;
+        crate::blob::seal_blob(&suite.hasher, &suite.aead, key, epoch, bytes)
+    }
+
+    /// Open a file from its reference and its sealed chunks, checking every piece.
+    pub fn blob_open(
+        &self,
+        blob: &crate::blob::BlobRef,
+        sealed: &[Vec<u8>],
+    ) -> Result<Vec<u8>, Error> {
+        let suite = Suite::default();
+        let key = self.keys.get(&blob.epoch).ok_or(Error::BadEncoding(
+            "this device does not hold the key for that picture",
+        ))?;
+        crate::blob::open_blob(&suite.hasher, &suite.aead, key, blob, sealed)
+    }
+
+    /// The directory in the store that holds an epoch's blob chunks.
+    pub fn blob_dir(&self, epoch: kibiina_core::ids::Epoch) -> Result<String, Error> {
+        let suite = Suite::default();
+        let key = self
+            .keys
+            .get(&epoch)
+            .ok_or(Error::BadEncoding("this device does not hold that key"))?;
+        Ok(crate::blob::blob_dir(
+            &suite.hasher,
+            key,
+            &self.need_circle()?.id(),
+        ))
+    }
+
     /// How many epoch keys this device holds. A sync that raises it must be
     /// followed by another, which lists the new epoch's directory.
     pub fn key_count(&self) -> usize {

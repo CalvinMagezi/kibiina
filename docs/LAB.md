@@ -228,6 +228,7 @@ results log). **None has been run on Safari or an iPad.** That is G-043 and the 
 | S42 Storage nearly full | Fill the device storage, then add a record | a plain message, nothing half saved | pass (simulated) | not run | not run |
 | S43 Two windows | Open the app in two windows | only one can save, the other says so, and takes over when the first closes | pass | not run | not run |
 | S44 Offline from the first launch | Install, switch on airplane mode, close and open the app | it opens, records save, they send when the signal is back | pass | not run | not run |
+| S46 Fifty photos over a flaky link | In the ledger, add fifty pictures of a book with the link failing now and then, then look on another device | the small pictures show at once, the full ones arrive whole, none twice | pass (50 photos, 24 failed sends) | not run | not run |
 | S48 Replay time | `kibiina` circle of 20,000 records, open the app | opens in under a minute | 4.2 s, 16.8 s at 4x slower | not run | not run |
 | S52 Lost iPad | In the app: People and safety, Take it out. Then sync on the lost device | it reads nothing written after | pass | not run | not run |
 

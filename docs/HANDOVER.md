@@ -31,9 +31,9 @@ waiting on the maintainer.
 
 ## Your first session
 
-M1 to M4 are built and M5's browser build runs in Chromium (see `docs/BUILD_PLAN.md`). The rest of
-`docs/briefs/BRIEF-03-browser-and-the-farm-pilot.md` is next: photos of records, the chosen store's
-adapter, and the scenarios on a real iPad (G-039, G-043). What waits on the maintainers, with the commands ready in `docs/LAB.md`: the
+M1 to M4 are built and M5's browser build runs in Chromium (see `docs/BUILD_PLAN.md`). Photos of records work (ADR-0016). The rest of
+`docs/briefs/BRIEF-03-browser-and-the-farm-pilot.md` is next: the chosen store's adapter, and the
+scenarios on a real iPad with real camera photographs (G-043, G-046). What waits on the maintainers, with the commands ready in `docs/LAB.md`: the
 dogfood week, S53 (the card tested by someone who was not at setup), and Lab 0 on
 the real devices (the Argon2 cost on the oldest phone, G-036). Before M5's gate
 read G-030 and G-034 (the recovery member can be forked, and cannot be replaced).

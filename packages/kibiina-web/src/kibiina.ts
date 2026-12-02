@@ -1,4 +1,5 @@
 import { Db } from "./idb.js";
+import { prepareImage, type PrepareOptions } from "./image.js";
 import type { RawEngine, WasmModule } from "./engine.js";
 import {
   type BlindStoreClient,
@@ -6,6 +7,7 @@ import {
   type Health,
   KibiinaError,
   type Member,
+  type PhotoRef,
   type Role,
   type SyncResult,
 } from "./types.js";
@@ -23,6 +25,8 @@ export interface OpenOptions {
   store?: BlindStoreClient;
   /** Take the one-writer lock (S43). On by default. Tests may turn it off. */
   lock?: boolean;
+  /** Most photograph bytes this device may add. Default 256 MB. */
+  maxBlobBytes?: number;
 }
 
 type Listener = () => void;
@@ -320,7 +324,7 @@ export class Kibiina {
     const store = this.need();
     const total: SyncResult = {
       stored: 0, duplicates: 0, rejected: {}, unreadable: 0, held: 0, uploads: 0,
-      forks: 0, newKeys: false, rounds: 0, uploaded: 0,
+      forks: 0, newKeys: false, rounds: 0, uploaded: 0, chunksSent: 0, chunksPending: 0,
     };
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const names = await this.listAll(store, this.engine.syncPrefixes());
@@ -342,8 +346,105 @@ export class Kibiina {
       for (const [k, v] of Object.entries(r.rejected)) total.rejected[k] = (total.rejected[k] ?? 0) + v;
       if (!r.newKeys) break;
     }
+    const blobs = await this.sendPendingChunks(store);
+    total.chunksSent = blobs.sent;
+    total.chunksPending = blobs.pending;
     this.emit();
     return total;
+  }
+
+  // ---- photographs -----------------------------------------------------------------
+
+  /**
+   * Add a photograph of a page as a record. The picture is made smaller, cut
+   * into sealed pieces and kept on this device first, then the record that
+   * points at it is written, with a tiny picture inside it. The pieces go to the
+   * shared place when there is a connection, in the background, and the record
+   * is already there for everyone to see. A cut connection loses nothing.
+   */
+  async addPhoto(
+    file: Blob,
+    opts: { kind: string; caption?: string; extra?: Record<string, unknown> } & PrepareOptions,
+  ): Promise<PhotoRef> {
+    this.needWriter();
+    const img = await prepareImage(file, opts);
+    const [metaJson, chunks] = this.engine.blobSeal(img.bytes);
+    const meta = JSON.parse(metaJson) as { epoch: number; size: number; content: string; chunks: string[] };
+    const budget = this.opts.maxBlobBytes ?? 256 * 1024 * 1024;
+    const held = await this.db.chunkBytes();
+    if (held.mine + img.bytes.length > budget) {
+      throw new KibiinaError("This device has added as many pictures as it is set to hold. Ask the person who looks after the circle.", "storage-full");
+    }
+    const dir = this.engine.blobDir(meta.epoch);
+    try {
+      await this.db.putChunks(chunks.map(([hash, bytes]) => ({ hash, bytes, dir, mine: true })));
+    } catch (e) {
+      const full = e instanceof DOMException && e.name === "QuotaExceededError";
+      throw new KibiinaError(full ? "This device is full, so the picture was not saved. Free some space and try again." : "The picture could not be saved on this device. Try again.", full ? "storage-full" : "storage");
+    }
+    const ref: PhotoRef = { ...meta, mediaType: img.mediaType, width: img.width, height: img.height, thumb: img.thumbnail };
+    // The pieces are safe on this device before the record that needs them exists.
+    await this.append(opts.kind, { ...opts.extra, text: opts.caption ?? "", photo: ref });
+    return ref;
+  }
+
+  /** True while some pieces of this photograph have not reached the shared place. */
+  async photoIsSent(ref: PhotoRef): Promise<boolean> {
+    const pending = new Set((await this.db.pendingChunks()).map((c) => c.hash));
+    return !ref.chunks.some((h) => pending.has(h));
+  }
+
+  /**
+   * The full picture. Pieces already on this device are used, the rest are
+   * fetched and checked. If the sender's pieces have not arrived yet, say so:
+   * the tiny picture in the record is what there is for now.
+   */
+  async getPhoto(ref: PhotoRef, onProgress?: (done: number, total: number) => void): Promise<Blob> {
+    const dir = this.engine.blobDir(ref.epoch);
+    const pieces: Uint8Array[] = [];
+    for (const hash of ref.chunks) {
+      let bytes = await this.db.chunk(hash);
+      if (!bytes) {
+        bytes = await this.need().get(dir + hash);
+        if (!bytes) {
+          throw new KibiinaError("The full picture has not reached the shared place yet. The small one is what there is for now. Try again later.", "network");
+        }
+        // Check it before it is kept, so a damaged piece is never trusted or cached.
+        if (!this.engine.blobChunkOk(hash, bytes)) {
+          throw new KibiinaError("A piece of the picture was damaged on the way and was not used. Try again.", "network");
+        }
+        await this.db.putChunks([{ hash, bytes, dir, mine: false }]);
+      }
+      pieces.push(bytes);
+      onProgress?.(pieces.length, ref.chunks.length);
+    }
+    let plain: Uint8Array;
+    try {
+      plain = this.engine.blobOpen(ref.epoch, ref.size, ref.content, ref.chunks, pieces);
+    } catch {
+      throw new KibiinaError("The picture was damaged on the way and cannot be shown. Try again.", "other");
+    }
+    return new Blob([plain as BlobPart], { type: ref.mediaType });
+  }
+
+  /** Send the pieces of photographs that have not been sent. Safe to cut off and repeat. */
+  private async sendPendingChunks(store: BlindStoreClient): Promise<{ sent: number; pending: number }> {
+    let sent = 0;
+    const queue = await this.db.pendingChunks();
+    try {
+      for (let i = 0; i < queue.length; i += 3) {
+        await Promise.all(
+          queue.slice(i, i + 3).map(async (c) => {
+            await store.putIfAbsent(c.dir + c.hash, c.bytes);
+            await this.db.markUploaded(c.hash);
+            sent++;
+          }),
+        );
+      }
+    } catch {
+      // A bad link. What was not sent stays on this device and goes next time.
+    }
+    return { sent, pending: (await this.db.chunkBytes()).pendingCount };
   }
 
   /**

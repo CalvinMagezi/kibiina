@@ -4,111 +4,22 @@
 // still have to be run there, by hand, and recorded in docs/LAB.md).
 //
 //   ./scripts/web-test.sh
-import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { fileURLToPath } from "node:url";
+import { addRecord, letIn, openDetails, rows, startCircle, startEnv, syncNow, text } from "./helpers.mjs";
 
-const require = createRequire(import.meta.url);
-const { chromium } = require("playwright");
-const here = dirname(fileURLToPath(import.meta.url));
-const root = join(here, "..", "..", "..");
-
-const STORE_PORT = 18787;
-const APP_PORT = 18080;
-const APP = `http://127.0.0.1:${APP_PORT}/`;
-const STORE = `http://127.0.0.1:${STORE_PORT}`;
-
-let browser;
-let storeDir;
-const servers = [];
-
-function serve(script, args) {
-  const p = spawn("node", [join(root, "tools", script), ...args], { stdio: "ignore" });
-  servers.push(p);
-  return p;
-}
-
-async function waitFor(url) {
-  for (let i = 0; i < 50; i++) {
-    try {
-      await fetch(url);
-      return;
-    } catch {
-      await new Promise((r) => setTimeout(r, 100));
-    }
-  }
-  throw new Error(`${url} did not start`);
-}
+let env;
+const device = (n) => env.device(n);
+const APP = () => env.APP;
+const STORE = () => env.STORE;
 
 before(async () => {
-  storeDir = mkdtempSync(join(tmpdir(), "kibiina-web-store-"));
-  serve("blind-server.mjs", ["--dir", storeDir, "--port", String(STORE_PORT)]);
-  serve("static-server.mjs", [join(root, "examples", "ledger-pwa", "dist"), String(APP_PORT)]);
-  await waitFor(`${STORE}/?list=`);
-  await waitFor(APP);
-  browser = await chromium.launch();
+  env = await startEnv(18787, 18080);
 });
 
 after(async () => {
-  await browser?.close();
-  servers.forEach((s) => s.kill());
-  rmSync(storeDir, { recursive: true, force: true });
+  await env?.stop();
 });
-
-/** A fresh device: its own context, so its own database. */
-async function device(name) {
-  const context = await browser.newContext({ serviceWorkers: "allow" });
-  await context.addInitScript((label) => localStorage.setItem("kibiina.label", label), name);
-  const page = await context.newPage();
-  page.on("pageerror", (e) => console.error(`[${name}] page error:`, e.message));
-  await page.goto(`${APP}?store=${encodeURIComponent(STORE)}`);
-  await page.waitForFunction(() => window.__kibiina);
-  return { name, context, page };
-}
-
-const openDetails = (page) => page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
-const text = (page, sel) => page.locator(sel).innerText();
-const rows = (page) => page.locator("#rows tr").allInnerTexts();
-
-async function startCircle(d) {
-  await d.page.click("#create");
-  const words = await d.page.locator(".words li").allInnerTexts();
-  await d.page.check("#written");
-  await d.page.click("#done");
-  await d.page.waitForSelector("#add");
-  return words;
-}
-
-async function addRecord(d, kind, what, amount = "") {
-  await d.page.selectOption("#kind", kind);
-  await d.page.fill("#text", what);
-  await d.page.fill("#amount", amount);
-  await d.page.click("#add");
-  await d.page.waitForFunction((w) => [...document.querySelectorAll("#rows td")].some((t) => t.textContent.includes(w)), what);
-}
-
-async function syncNow(d) {
-  await d.page.click("#sync");
-  await d.page.waitForFunction(() => document.getElementById("notice")?.textContent.startsWith("Done"));
-}
-
-async function letIn(owner, joiner, role = "writer") {
-  const request = await text(joiner.page, "#req");
-  await openDetails(owner.page);
-  await owner.page.fill("#rq", request);
-  await owner.page.selectOption("#role", role);
-  await owner.page.click("#invite");
-  await owner.page.waitForFunction(() => document.getElementById("invout")?.textContent.startsWith("kib1-inv-"));
-  const invite = await text(owner.page, "#invout");
-  await joiner.page.fill("#inv", invite);
-  await joiner.page.click("#join");
-  await joiner.page.waitForSelector("#add", { timeout: 20000 });
-}
 
 test("two devices, one circle: join by code, write, sync, both see both", async () => {
   const a = await device("owner");
@@ -137,7 +48,7 @@ test("two devices, one circle: join by code, write, sync, both see both", async 
 test("S43: a second window of the same device cannot write, and takes over when the first closes", async () => {
   const a = await device("lock");
   const second = await a.context.newPage();
-  await second.goto(APP);
+  await second.goto(APP());
   await second.waitForFunction(() => window.__kibiina);
   assert.equal(await second.evaluate(() => window.__kibiina.isWriter), false);
   assert.match(await text(second, "#notice"), /only shows the records/);
@@ -160,7 +71,7 @@ test("S40: a change that never reached the database is not there after a crash, 
   });
   await a.page.close();
   const page = await a.context.newPage();
-  await page.goto(APP);
+  await page.goto(APP());
   await page.waitForFunction(() => window.__kibiina);
   const texts = await page.evaluate(() => window.__kibiina.entries().map((e) => e.text));
   assert.ok(texts.some((t) => t.includes("kept two")));
@@ -212,7 +123,7 @@ test("S44: installed once, the app opens with no signal, saves offline, and send
   await addRecord(a, "ledger.sale", "sold while offline", "9000");
   await a.context.setOffline(false);
   await syncNow(a);
-  const names = await (await fetch(`${STORE}/?list=`)).json();
+  const names = await (await fetch(`${STORE()}/?list=`)).json();
   assert.ok(names.length > 0, "the sealed records reached the store");
   await a.context.close();
 });
@@ -320,7 +231,7 @@ test("S48: replay time of a year of records on this machine, and slowed to a che
     const cdp = await a.context.newCDPSession(page);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate });
     const t0 = Date.now();
-    await page.goto(APP);
+    await page.goto(APP());
     await page.waitForFunction(() => window.__kibiina);
     const n = await page.evaluate(() => window.__kibiina.entries().length);
     const ms = Date.now() - t0;

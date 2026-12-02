@@ -14,7 +14,7 @@ first three are in `docs/briefs/`.
 | M2 | Circle and membership | built: control payloads, membership rules by seq, pins for removal and role change, three-admin limit, no-last-admin, contributor kinds, sealed epoch keys, S14 to S23 and cheat tests, a 50-seed soak. Open: G-021 (first key travels with the invite), G-022 (per-author cap) |
 | M3 | Persistence, folder sync, blind store, bundles, CLI | built: SQLite store, segments with the dropped fields, push and pull over a folder, `.circle` bundles, join by request and invite codes, the `kibiina` command, parser fuzz, sync scenarios. Open: the week of dogfood, S31 to S36 on a real folder service, G-024 to G-028 |
 | M4 | Recovery and health | built: eight words (BIP-39 list), Argon2id and HKDF (V024, reproduced by the Python reader), recovery pointer, restore onto a blank device, `restore-test` that writes nothing, `remove` with a key change, `status` with health, heartbeat, recovery card (text and print page), checkpoint and proof. S24 to S29 green. Open: S53 run by a human who was not at setup, G-030, G-034 |
-| M5 | Browser build and the farm pilot slice | built and tested in desktop Chromium: WebAssembly engine, TypeScript library, IndexedDB with a journal, one-writer lock, HTTP blind-store adapter and reference server, the ledger testbed, offline shell, signed-release check. Open: Safari and the iPad (G-043), photos of records (G-039), the chosen host and store (Q3), the human scenarios S49 to S52, replay time (G-037) |
+| M5 | Browser build and the farm pilot slice | built and tested in desktop Chromium: WebAssembly engine, TypeScript library, IndexedDB with a journal, one-writer lock, HTTP blind-store adapter and reference server, the ledger testbed, offline shell, signed-release check. Photos of records built (ADR-0016). Open: Safari and the iPad (G-043, G-046), the chosen host and store (Q3), the human scenarios S49 to S52, replay time (G-037) |
 | M6 | Simulator soak and gap hunt | not started |
 | M7 | First real consumers | not started |
 | M8 | Hardening and the internal review | not started |
@@ -164,7 +164,7 @@ Tasks:
 - [x] `examples/ledger-pwa`: a tiny ledger that adds rows, shows who wrote them, shows health, lets someone in, takes a lost device out and restores from the words. The "road" a record arrived by is not shown yet.
 - [~] Offline shell works in Chromium (S44). Install prompts and iPad Safari are not tested (G-043).
 - [~] Release signing and the check before an update is offered are built. They detect and warn but cannot veto (G-038).
-- [ ] Blob adds with thumbnails and resumable chunks (spec 07), for photographed record books. Not started (G-039).
+- [x] Blob adds with thumbnails and resumable chunks (spec 07, ADR-0016), for photographed record books. Built and tested in Chromium; iPad camera files untried (G-046).
 - [~] S40, S42, S43, S44, S48 and S52 pass in Chromium (`./scripts/web-test.sh`) and are recorded in `docs/LAB.md`. S41, S46, S49 to S51, S55 and everything on a real iPad or phone are not run.
 
 Gate: S49 to S52 each run once with a real person and logged; the 14-day

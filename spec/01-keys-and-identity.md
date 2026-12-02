@@ -29,7 +29,8 @@ Use audited implementations only. Do not write primitives.
 | `circle/v0/segment-tag` | Segment name tags |
 | `circle/v0/recovery-locate` | Where a blank device looks for the recovery pointer |
 | `circle/v0/recovery-keys` | Deriving the recovery key pair. The Argon2id salt, and with `/sign` and `/agree` the two HKDF info strings |
-| `circle/v0/blob-key` | Per-blob encryption key |
+| `circle/v0/blob-key` | Per-blob encryption key, nonces, content hash and the blob directory tag (spec 07) |
+| `circle/v0/blob-chunk` | The name of a sealed blob chunk |
 | `circle/v0/checkpoint` | Checkpoint hash |
 | `circle/v0/invite-check` | Four-byte check on request and invite codes (typo detection, not security) |
 | `circle/v0/state-hash` | Hash over the ids of the entries that count, in replay order, to compare two replicas |

@@ -14,13 +14,17 @@ export class Db {
 
   static open(name: string): Promise<Db> {
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open(`kibiina-${name}`, 1);
-      req.onupgradeneeded = () => {
+      const req = indexedDB.open(`kibiina-${name}`, 2);
+      req.onupgradeneeded = (ev) => {
         const db = req.result;
-        db.createObjectStore("device");
-        db.createObjectStore("kv");
-        db.createObjectStore("entries", { keyPath: ["author", "seq"] });
-        db.createObjectStore("seen");
+        if (ev.oldVersion < 1) {
+          db.createObjectStore("device");
+          db.createObjectStore("kv");
+          db.createObjectStore("entries", { keyPath: ["author", "seq"] });
+          db.createObjectStore("seen");
+        }
+        // Version 2: sealed pieces of photographs, kept until they are sent.
+        if (ev.oldVersion < 2) db.createObjectStore("chunks");
       };
       req.onsuccess = () => resolve(new Db(req.result));
       req.onerror = () => reject(req.error);
@@ -96,6 +100,82 @@ export class Db {
           tx.objectStore("entries").put({ author: op[1], seq: op[2], id: op[3], bytes: op[4] });
         else for (const n of op[1]) tx.objectStore("seen").put(1, n);
       }
+    });
+  }
+
+  // ---- sealed pieces of photographs ----------------------------------------------
+
+  /** Keep sealed pieces. `uploaded` false means they still have to be sent. */
+  putChunks(rows: { hash: string; bytes: Uint8Array; dir: string; mine: boolean }[]): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction("chunks", "readwrite", { durability: "strict" });
+      const s = tx.objectStore("chunks");
+      for (const r of rows) {
+        const get = s.get(r.hash);
+        get.onsuccess = () => {
+          // The same piece twice is stored once, and never marked unsent again.
+          if (get.result === undefined) s.put({ bytes: r.bytes, dir: r.dir, uploaded: !r.mine, mine: r.mine }, r.hash);
+        };
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error("the write was cancelled"));
+    });
+  }
+
+  chunk(hash: string): Promise<Uint8Array | null> {
+    return new Promise((resolve, reject) => {
+      const r = this.db.transaction("chunks").objectStore("chunks").get(hash);
+      r.onsuccess = () => resolve(r.result ? (r.result.bytes as Uint8Array) : null);
+      r.onerror = () => reject(r.error);
+    });
+  }
+
+  /** Pieces made here that have not reached the shared place. */
+  pendingChunks(): Promise<{ hash: string; bytes: Uint8Array; dir: string }[]> {
+    return new Promise((resolve, reject) => {
+      const out: { hash: string; bytes: Uint8Array; dir: string }[] = [];
+      const cur = this.db.transaction("chunks").objectStore("chunks").openCursor();
+      cur.onsuccess = () => {
+        const c = cur.result;
+        if (!c) return resolve(out);
+        if (!c.value.uploaded) out.push({ hash: c.key as string, bytes: c.value.bytes, dir: c.value.dir });
+        c.continue();
+      };
+      cur.onerror = () => reject(cur.error);
+    });
+  }
+
+  markUploaded(hash: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction("chunks", "readwrite", { durability: "strict" });
+      const s = tx.objectStore("chunks");
+      const get = s.get(hash);
+      get.onsuccess = () => {
+        if (get.result) s.put({ ...get.result, uploaded: true }, hash);
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  /** Bytes of pieces made here (against the budget) and of pieces still unsent. */
+  chunkBytes(): Promise<{ mine: number; pending: number; pendingCount: number }> {
+    return new Promise((resolve, reject) => {
+      const out = { mine: 0, pending: 0, pendingCount: 0 };
+      const cur = this.db.transaction("chunks").objectStore("chunks").openCursor();
+      cur.onsuccess = () => {
+        const c = cur.result;
+        if (!c) return resolve(out);
+        const n = (c.value.bytes as Uint8Array).length;
+        if (c.value.mine) out.mine += n;
+        if (!c.value.uploaded) {
+          out.pending += n;
+          out.pendingCount++;
+        }
+        c.continue();
+      };
+      cur.onerror = () => reject(cur.error);
     });
   }
 
