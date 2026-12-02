@@ -15,7 +15,7 @@ rural estate (`docs/ESTATE.md`). It is infrastructure, not an app, and not a
 hosted product. Read `docs/adr/0007-internal-first.md` (who we build for first)
 and `docs/adr/0011-open-source.md` (why the repository is open) before anything else.
 
-Status: **M1 log core built**. The core encodes, seals, signs, ingests (all seven checks), replays and hashes state, with conformance vectors and an independent second reader. A folder blind store and the health rules exist. Membership (M2), persistence and sync (M3), recovery (M4) and the browser build (M5) are still to build.
+Status: **M2 membership built**. The core encodes, seals, signs, ingests (all seven checks), judges membership and roles by seq (ADR-0012), replays and hashes state, with conformance vectors and an independent second reader. A folder blind store and the health rules exist. Persistence and sync (M3), recovery (M4) and the browser build (M5) are still to build.
 The device lab (`docs/LAB.md`, Lab 0) can run today on devices we already own.
 
 ## Read in this order
@@ -69,7 +69,7 @@ farmer's relative on a cheap phone, not for engineers.
 |------|------|
 | `spec/` | The protocol. Normative |
 | `conformance/` | Test vectors, byte exact, and `check_vectors.py`, the second reader |
-| `crates/kibiina-core` | Types, codec, seal, ingest log, clock, replay. Pure, no dependencies |
+| `crates/kibiina-core` | Types, codec, seal, ingest log, membership, clock, replay. Pure, no dependencies |
 | `crates/kibiina-crypto` | The only crate with crypto dependencies (ADR-0006) |
 | `crates/kibiina-store` | The `Store` trait and an in-memory store |
 | `crates/kibiina-sync` | Blind stores, segment names, roads |

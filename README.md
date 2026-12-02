@@ -43,8 +43,8 @@ database is a view rebuilt from it (`docs/adr/0008-log-is-truth-projection-is-a-
 | Spec | draft v0 in `spec/` |
 | Types, folder store, segment names, health rules | built and tested |
 | Log core: encoding, signing, sealing, ingest checks, forks, clock, replay, vectors | built and tested (M1) |
-| Circle membership and roles | next (M2) |
-| Persistence, folder sync, recovery, browser build, the farm pilot | after that (M3 to M5) |
+| Circle membership, roles, removal with pins, sealed epoch keys | built and tested (M2) |
+| Persistence, folder sync, recovery, browser build, the farm pilot | next (M3 to M5) |
 
 Starting a session: `docs/HANDOVER.md`. The picture of the whole thing: `docs/map/implementation-map.html`. Plan: `docs/BUILD_PLAN.md`. Tests: `docs/TEST_PLAN.md`. Open decisions:
 `docs/OPEN_QUESTIONS.md`. Known gaps: `docs/GAPS.md`.

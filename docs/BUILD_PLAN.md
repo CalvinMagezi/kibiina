@@ -11,7 +11,7 @@ first three are in `docs/briefs/`.
 |-----------|------|-------|
 | M0 | Foundations and spike | partly done: ADR-0006 written, SECURITY.md and CI done, personal-data guard added; spike and probe canary still open (G-015, Lab 0) |
 | M1 | Log core | built except S57 and the iPad run of the core as WebAssembly: codec, seal and open, seven ingest checks, forks, clock, replay, state hash, vectors V001 to V020 with a second reader, S47 measured |
-| M2 | Circle and membership | not started |
+| M2 | Circle and membership | built: control payloads, membership rules by seq, pins for removal and role change, three-admin limit, no-last-admin, contributor kinds, sealed epoch keys, S14 to S23 and cheat tests, a 50-seed soak. Open: G-021 (first key travels with the invite), G-022 (per-author cap) |
 | M3 | Persistence, folder sync, blind store, bundles, CLI | not started |
 | M4 | Recovery and health | not started |
 | M5 | Browser build and the farm pilot slice | not started |
@@ -96,12 +96,12 @@ timing.
 
 Tasks:
 
-- [ ] Control entry kinds from spec 02 and the membership state machine (`control_state`).
-- [ ] Genesis, add, remove with pin, pin, role change, rotate.
-- [ ] Sealing keys to members (sealed box) and holding pending entries until a key arrives.
-- [ ] Rules for concurrent control entries and the no-admin-left check.
-- [ ] Contributor kind filters.
-- [ ] Sim scenarios S14 to S23.
+- [x] Control entry kinds from spec 02 and the membership state machine (`kibiina-core::membership`).
+- [x] Genesis, add, remove with pin, pin, role change, rotate.
+- [x] Sealing keys to members (sealed box, `kibiina-crypto`) and holding pending entries until a key arrives. Opening keys on join is G-021.
+- [x] Rules for concurrent control entries and the no-admin-left check (ADR-0012).
+- [x] Contributor kind filters.
+- [x] Sim scenarios S14 to S23: rule-level tests in `kibiina-crypto/tests/membership.rs`, and a 50-seed story under the full fault mix in `kibiina-sim/tests/membership_soak.rs`.
 - [ ] Update `docs/THREAT_MODEL.md` with anything learned.
 
 Gate: S14 to S23 pass under the full fault mix with 50 seeds.

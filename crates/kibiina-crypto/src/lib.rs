@@ -12,7 +12,7 @@
 use chacha20poly1305::aead::{Aead as _, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};
-use kibiina_core::crypto::{Aead, Entropy, Hasher, Signer, Verifier};
+use kibiina_core::crypto::{Aead, Entropy, Hasher, KeyAgreement, Signer, Verifier};
 use kibiina_core::ids::DeviceId;
 use sha2::{Digest, Sha256};
 
@@ -119,6 +119,55 @@ impl Aead for XChaChaAead {
     }
 }
 
+/// Sealed boxes with the libsodium `crypto_box_seal` construction: an ephemeral
+/// X25519 key, XSalsa20-Poly1305, and a nonce derived from both public keys.
+/// Used to hand epoch keys to members.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SealedBoxes;
+
+/// Lets a `crypto_box` call draw from our injected [`Entropy`].
+struct EntropyRng<'a>(&'a dyn Entropy);
+
+impl rand_core::RngCore for EntropyRng<'_> {
+    fn next_u32(&mut self) -> u32 {
+        let mut b = [0u8; 4];
+        self.0.fill(&mut b);
+        u32::from_le_bytes(b)
+    }
+    fn next_u64(&mut self) -> u64 {
+        let mut b = [0u8; 8];
+        self.0.fill(&mut b);
+        u64::from_le_bytes(b)
+    }
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        self.0.fill(dest);
+    }
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+        self.0.fill(dest);
+        Ok(())
+    }
+}
+
+// The injected source must be a secure one wherever real keys are involved.
+// Tests inject seeded bytes on purpose; production passes `OsEntropy`.
+impl rand_core::CryptoRng for EntropyRng<'_> {}
+
+impl KeyAgreement for SealedBoxes {
+    fn agreement_public(&self, secret: &[u8; 32]) -> [u8; 32] {
+        *crypto_box::SecretKey::from(*secret).public_key().as_bytes()
+    }
+
+    fn seal_to(&self, recipient: &[u8; 32], plaintext: &[u8], entropy: &dyn Entropy) -> Vec<u8> {
+        crypto_box::PublicKey::from(*recipient)
+            .seal(&mut EntropyRng(entropy), plaintext)
+            .expect("sealing an in-memory buffer cannot fail")
+    }
+
+    fn open_sealed(&self, secret: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>> {
+        crypto_box::SecretKey::from(*secret).unseal(sealed).ok()
+    }
+}
+
 /// The operating system's secure random source.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OsEntropy;
@@ -135,6 +184,7 @@ pub struct Suite {
     pub hasher: Sha256Hasher,
     pub verifier: Ed25519Verifier,
     pub aead: XChaChaAead,
+    pub boxes: SealedBoxes,
 }
 
 impl Suite {
@@ -197,6 +247,20 @@ mod tests {
         bad[0] ^= 1;
         assert!(XChaChaAead.open(&key, &nonce, b"header", &bad).is_none());
         assert!(XChaChaAead.open(&[8; 32], &nonce, b"header", &ct).is_none());
+    }
+
+    #[test]
+    fn sealed_box_opens_only_for_its_recipient() {
+        let (a, b) = ([5u8; 32], [6u8; 32]);
+        let pa = SealedBoxes.agreement_public(&a);
+        let sealed = SealedBoxes.seal_to(&pa, b"epoch key", &OsEntropy);
+        assert_eq!(SealedBoxes.open_sealed(&a, &sealed).unwrap(), b"epoch key");
+        assert!(SealedBoxes.open_sealed(&b, &sealed).is_none());
+        let mut bad = sealed.clone();
+        bad[40] ^= 1;
+        assert!(SealedBoxes.open_sealed(&a, &bad).is_none());
+        // Two boxes of the same text differ: the ephemeral key is fresh.
+        assert_ne!(sealed, SealedBoxes.seal_to(&pa, b"epoch key", &OsEntropy));
     }
 
     #[test]

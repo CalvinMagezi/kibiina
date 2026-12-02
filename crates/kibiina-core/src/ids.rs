@@ -51,7 +51,7 @@ id32!(
 );
 
 /// Key generation counter. Rotates when a member is removed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct Epoch(pub u32);
 
 #[cfg(test)]

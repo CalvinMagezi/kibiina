@@ -1,0 +1,696 @@
+//! Control payloads and the membership rules. See `spec/02-circle-and-membership.md`.
+//!
+//! The rules are a pure function of the control entries a replica holds, so two
+//! replicas holding the same entries agree. Nothing here reads a clock or does
+//! I/O. The protocol parses *control* payloads only; data payloads stay opaque
+//! (ADR-0004).
+
+use std::collections::BTreeMap;
+
+use crate::cbor::{Dec, Enc};
+use crate::entry::{EntryClass, Header};
+use crate::error::Error;
+use crate::ids::{DeviceId, EntryId, Epoch};
+use crate::log::Log;
+use crate::role::Role;
+
+pub const KIND_CREATE: &str = "circle.create";
+pub const KIND_ADD: &str = "member.add";
+pub const KIND_REMOVE: &str = "member.remove";
+pub const KIND_PIN: &str = "member.pin";
+pub const KIND_ROLE: &str = "role.change";
+pub const KIND_ROTATE: &str = "epoch.rotate";
+pub const KIND_STORE: &str = "store.config";
+
+/// At most this many admins besides the recovery member (spec 02, v0 limit).
+pub const MAX_ADMINS: usize = 3;
+const MAX_LABEL: usize = 64;
+const MAX_KINDS: u64 = 64;
+const MAX_SEALED_LIST: u64 = 256;
+const MAX_SEALED: usize = 1024;
+
+/// A parsed control payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Control {
+    Create {
+        /// Names the circle for humans ("farm").
+        tag: String,
+        creator_agreement: [u8; 32],
+        recovery: DeviceId,
+        recovery_agreement: [u8; 32],
+        /// Epoch 0 key sealed to the creator and the recovery member.
+        sealed_keys: Vec<(DeviceId, Vec<u8>)>,
+    },
+    Add {
+        device: DeviceId,
+        agreement: [u8; 32],
+        role: Role,
+        label: String,
+        allowed_kinds: Vec<String>,
+        /// Epoch keys sealed to the new member, one per epoch it may read.
+        sealed_keys: Vec<(Epoch, Vec<u8>)>,
+    },
+    Remove {
+        device: DeviceId,
+        /// Last seq of that device the admin has seen.
+        pin: u64,
+        new_epoch: Epoch,
+    },
+    Pin {
+        device: DeviceId,
+        pin: u64,
+        reason: String,
+    },
+    RoleChange {
+        device: DeviceId,
+        role: Role,
+        allowed_kinds: Vec<String>,
+        /// The new role applies to entries above this seq.
+        pin: u64,
+    },
+    Rotate {
+        new_epoch: Epoch,
+        /// New key sealed to every remaining member.
+        sealed_keys: Vec<(DeviceId, Vec<u8>)>,
+    },
+    StoreConfig {
+        sealed: Vec<u8>,
+    },
+}
+
+fn role_code(r: Role) -> u64 {
+    match r {
+        Role::Admin => 0,
+        Role::Writer => 1,
+        Role::Contributor => 2,
+        Role::Reader => 3,
+    }
+}
+
+fn role_from(code: u64) -> Result<Role, Error> {
+    Ok(match code {
+        0 => Role::Admin,
+        1 => Role::Writer,
+        2 => Role::Contributor,
+        3 => Role::Reader,
+        _ => return Err(Error::BadEncoding("unknown role")),
+    })
+}
+
+fn put_kinds(e: &mut Enc, kinds: &[String]) {
+    e.array(kinds.len() as u64);
+    for k in kinds {
+        e.text(k);
+    }
+}
+
+fn get_kinds(d: &mut Dec) -> Result<Vec<String>, Error> {
+    let n = d.array()?;
+    if n > MAX_KINDS {
+        return Err(Error::BadEncoding("too many kinds"));
+    }
+    (0..n)
+        .map(|_| d.text(crate::codec::MAX_KIND).map(str::to_string))
+        .collect()
+}
+
+fn put_by_device(e: &mut Enc, v: &[(DeviceId, Vec<u8>)]) {
+    e.array(v.len() as u64);
+    for (d, s) in v {
+        e.array(2).bytes(&d.0).bytes(s);
+    }
+}
+
+fn get_by_device(d: &mut Dec) -> Result<Vec<(DeviceId, Vec<u8>)>, Error> {
+    let n = d.array()?;
+    if n > MAX_SEALED_LIST {
+        return Err(Error::BadEncoding("too many sealed keys"));
+    }
+    (0..n)
+        .map(|_| {
+            if d.array()? != 2 {
+                return Err(Error::BadEncoding("sealed key pair"));
+            }
+            Ok((
+                DeviceId(d.bytes_exact::<32>()?),
+                d.bytes(MAX_SEALED)?.to_vec(),
+            ))
+        })
+        .collect()
+}
+
+impl Control {
+    /// The entry `kind` this payload belongs to.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Control::Create { .. } => KIND_CREATE,
+            Control::Add { .. } => KIND_ADD,
+            Control::Remove { .. } => KIND_REMOVE,
+            Control::Pin { .. } => KIND_PIN,
+            Control::RoleChange { .. } => KIND_ROLE,
+            Control::Rotate { .. } => KIND_ROTATE,
+            Control::StoreConfig { .. } => KIND_STORE,
+        }
+    }
+
+    /// Canonical bytes of the payload.
+    pub fn encode(&self) -> Vec<u8> {
+        let mut e = Enc::new();
+        match self {
+            Control::Create {
+                tag,
+                creator_agreement,
+                recovery,
+                recovery_agreement,
+                sealed_keys,
+            } => {
+                e.array(5)
+                    .text(tag)
+                    .bytes(creator_agreement)
+                    .bytes(&recovery.0);
+                e.bytes(recovery_agreement);
+                put_by_device(&mut e, sealed_keys);
+            }
+            Control::Add {
+                device,
+                agreement,
+                role,
+                label,
+                allowed_kinds,
+                sealed_keys,
+            } => {
+                e.array(6)
+                    .bytes(&device.0)
+                    .bytes(agreement)
+                    .uint(role_code(*role));
+                e.text(label);
+                put_kinds(&mut e, allowed_kinds);
+                e.array(sealed_keys.len() as u64);
+                for (epoch, s) in sealed_keys {
+                    e.array(2).uint(u64::from(epoch.0)).bytes(s);
+                }
+            }
+            Control::Remove {
+                device,
+                pin,
+                new_epoch,
+            } => {
+                e.array(3)
+                    .bytes(&device.0)
+                    .uint(*pin)
+                    .uint(u64::from(new_epoch.0));
+            }
+            Control::Pin {
+                device,
+                pin,
+                reason,
+            } => {
+                e.array(3).bytes(&device.0).uint(*pin).text(reason);
+            }
+            Control::RoleChange {
+                device,
+                role,
+                allowed_kinds,
+                pin,
+            } => {
+                e.array(4).bytes(&device.0).uint(role_code(*role));
+                put_kinds(&mut e, allowed_kinds);
+                e.uint(*pin);
+            }
+            Control::Rotate {
+                new_epoch,
+                sealed_keys,
+            } => {
+                e.array(2).uint(u64::from(new_epoch.0));
+                put_by_device(&mut e, sealed_keys);
+            }
+            Control::StoreConfig { sealed } => {
+                e.array(1).bytes(sealed);
+            }
+        }
+        e.finish()
+    }
+
+    /// Strictly decode the payload of an entry of `kind`.
+    pub fn decode(kind: &str, bytes: &[u8]) -> Result<Control, Error> {
+        let mut d = Dec::new(bytes);
+        let want = |d: &mut Dec, n: u64| {
+            if d.array()? == n {
+                Ok(())
+            } else {
+                Err(Error::BadEncoding("control payload has the wrong shape"))
+            }
+        };
+        let c = match kind {
+            KIND_CREATE => {
+                want(&mut d, 5)?;
+                Control::Create {
+                    tag: d.text(MAX_LABEL)?.to_string(),
+                    creator_agreement: d.bytes_exact::<32>()?,
+                    recovery: DeviceId(d.bytes_exact::<32>()?),
+                    recovery_agreement: d.bytes_exact::<32>()?,
+                    sealed_keys: get_by_device(&mut d)?,
+                }
+            }
+            KIND_ADD => {
+                want(&mut d, 6)?;
+                let device = DeviceId(d.bytes_exact::<32>()?);
+                let agreement = d.bytes_exact::<32>()?;
+                let role = role_from(d.uint()?)?;
+                let label = d.text(MAX_LABEL)?.to_string();
+                let allowed_kinds = get_kinds(&mut d)?;
+                let n = d.array()?;
+                if n > MAX_SEALED_LIST {
+                    return Err(Error::BadEncoding("too many sealed keys"));
+                }
+                let sealed_keys = (0..n)
+                    .map(|_| {
+                        if d.array()? != 2 {
+                            return Err(Error::BadEncoding("sealed key pair"));
+                        }
+                        let epoch = u32::try_from(d.uint()?)
+                            .map_err(|_| Error::BadEncoding("epoch too large"))?;
+                        Ok((Epoch(epoch), d.bytes(MAX_SEALED)?.to_vec()))
+                    })
+                    .collect::<Result<_, Error>>()?;
+                Control::Add {
+                    device,
+                    agreement,
+                    role,
+                    label,
+                    allowed_kinds,
+                    sealed_keys,
+                }
+            }
+            KIND_REMOVE => {
+                want(&mut d, 3)?;
+                Control::Remove {
+                    device: DeviceId(d.bytes_exact::<32>()?),
+                    pin: d.uint()?,
+                    new_epoch: Epoch(
+                        u32::try_from(d.uint()?)
+                            .map_err(|_| Error::BadEncoding("epoch too large"))?,
+                    ),
+                }
+            }
+            KIND_PIN => {
+                want(&mut d, 3)?;
+                Control::Pin {
+                    device: DeviceId(d.bytes_exact::<32>()?),
+                    pin: d.uint()?,
+                    reason: d.text(MAX_LABEL * 4)?.to_string(),
+                }
+            }
+            KIND_ROLE => {
+                want(&mut d, 4)?;
+                Control::RoleChange {
+                    device: DeviceId(d.bytes_exact::<32>()?),
+                    role: role_from(d.uint()?)?,
+                    allowed_kinds: get_kinds(&mut d)?,
+                    pin: d.uint()?,
+                }
+            }
+            KIND_ROTATE => {
+                want(&mut d, 2)?;
+                Control::Rotate {
+                    new_epoch: Epoch(
+                        u32::try_from(d.uint()?)
+                            .map_err(|_| Error::BadEncoding("epoch too large"))?,
+                    ),
+                    sealed_keys: get_by_device(&mut d)?,
+                }
+            }
+            KIND_STORE => {
+                want(&mut d, 1)?;
+                Control::StoreConfig {
+                    sealed: d.bytes(MAX_SEALED * 8)?.to_vec(),
+                }
+            }
+            _ => return Err(Error::BadEncoding("unknown control kind")),
+        };
+        d.end()?;
+        Ok(c)
+    }
+}
+
+/// How one entry stands under the membership rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// Counts: part of the circle's history.
+    Valid,
+    /// Cannot be judged yet: something it depends on has not arrived (S14).
+    Pending(&'static str),
+    /// Never counts, on any replica. Kept as evidence, never shown.
+    Invalid(&'static str),
+}
+
+/// One stretch of a member's life under one role. It covers entries with a
+/// seq above `floor` until the next span starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Span {
+    floor: u64,
+    role: Role,
+    allowed: Vec<String>,
+}
+
+/// A device the control log has admitted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Member {
+    pub agreement: [u8; 32],
+    pub label: String,
+    /// The paper-card member that can admit a new device after loss.
+    pub recovery: bool,
+    spans: Vec<Span>,
+    /// Set once removed. Entries above it never count.
+    pub removed_pin: Option<u64>,
+}
+
+impl Member {
+    /// The role and allowed kinds that judge an entry at `seq`, or None when the
+    /// member was removed and `seq` is above the pin.
+    fn span_at(&self, seq: u64) -> Option<&Span> {
+        if self.removed_pin.is_some_and(|p| seq > p) {
+            return None;
+        }
+        self.spans.iter().rev().find(|s| s.floor < seq)
+    }
+
+    /// The role at `seq`, if the member may write at all then.
+    pub fn role_at(&self, seq: u64) -> Option<Role> {
+        self.span_at(seq).map(|s| s.role)
+    }
+
+    /// The newest role, ignoring removal.
+    pub fn current_role(&self) -> Role {
+        self.spans.last().map_or(Role::Reader, |s| s.role)
+    }
+
+    pub fn is_removed(&self) -> bool {
+        self.removed_pin.is_some()
+    }
+
+    fn is_active_admin(&self) -> bool {
+        !self.is_removed() && !self.recovery && self.current_role() == Role::Admin
+    }
+}
+
+/// What the control log says right now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ControlState {
+    pub genesis: Option<EntryId>,
+    pub tag: Option<String>,
+    pub members: BTreeMap<DeviceId, Member>,
+    pub epoch: Epoch,
+    /// The verdict on every control entry held.
+    pub status: BTreeMap<EntryId, Status>,
+}
+
+impl ControlState {
+    /// Admins that count against the limit of three: not removed, not the
+    /// recovery member.
+    pub fn active_admins(&self) -> usize {
+        self.members
+            .values()
+            .filter(|m| m.is_active_admin())
+            .count()
+    }
+
+    /// Judge an entry's header by who wrote it, at which seq, of which kind.
+    /// Control entries are judged for authority only. Their effect is in
+    /// [`evaluate_control`]. Data entries are judged for the role at their seq.
+    pub fn judge(&self, h: &Header) -> Status {
+        let Some(m) = self.members.get(&h.author) else {
+            return Status::Pending("author has not been added yet");
+        };
+        let Some(span) = m.span_at(h.seq) else {
+            return Status::Invalid("written after the removal pin");
+        };
+        match h.class {
+            EntryClass::Control => {
+                if span.role.can_sign_control() {
+                    Status::Valid
+                } else {
+                    Status::Invalid("only an admin writes control entries")
+                }
+            }
+            EntryClass::Data => {
+                if span.role.can_write_kind(&span.allowed, &h.kind) {
+                    Status::Valid
+                } else {
+                    Status::Invalid("the role does not allow this kind")
+                }
+            }
+        }
+    }
+}
+
+/// Replay the control entries a log holds, in replay order, and say what they
+/// mean. A pure function: the same entries always give the same state.
+///
+/// The model (ADR-0012) judges everything by the author's seq, never by the
+/// `control_head` the author claims, so a late arrival or a backdated head
+/// cannot change an outcome:
+///
+/// * a device is a member once a valid `member.add` (or the genesis) names it;
+/// * its role at seq `s` is the newest span whose floor is below `s`;
+/// * after removal, entries above the pin never count.
+pub fn evaluate_control(log: &Log) -> ControlState {
+    let mut st = ControlState::default();
+    let ordered = log.replay();
+    let control: Vec<_> = ordered
+        .into_iter()
+        .filter(|e| e.header.class == EntryClass::Control)
+        .collect();
+
+    // The genesis first: it is what makes anyone a member.
+    for e in &control {
+        if e.header.kind != KIND_CREATE {
+            continue;
+        }
+        let verdict = (|| {
+            if st.genesis.is_some() {
+                return Status::Invalid("a circle has one genesis");
+            }
+            if e.header.seq != 1 || e.header.control_head.is_some() {
+                return Status::Invalid("the genesis is seq 1 with no control head");
+            }
+            let Some(payload) = log.payload(&e.id) else {
+                return Status::Pending("payload is sealed");
+            };
+            let Ok(Control::Create {
+                tag,
+                creator_agreement,
+                recovery,
+                recovery_agreement,
+                ..
+            }) = Control::decode(KIND_CREATE, payload)
+            else {
+                return Status::Invalid("bad genesis payload");
+            };
+            if recovery == e.header.author {
+                return Status::Invalid("the recovery member is a different device");
+            }
+            st.genesis = Some(e.id);
+            st.tag = Some(tag);
+            st.members.insert(
+                e.header.author,
+                new_member(creator_agreement, "creator", false, Role::Admin, Vec::new()),
+            );
+            st.members.insert(
+                recovery,
+                new_member(
+                    recovery_agreement,
+                    "recovery",
+                    true,
+                    Role::Admin,
+                    Vec::new(),
+                ),
+            );
+            Status::Valid
+        })();
+        st.status.insert(e.id, verdict);
+    }
+
+    // Judge each entry after the control head it names, so a device whose clock
+    // runs behind is not judged before the entries that made it a member. Among
+    // the entries ready at once, replay order decides.
+    let mut waiting: Vec<_> = control
+        .iter()
+        .filter(|e| e.header.kind != KIND_CREATE)
+        .collect();
+    let mut done: std::collections::BTreeSet<EntryId> = st.genesis.into_iter().collect();
+    while !waiting.is_empty() {
+        let ready = waiting.iter().position(|e| match e.header.control_head {
+            None => true,
+            Some(head) => {
+                done.contains(&head)
+                    || log
+                        .get(&head)
+                        .is_none_or(|h| h.header.class != EntryClass::Control)
+            }
+        });
+        // A cycle cannot happen (ids are hashes), but never loop forever.
+        let e = waiting.remove(ready.unwrap_or(0));
+        let h = &e.header;
+        let verdict = (|| {
+            if st.genesis.is_none() {
+                return Status::Pending("the genesis has not arrived");
+            }
+            let Some(payload) = log.payload(&e.id) else {
+                return Status::Pending("payload is sealed");
+            };
+            if let Some(head) = h.control_head {
+                match log.get(&head) {
+                    None => return Status::Pending("control head has not arrived"),
+                    Some(x) if x.header.class != EntryClass::Control => {
+                        return Status::Invalid("control head is not a control entry");
+                    }
+                    Some(_) => {}
+                }
+            }
+            match st.judge(h) {
+                Status::Valid => {}
+                other => return other,
+            }
+            let Ok(c) = Control::decode(&h.kind, payload) else {
+                return Status::Invalid("bad control payload");
+            };
+            apply(&mut st, c)
+        })();
+        st.status.insert(e.id, verdict);
+        done.insert(e.id);
+    }
+    st
+}
+
+fn new_member(
+    agreement: [u8; 32],
+    label: &str,
+    recovery: bool,
+    role: Role,
+    allowed: Vec<String>,
+) -> Member {
+    Member {
+        agreement,
+        label: label.to_string(),
+        recovery,
+        spans: vec![Span {
+            floor: 0,
+            role,
+            allowed,
+        }],
+        removed_pin: None,
+    }
+}
+
+fn apply(st: &mut ControlState, c: Control) -> Status {
+    match c {
+        Control::Create { .. } => Status::Invalid("a circle has one genesis"),
+        Control::Add {
+            device,
+            agreement,
+            role,
+            label,
+            allowed_kinds,
+            ..
+        } => {
+            if st.members.contains_key(&device) {
+                return Status::Invalid("already a member");
+            }
+            if role == Role::Admin && st.active_admins() >= MAX_ADMINS {
+                return Status::Invalid("at most three admins besides the recovery member");
+            }
+            st.members.insert(
+                device,
+                new_member(agreement, &label, false, role, allowed_kinds),
+            );
+            Status::Valid
+        }
+        Control::Remove { device, pin, .. } => {
+            let admins_left = st
+                .members
+                .iter()
+                .filter(|(d, m)| **d != device && m.is_active_admin())
+                .count();
+            let Some(m) = st.members.get_mut(&device) else {
+                return Status::Invalid("not a member");
+            };
+            if m.recovery {
+                return Status::Invalid("the recovery member cannot be removed");
+            }
+            if m.is_removed() {
+                return Status::Invalid("already removed");
+            }
+            if m.is_active_admin() && admins_left == 0 {
+                return Status::Invalid("would leave no admin");
+            }
+            m.removed_pin = Some(pin);
+            Status::Valid
+        }
+        Control::Pin { device, pin, .. } => {
+            let Some(m) = st.members.get_mut(&device) else {
+                return Status::Invalid("not a member");
+            };
+            if let Some(old) = m.removed_pin {
+                if pin <= old {
+                    return Status::Invalid("a pin only goes up");
+                }
+                m.removed_pin = Some(pin);
+            } else {
+                let span = m.spans.last_mut().expect("a member has a span");
+                if pin <= span.floor {
+                    return Status::Invalid("a pin only goes up");
+                }
+                // Entries up to the pin keep the earlier role.
+                span.floor = pin;
+            }
+            Status::Valid
+        }
+        Control::RoleChange {
+            device,
+            role,
+            allowed_kinds,
+            pin,
+        } => {
+            let active_admins = st.active_admins();
+            let other_admins = st
+                .members
+                .iter()
+                .filter(|(d, m)| **d != device && m.is_active_admin())
+                .count();
+            let Some(m) = st.members.get_mut(&device) else {
+                return Status::Invalid("not a member");
+            };
+            if m.recovery {
+                return Status::Invalid("the recovery member stays an admin");
+            }
+            if m.is_removed() {
+                return Status::Invalid("already removed");
+            }
+            let floor = m.spans.last().map_or(0, |s| s.floor);
+            if pin < floor {
+                return Status::Invalid("a pin only goes up");
+            }
+            if role == Role::Admin && !m.is_active_admin() && active_admins >= MAX_ADMINS {
+                return Status::Invalid("at most three admins besides the recovery member");
+            }
+            if role != Role::Admin && m.is_active_admin() && other_admins == 0 {
+                return Status::Invalid("would leave no admin");
+            }
+            m.spans.push(Span {
+                floor: pin,
+                role,
+                allowed: allowed_kinds,
+            });
+            Status::Valid
+        }
+        Control::Rotate { new_epoch, .. } => {
+            if new_epoch.0 != st.epoch.0 + 1 {
+                return Status::Invalid("an epoch rotation goes up by one");
+            }
+            st.epoch = new_epoch;
+            Status::Valid
+        }
+        Control::StoreConfig { .. } => Status::Valid,
+    }
+}

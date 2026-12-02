@@ -11,6 +11,16 @@ pub const LABEL_ENTRY_ID: &str = "circle/v0/entry-id";
 /// Domain label for the signature input (spec 01).
 pub const LABEL_HEADER_SIG: &str = "circle/v0/header-sig";
 
+/// Domain label for the circle id (spec 01).
+pub const LABEL_CIRCLE_ID: &str = "circle/v0/circle-id";
+
+/// The circle id is the hash of its genesis entry's id. The genesis header
+/// carries 32 zero bytes where the circle id would go, since the id cannot
+/// name itself.
+pub fn circle_id_of(hasher: &dyn Hasher, genesis: &EntryId) -> crate::ids::CircleId {
+    crate::ids::CircleId(hasher.hash(LABEL_CIRCLE_ID, &[&genesis.0]))
+}
+
 /// The id of an entry: `H(label, header_bytes, H(label, ciphertext))`.
 pub fn entry_id(hasher: &dyn Hasher, header_bytes: &[u8], ciphertext: &[u8]) -> EntryId {
     let ct_hash = hasher.hash(LABEL_ENTRY_ID, &[ciphertext]);

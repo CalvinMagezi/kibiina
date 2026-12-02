@@ -12,7 +12,7 @@ waiting on the maintainer.
   pull-first transport (ADR-0005), internal first with kill criteria (ADR-0007),
   the log is truth and SQLite is a disposable view (ADR-0008), Rust core with a
   second reader later (ADR-0009), any owned device can be a blind store (ADR-0010).
-- **Written since:** ADR-0006 (crypto crates), ADR-0011 (open source). ADR-0003
+- **Written since:** ADR-0006 (crypto crates), ADR-0011 (open source), ADR-0012 (membership by seq). ADR-0003
   is decided for M1 by default because the spike was not run (G-015).
 - **Built and tested:** seven crates. `kibiina-core` (types, roles, ids, errors,
   traits, plus the M1 log core: strict CBOR, codec, seal and open, ingest checks,
@@ -21,7 +21,7 @@ waiting on the maintainer.
   S01 to S04, S06 to S08, S10, S11, S13, S37, S38 and a soak), `kibiina-store` (the `Store` trait and an
   in-memory store), `kibiina-sync` (segment names, the `BlindStore` trait, a folder
   store), `kibiina-backup` (the health rule and phrase strength), `kibiina-cli` (named commands, none implemented).
-- **Not built:** membership and roles (M2), persistence, folder sync, bundles and
+- **Not built:** persistence, folder sync, bundles and
   the CLI (M3), recovery and health (M4), the browser build (M5).
 - **Plan:** `docs/BUILD_PLAN.md`. Critical path M0, M1, M2, M3, M5, then the farm
   pilot. M4 (tested restore) must land before anyone is told their data is safe.
@@ -31,8 +31,10 @@ waiting on the maintainer.
 
 ## Your first session
 
-M1 is built (see `docs/BUILD_PLAN.md`). Next is `docs/briefs/BRIEF-02-membership-persistence-recovery.md`
-(M2). The leftovers of BRIEF-01 are: the real spike and the iPad WebAssembly run
+M1 and M2 are built (see `docs/BUILD_PLAN.md`). Next is Part 2 of
+`docs/briefs/BRIEF-02-membership-persistence-recovery.md` (M3: persistence, folder
+sync, bundles, CLI). Read ADR-0012 first, and G-021 (how a new member gets its
+first key) before the join flow. The leftovers of BRIEF-01 are: the real spike and the iPad WebAssembly run
 (G-015), `cargo audit` and `cargo deny` in CI (G-020), and Part 2, which is a
 maintainer job.
 

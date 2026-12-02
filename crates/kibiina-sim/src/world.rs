@@ -18,7 +18,7 @@ use kibiina_core::ids::{CircleId, DeviceId, EntryId, Epoch};
 use kibiina_core::log::{AllowAll, Crypto, Ingested, Log};
 use kibiina_core::seal::seal_entry;
 
-use crate::{Fault, FaultPlan, Rng};
+use crate::{FaultPlan, Net, Rng};
 
 /// Seeded bytes for nonces. Not for real keys.
 struct SimEntropy(RefCell<Rng>);
@@ -81,7 +81,7 @@ pub struct World<'a> {
     epoch_key: [u8; 32],
     entropy: SimEntropy,
     rng: Rng,
-    plan: FaultPlan,
+    net: Net,
     pub now_ms: u64,
     pub devices: Vec<SimDevice>,
 }
@@ -97,7 +97,7 @@ impl<'a> World<'a> {
             epoch_key,
             entropy: SimEntropy(RefCell::new(Rng::new(seed ^ 0xA5A5))),
             rng: Rng::new(seed),
-            plan,
+            net: Net::new(plan),
             now_ms: 1_700_000_000_000,
             devices: Vec::new(),
         }
@@ -164,48 +164,8 @@ impl<'a> World<'a> {
         id
     }
 
-    /// Run the fault plan over a batch of entry bytes.
     fn transmit(&mut self, batch: Vec<Vec<u8>>) -> Vec<Vec<u8>> {
-        let mut out = Vec::new();
-        for bytes in batch {
-            if self.fires(Fault::Drop) {
-                continue;
-            }
-            let mut copy = bytes.clone();
-            if self.fires(Fault::Corrupt) && !copy.is_empty() {
-                let at = self.rng.below(copy.len() as u64) as usize;
-                copy[at] ^= 1 << self.rng.below(8);
-            }
-            if self.fires(Fault::Truncate) && copy.len() > 1 {
-                let keep = self.rng.below(copy.len() as u64) as usize;
-                copy.truncate(keep);
-            }
-            let copies = if self.fires(Fault::Duplicate) {
-                2 + self.rng.below(3) as usize
-            } else {
-                1
-            };
-            for _ in 0..copies {
-                out.push(copy.clone());
-            }
-        }
-        if self.fires(Fault::Reorder) {
-            for i in (1..out.len()).rev() {
-                let j = self.rng.below(i as u64 + 1) as usize;
-                out.swap(i, j);
-            }
-        }
-        out
-    }
-
-    fn fires(&mut self, fault: Fault) -> bool {
-        let p = self
-            .plan
-            .per_mille
-            .iter()
-            .find(|(f, _)| *f == fault)
-            .map_or(0, |(_, p)| *p);
-        p > 0 && self.rng.chance(p)
+        self.net.transmit(batch)
     }
 
     /// Hand `to` exactly these bytes, with no faults added. For scenarios that

@@ -36,6 +36,18 @@ pub trait Aead {
     ) -> Option<Vec<u8>>;
 }
 
+/// Sealed boxes: encrypt to a member's agreement key so only that member can
+/// open it. Used to hand epoch keys to members (spec 01, rule 3). The sender
+/// is not authenticated by the box; the signed control entry that carries it is.
+pub trait KeyAgreement {
+    /// The public half of a 32-byte agreement secret.
+    fn agreement_public(&self, secret: &[u8; 32]) -> [u8; 32];
+    /// Seal `plaintext` to `recipient`'s public key. Draws what it needs from `entropy`.
+    fn seal_to(&self, recipient: &[u8; 32], plaintext: &[u8], entropy: &dyn Entropy) -> Vec<u8>;
+    /// Open a box with the recipient's secret. `None` on any failure.
+    fn open_sealed(&self, secret: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>>;
+}
+
 /// Wall clock in milliseconds. Injected so tests and the simulator control time.
 pub trait Clock {
     fn now_ms(&self) -> u64;

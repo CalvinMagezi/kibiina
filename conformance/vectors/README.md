@@ -23,6 +23,6 @@
 | V019 | Flipped bit in ciphertext | negative: open |
 | V020 | Header changed but ciphertext kept | negative: associated data |
 
-Later milestones add vectors for membership (M2), segment names and bundles
+M2 added V021 (control payloads), V022 (circle id) and V023 (one membership story with verdicts; the second reader does not implement the rules yet). Later milestones add vectors for segment names and bundles
 (M3), recovery key derivation and the recovery pointer (M4), and checkpoints
 (M4).

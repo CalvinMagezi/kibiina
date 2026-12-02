@@ -436,6 +436,7 @@ fn all_vectors() -> Vec<(String, String)> {
         &moved,
     ));
 
+    v.extend(membership_vectors());
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
 }
@@ -555,4 +556,310 @@ fn device_ids_in_vectors_are_the_keys_they_claim() {
         sample_header(1, None).author
     );
     let _ = DeviceId([0; 32]);
+}
+
+fn membership_vectors() -> Vec<(String, String)> {
+    use kibiina_core::circle::Circle;
+    use kibiina_core::membership::{Control, Status};
+    use kibiina_core::role::Role;
+    use kibiina_core::seal::{circle_id_of, seal_entry};
+
+    let suite = Suite::default();
+    let d = |n: u8| DeviceId([n; 32]);
+    let mut out = Vec::new();
+
+    // V021: every control payload, byte for byte.
+    let payloads = [
+        Control::Create {
+            tag: "farm".into(),
+            creator_agreement: [1; 32],
+            recovery: d(2),
+            recovery_agreement: [3; 32],
+            sealed_keys: vec![(d(4), vec![9; 8])],
+        },
+        Control::Add {
+            device: d(5),
+            agreement: [6; 32],
+            role: Role::Contributor,
+            label: "phone".into(),
+            allowed_kinds: vec!["farm.old_record".into()],
+            sealed_keys: vec![(Epoch(0), vec![7; 8])],
+        },
+        Control::Remove {
+            device: d(5),
+            pin: 7,
+            new_epoch: Epoch(1),
+        },
+        Control::Pin {
+            device: d(5),
+            pin: 9,
+            reason: "checked".into(),
+        },
+        Control::RoleChange {
+            device: d(5),
+            role: Role::Reader,
+            allowed_kinds: vec![],
+            pin: 3,
+        },
+        Control::Rotate {
+            new_epoch: Epoch(1),
+            sealed_keys: vec![(d(4), vec![1; 8])],
+        },
+        Control::StoreConfig {
+            sealed: vec![1, 2, 3],
+        },
+    ];
+    let sealed_by_dev = |v: &Vec<(DeviceId, Vec<u8>)>| {
+        J::A(
+            v.iter()
+                .map(|(d, b)| J::O(vec![("device_hex", hx(&d.0)), ("sealed_hex", hx(b))]))
+                .collect(),
+        )
+    };
+    let kinds_json = |v: &Vec<String>| J::A(v.iter().map(|k| s(k)).collect());
+    let inputs = J::A(
+        payloads
+            .iter()
+            .map(|c| match c {
+                Control::Create {
+                    tag,
+                    creator_agreement,
+                    recovery,
+                    recovery_agreement,
+                    sealed_keys,
+                } => J::O(vec![
+                    ("kind", s(c.kind())),
+                    ("tag", s(tag)),
+                    ("creator_agreement_hex", hx(creator_agreement)),
+                    ("recovery_hex", hx(&recovery.0)),
+                    ("recovery_agreement_hex", hx(recovery_agreement)),
+                    ("sealed_keys", sealed_by_dev(sealed_keys)),
+                ]),
+                Control::Add {
+                    device,
+                    agreement,
+                    role,
+                    label,
+                    allowed_kinds,
+                    sealed_keys,
+                } => J::O(vec![
+                    ("kind", s(c.kind())),
+                    ("device_hex", hx(&device.0)),
+                    ("agreement_hex", hx(agreement)),
+                    ("role", s(role.as_str())),
+                    ("label", s(label)),
+                    ("allowed_kinds", kinds_json(allowed_kinds)),
+                    (
+                        "sealed_keys",
+                        J::A(
+                            sealed_keys
+                                .iter()
+                                .map(|(e, b)| {
+                                    J::O(vec![
+                                        ("epoch", J::N(u64::from(e.0))),
+                                        ("sealed_hex", hx(b)),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
+                ]),
+                Control::Remove {
+                    device,
+                    pin,
+                    new_epoch,
+                } => J::O(vec![
+                    ("kind", s(c.kind())),
+                    ("device_hex", hx(&device.0)),
+                    ("pin", J::N(*pin)),
+                    ("new_epoch", J::N(u64::from(new_epoch.0))),
+                ]),
+                Control::Pin {
+                    device,
+                    pin,
+                    reason,
+                } => J::O(vec![
+                    ("kind", s(c.kind())),
+                    ("device_hex", hx(&device.0)),
+                    ("pin", J::N(*pin)),
+                    ("reason", s(reason)),
+                ]),
+                Control::RoleChange {
+                    device,
+                    role,
+                    allowed_kinds,
+                    pin,
+                } => J::O(vec![
+                    ("kind", s(c.kind())),
+                    ("device_hex", hx(&device.0)),
+                    ("role", s(role.as_str())),
+                    ("allowed_kinds", kinds_json(allowed_kinds)),
+                    ("pin", J::N(*pin)),
+                ]),
+                Control::Rotate {
+                    new_epoch,
+                    sealed_keys,
+                } => J::O(vec![
+                    ("kind", s(c.kind())),
+                    ("new_epoch", J::N(u64::from(new_epoch.0))),
+                    ("sealed_keys", sealed_by_dev(sealed_keys)),
+                ]),
+                Control::StoreConfig { sealed } => {
+                    J::O(vec![("kind", s(c.kind())), ("sealed_hex", hx(sealed))])
+                }
+            })
+            .collect(),
+    );
+    out.push(vector("V021", "Control payloads for every control kind, canonical CBOR arrays in the field order of the spec",
+        J::O(vec![("payloads", inputs)]),
+        J::O(vec![("payload_hex", J::A(payloads.iter().map(|c| hx(&c.encode())).collect()))])));
+
+    // V022: the circle id is the hash of the genesis entry id.
+    let gid = EntryId([0x77; 32]);
+    out.push(vector(
+        "V022",
+        "Circle id from the genesis entry id under circle/v0/circle-id",
+        J::O(vec![("genesis_id_hex", hx(&gid.0))]),
+        J::O(vec![(
+            "circle_id_hex",
+            hx(&circle_id_of(&suite.hasher, &gid).0),
+        )]),
+    ));
+
+    // V023: a small membership story and the verdict on each entry.
+    let ent = TestEntropy::new(23);
+    let mut owner = Ed25519Signer::from_seed([1; 32]);
+    let recovery = Ed25519Signer::from_seed([2; 32]);
+    let writer = Ed25519Signer::from_seed([3; 32]);
+    let mut seqs = [0u64; 3];
+    let mut prevs: [Option<EntryId>; 3] = [None; 3];
+    let mut wall = 1_700_000_000_000u64;
+    let mut mk = |who: usize,
+                  signer: &Ed25519Signer,
+                  circle: CircleId,
+                  class: EntryClass,
+                  kind: &str,
+                  payload: &[u8],
+                  head: Option<EntryId>|
+     -> Entry {
+        seqs[who] += 1;
+        wall += 10;
+        let header = Header {
+            circle,
+            author: signer.device_id(),
+            seq: seqs[who],
+            prev: prevs[who],
+            epoch: Epoch(0),
+            class,
+            hlc: Hlc {
+                wall_ms: wall,
+                counter: 0,
+            },
+            control_head: head,
+            kind: kind.into(),
+            schema: 1,
+        };
+        let e = seal_entry(
+            &suite.hasher,
+            signer,
+            &suite.aead,
+            &ent,
+            &EPOCH_KEY,
+            header,
+            payload,
+        )
+        .unwrap();
+        prevs[who] = Some(e.id);
+        e
+    };
+    let create = Control::Create {
+        tag: "farm".into(),
+        creator_agreement: [0xA1; 32],
+        recovery: recovery.device_id(),
+        recovery_agreement: [0xA2; 32],
+        sealed_keys: vec![],
+    };
+    let genesis = mk(
+        0,
+        &owner,
+        CircleId([0; 32]),
+        EntryClass::Control,
+        create.kind(),
+        &create.encode(),
+        None,
+    );
+    let circle = circle_id_of(&suite.hasher, &genesis.id);
+    let add = Control::Add {
+        device: writer.device_id(),
+        agreement: [0xA3; 32],
+        role: Role::Writer,
+        label: "farm iPad".into(),
+        allowed_kinds: vec![],
+        sealed_keys: vec![],
+    };
+    let add_e = mk(
+        0,
+        &owner,
+        circle,
+        EntryClass::Control,
+        add.kind(),
+        &add.encode(),
+        Some(genesis.id),
+    );
+    let sale1 = mk(
+        2,
+        &writer,
+        circle,
+        EntryClass::Data,
+        "farm.milk_sale",
+        b"1",
+        Some(add_e.id),
+    );
+    let remove = Control::Remove {
+        device: writer.device_id(),
+        pin: 1,
+        new_epoch: Epoch(1),
+    };
+    let rm_e = mk(
+        0,
+        &owner,
+        circle,
+        EntryClass::Control,
+        remove.kind(),
+        &remove.encode(),
+        Some(add_e.id),
+    );
+    let sale2 = mk(
+        2,
+        &writer,
+        circle,
+        EntryClass::Data,
+        "farm.milk_sale",
+        b"2",
+        Some(genesis.id),
+    );
+    let story = [&genesis, &add_e, &sale1, &rm_e, &sale2];
+    owner = Ed25519Signer::from_seed([1; 32]);
+    let _ = &owner;
+    let mut c = Circle::new(circle);
+    c.add_epoch_key(&suite.aead, Epoch(0), EPOCH_KEY);
+    for e in story {
+        c.ingest(&suite.crypto(), NOW, e.clone()).unwrap();
+    }
+    let verdicts: Vec<J> = story
+        .iter()
+        .map(|e| match c.status(&e.id).unwrap() {
+            Status::Valid => s("valid"),
+            Status::Invalid(_) => s("invalid"),
+            Status::Pending(_) => s("pending"),
+        })
+        .collect();
+    out.push(vector("V023", "Membership verdicts: genesis, add, a write within the pin, a removal with pin 1, a backdated write above the pin. Checked by the Rust code only so far",
+        J::O(vec![
+            ("circle_id_hex", hx(&circle.0)),
+            ("epoch_key_hex", hx(&EPOCH_KEY)),
+            ("entries_hex", J::A(story.iter().map(|e| hx(&encode_entry(e))).collect())),
+        ]),
+        J::O(vec![("verdicts", J::A(verdicts)), ("state_hash_hex", hx(&c.state_hash(&suite.hasher)))])));
+    out
 }

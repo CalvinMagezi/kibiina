@@ -4,7 +4,7 @@ Fixed test vectors that any implementation of the protocol must reproduce
 byte for byte. They are what lets the Rust core, the WebAssembly build, a
 Kotlin binding and a hundred-line checking script agree.
 
-Status: V001 to V009 and V011 to V020 are committed (format version 0). V010 waits
+Status: V001 to V009, V011 to V023 are committed (format version 0). V010 waits
 for the segment format in M3. `vectors/README.md` lists what each one is.
 
 Check them two ways:

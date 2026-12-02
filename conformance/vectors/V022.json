@@ -1,0 +1,12 @@
+{
+  "id": "V022",
+  "purpose": "Circle id from the genesis entry id under circle/v0/circle-id",
+  "note": "Keys and secrets in this file are throwaway test values.",
+  "format_version": 0,
+  "inputs": {
+    "genesis_id_hex": "7777777777777777777777777777777777777777777777777777777777777777"
+  },
+  "expected": {
+    "circle_id_hex": "72b42b229461ab9363b39cac074956d993694bd57644a1d9580a56a963bf2bb6"
+  }
+}

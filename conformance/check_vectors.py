@@ -252,6 +252,36 @@ def unhex_header(j):
             "kind": j["kind"], "schema": j["schema"]}
 
 
+ROLE = {"admin": 0, "writer": 1, "contributor": 2, "reader": 3}
+
+
+def encode_control(x):
+    h = bytes.fromhex
+    k = x["kind"]
+    kinds = lambda ks: head(4, len(ks)) + b"".join(tstr(t) for t in ks)
+    by_dev = lambda lst: head(4, len(lst)) + b"".join(
+        head(4, 2) + bstr(h(i["device_hex"])) + bstr(h(i["sealed_hex"])) for i in lst)
+    if k == "circle.create":
+        return (head(4, 5) + tstr(x["tag"]) + bstr(h(x["creator_agreement_hex"])) + bstr(h(x["recovery_hex"]))
+                + bstr(h(x["recovery_agreement_hex"])) + by_dev(x["sealed_keys"]))
+    if k == "member.add":
+        return (head(4, 6) + bstr(h(x["device_hex"])) + bstr(h(x["agreement_hex"])) + uint(ROLE[x["role"]])
+                + tstr(x["label"]) + kinds(x["allowed_kinds"]) + head(4, len(x["sealed_keys"]))
+                + b"".join(head(4, 2) + uint(i["epoch"]) + bstr(h(i["sealed_hex"])) for i in x["sealed_keys"]))
+    if k == "member.remove":
+        return head(4, 3) + bstr(h(x["device_hex"])) + uint(x["pin"]) + uint(x["new_epoch"])
+    if k == "member.pin":
+        return head(4, 3) + bstr(h(x["device_hex"])) + uint(x["pin"]) + tstr(x["reason"])
+    if k == "role.change":
+        return (head(4, 4) + bstr(h(x["device_hex"])) + uint(ROLE[x["role"]]) + kinds(x["allowed_kinds"])
+                + uint(x["pin"]))
+    if k == "epoch.rotate":
+        return head(4, 2) + uint(x["new_epoch"]) + by_dev(x["sealed_keys"])
+    if k == "store.config":
+        return head(4, 1) + bstr(h(x["sealed_hex"]))
+    raise AssertionError(k)
+
+
 # ---- the checks, one per vector ---------------------------------------------
 def run(v):
     i, x = v["inputs"], v["expected"]
@@ -323,6 +353,17 @@ def run(v):
         # Checks 1 to 6 must pass; only opening (check 7) fails, and that needs XChaCha20.
         assert ingest(i["context"], i["entry_hex"]) == "ok"
         return "partly checked: checks 1 to 6 pass, check 7 (open) skipped"
+    elif vid == "V021":
+        got = [encode_control(p).hex() for p in i["payloads"]]
+        assert got == x["payload_hex"]
+    elif vid == "V022":
+        assert H("circle/v0/circle-id", bytes.fromhex(i["genesis_id_hex"])).hex() == x["circle_id_hex"]
+    elif vid == "V023":
+        # Checks the encodings and the circle id. The verdicts need the membership
+        # rules, which this reader does not implement yet.
+        es = [decode_entry(bytes.fromhex(hx)) for hx in i["entries_hex"]]
+        assert H("circle/v0/circle-id", es[0]["id"]).hex() == i["circle_id_hex"]
+        return "partly checked: entries decode and the circle id matches; verdicts are Rust only"
     else:
         return "no checker"
     return "ok"

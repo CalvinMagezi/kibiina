@@ -11,6 +11,7 @@
 //! `kibiina-crypto` supplies one behind the traits in [`crypto`] (ADR-0006).
 
 pub mod cbor;
+pub mod circle;
 pub mod codec;
 pub mod crypto;
 pub mod entry;
@@ -20,6 +21,7 @@ pub mod hex;
 pub mod hlc;
 pub mod ids;
 pub mod log;
+pub mod membership;
 pub mod role;
 pub mod seal;
 

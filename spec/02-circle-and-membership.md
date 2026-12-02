@@ -1,13 +1,13 @@
 # 02. Circle and membership
 
-Status: proposed. Membership is the part most likely to hide bugs. Keep the
-rules few and test every one (scenarios S14 to S23).
+Status: proposed, built in M2 (ADR-0012). Membership is the part most likely to
+hide bugs. Keep the rules few and test every one (scenarios S14 to S23).
 
 ## Creating a circle
 
 1. The creating device generates its keys, a random epoch 0 key, and a recovery key pair from fresh recovery words (06).
 2. It writes the genesis entry: a control entry of kind `circle.create` carrying the creator's agreement key, its own role `admin`, the recovery member (role `admin`, flag `recovery`), and an app tag that names the circle for humans ("farm").
-3. The circle id is the hash of the genesis entry under `circle/v0/circle-id`.
+3. The circle id is the hash of the genesis entry's id under `circle/v0/circle-id`. The genesis header carries 32 zero bytes in its `circle` field, because the id cannot name itself. Every later entry carries the real circle id. A replica accepts a zero-circle entry only as seq 1, class control, kind `circle.create`, with a hash that equals the circle it is syncing.
 4. The epoch 0 key is sealed to the creator and to the recovery member.
 
 ## Control entry kinds
@@ -17,8 +17,8 @@ rules few and test every one (scenarios S14 to S23).
 | `circle.create` | app tag, creator, recovery member | creator |
 | `member.add` | device id, agreement key, role, label, allowed kinds for contributors, sealed epoch keys for every epoch the member is to read | admin |
 | `member.remove` | device id, `pin`: last seq of that device the admin has seen, new epoch number | admin |
-| `member.pin` | device id, a higher pin, with a reason | admin |
-| `role.change` | device id, new role, allowed kinds | admin |
+| `member.pin` | device id, a higher pin, with a reason. Raises the newest pin of that device: its removal pin, or the floor of its newest role | admin |
+| `role.change` | device id, new role, allowed kinds, `pin`: last seq of that device the admin has seen | admin |
 | `epoch.rotate` | new epoch number, new key sealed to every remaining member | admin |
 | `store.config` | blind store settings sealed under the epoch key (credentials are circle data, never repo data) | admin |
 
@@ -44,14 +44,21 @@ such entries count as drafts until an admin confirms them.
 
 ## Validity of an entry
 
-An entry from author A with `control_head` H is valid if the membership table
-computed from the control log up to H says A is a member whose role allows the
-entry's class and kind, and A's seq does not exceed A's pin if A has been
-removed. H is part of the signed header, so A cannot choose a different H
-after the fact.
+An entry is **valid**, **pending** or **invalid**. This is a verdict, never a
+refusal: every entry that passes the other ingest checks is kept, and invalid
+ones are kept as evidence and never counted (ADR-0012).
 
-If a replica has not yet received H, the entry is held as pending, not
-rejected (S14).
+An entry from author A at seq `s` is judged like this:
+
+1. A is not a member yet (no valid `member.add` or genesis names it): **pending**. The add may still arrive.
+2. A was removed and `s` is above A's pin: **invalid**, whatever head the entry names.
+3. A's role at `s` is the newest role span whose floor is below `s`. A control entry needs the admin role. A data entry needs a role that allows its kind (a contributor only the kinds it was given). Otherwise **invalid**.
+4. A control entry is judged after the control head it names, and a head that has not arrived leaves it **pending**. A head that is not a control entry makes it **invalid**.
+5. Its control payload must decode and its effect must be allowed (below), or it is **invalid**.
+
+Judging by seq means the author cannot choose a more flattering view: seq only
+goes up. An entry that is pending because its epoch key is missing is held and
+opened when the key arrives (S14).
 
 ## Removing a member
 
@@ -69,10 +76,12 @@ Admins may act at the same time. Control entries are merged and replayed in
 the deterministic order of 03 (clock, author, seq). Two rules settle conflicts:
 
 1. A removal beats an add or a role change of the same device when neither entry's `control_head` includes the other.
-2. A removal that would leave no admin other than the recovery member is refused by every replica (S20). The replica treats it as invalid, not as an error to surface.
+2. A removal or demotion that would leave no admin other than the recovery member is invalid on every replica (S20). The replica treats it as invalid, not as an error to surface.
+3. Removal is permanent. A removed device is not added back. A new device key is the way back, and it is a new member.
+4. The recovery member cannot be removed or demoted.
 
-v0 limit: at most three non-recovery admins per circle. Larger groups need a
-better rule and a new ADR.
+v0 limit: at most three non-recovery admins per circle, the owner included. Larger
+groups need a better rule and a new ADR.
 
 ## History for new members
 

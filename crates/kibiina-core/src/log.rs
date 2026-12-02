@@ -7,11 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::codec::{decode_entry, encode_header};
 use crate::crypto::{Aead, Hasher, Verifier};
-use crate::entry::{Entry, Header};
+use crate::entry::{Entry, EntryClass, Header};
 use crate::error::Error;
 use crate::hlc::is_clock_suspect;
 use crate::ids::{CircleId, DeviceId, EntryId, Epoch};
-use crate::seal::{entry_id, open_payload, signing_message};
+use crate::membership::KIND_CREATE;
+use crate::seal::{circle_id_of, entry_id, open_payload, signing_message};
 
 /// Domain label for the replay state hash (spec 01).
 pub const LABEL_STATE_HASH: &str = "circle/v0/state-hash";
@@ -110,9 +111,17 @@ impl Log {
         entry: Entry,
     ) -> Result<Ingested, Error> {
         let h = &entry.header;
-        // 2. circle
+        // 2. circle. The genesis names the circle by its own hash, so it carries
+        // zeros here and is accepted when its hash is this circle's id.
         if h.circle != self.circle {
-            return Err(Error::WrongCircle);
+            let genesis = h.circle == CircleId([0; 32])
+                && h.class == EntryClass::Control
+                && h.kind == KIND_CREATE
+                && h.seq == 1
+                && circle_id_of(crypto.hasher, &entry.id) == self.circle;
+            if !genesis {
+                return Err(Error::WrongCircle);
+            }
         }
         // 3. id
         let header_bytes = encode_header(h);

@@ -58,14 +58,14 @@ the vectors.
 
 ## Ingest checks, in order
 
-A replica MUST run all of these and MUST NOT store the entry if any fails.
+A replica MUST run all of these. Checks 1 to 5 and 7 stop the entry being stored. Check 6 only decides whether it counts.
 
 1. Decode strictly. Reject unknown versions, oversize fields, non-canonical encodings. Decoding also derives the `id`.
 2. `circle` matches the circle being synced.
 3. The `id` matches the header and ciphertext. Entries from the wire satisfy this by construction, so a header changed after signing shows up as a bad signature (check 4). The check still guards entries handed over as in-memory values.
 4. Verify the signature against `author`.
 5. Check the chain: `seq` is next, `prev` equals the id of the stored entry at `seq - 1`. An entry at a known seq with a different id is a **fork**: keep the evidence, quarantine the author, tell the user (S27).
-6. Check membership and role at `control_head` (02), including the pin.
+6. Judge membership and role (02): a verdict of valid, pending or invalid by author and seq, including the pin. This check never stops an entry being stored (ADR-0012). It decides whether the entry counts.
 7. Open the payload under the epoch key. If the key is missing, hold as pending (S14).
 
 ## Ordering and clocks

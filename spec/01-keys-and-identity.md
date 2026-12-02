@@ -16,7 +16,7 @@ Use audited implementations only. Do not write primitives.
 
 1. Keys are generated on the device that will hold them, from the platform's secure random source.
 2. A device key MUST NOT be exported, backed up or copied to another device. Restoring a backup of a device's disk onto a second device creates two devices with one key, which breaks I2 (see fork handling in 03). The restore path always creates a new device key and re-admits it (06).
-3. The epoch key is the only symmetric key that protects payloads. It is sealed to each member's agreement key when shared (sealed box).
+3. The epoch key is the only symmetric key that protects payloads. It is sealed to each member's agreement key when shared, with a sealed box: an ephemeral X25519 key and XSalsa20-Poly1305, the libsodium `crypto_box_seal` construction (ADR-0006). A new member cannot open the `member.add` that admits it, since that entry is sealed under a key it lacks. Its first key arrives with the invite, outside the log (G-021).
 4. Every hash and every key derivation uses a domain label from the table below. A value made for one purpose MUST never verify for another.
 
 ## Domain labels
@@ -31,7 +31,7 @@ Use audited implementations only. Do not write primitives.
 | `circle/v0/recovery-keys` | Deriving the recovery key pair |
 | `circle/v0/blob-key` | Per-blob encryption key |
 | `circle/v0/checkpoint` | Checkpoint hash |
-| `circle/v0/state-hash` | Hash over entry ids in replay order, to compare two replicas |
+| `circle/v0/state-hash` | Hash over the ids of the entries that count, in replay order, to compare two replicas |
 
 Adding a label means editing this table in the same change.
 

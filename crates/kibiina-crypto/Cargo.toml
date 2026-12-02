@@ -14,6 +14,8 @@ sha2 = { version = "=0.10.9", default-features = false }
 ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "fast"] }
 chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc"] }
 getrandom = { version = "=0.2.17" }
+crypto_box = { version = "=0.9.1", default-features = false, features = ["seal", "alloc", "salsa20", "rand_core"] }
+rand_core = { version = "=0.6.4", default-features = false }
 
 [lints]
 workspace = true

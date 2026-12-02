@@ -13,7 +13,7 @@ Owner: **C** is the maintainer. **B** is the build session.
 | Q2 | Recovery phrase length. Six words is 66 bits. Eight is 88. Do we also mix in a short passcode as a second factor | C and B | eight words, with a passcode optional | M4 |
 | Q3 | First blind store: a Drive folder (already in use), an object bucket with a free tier, or WebDAV on the home laptop behind a tunnel | C and B | folder store for tests, pick for M5 after measuring from the farm | M5 |
 | Q4 | Adopt p2panda for the log and sync, or write a minimal log (iroh-docs is out, see `docs/PRIOR_ART.md`) | B (spike) | the spike decides by the numbers in ADR-0003 | M0 |
-| Q5 | Who is admin in the farm circle: only the owner, or the owner and a second person so one lost laptop does not lock everyone out | C | the owner plus one trusted second person | M5 |
+| Q5 | Who is admin in the farm circle. Answered 2026-12-02: the owner is the default admin. The recovery member (paper card) is the only other admin power, so one lost laptop is recoverable. A second human admin stays optional (up to three, spec 02), not required | C | the owner is admin | done |
 | Q6 | May the farm manager's iPad hold admin | C | no. Writer only | M5 |
 | Q7 | Which phones do relatives with old records use, and can they open a link in a browser | C | assume an Android phone with Chrome and WhatsApp, and test one iPhone | M5 |
 | Q8 | Data protection duties and erasure for records about people. Get local advice | C | store no customer personal data in pilots | before any customer data |
