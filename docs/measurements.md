@@ -23,6 +23,20 @@ The in-segment figure removes circle, author and prev (three fields of 34
 bytes), because a segment carries them once or implies them by order. The
 real number needs the segment format (spec 05, M3).
 
+## M3: segments, sync and the file on disk (2026-12-02)
+
+`cargo test -p kibiina-sync --test folder_sync -- --nocapture`
+
+| What | Measured |
+|------|----------|
+| Entry in a segment, 100-byte payload | 135.8 bytes added (budget 140). 235.8 bytes per entry in total |
+| One year of farm history, 20,001 entries (S45) | 41 segments, 4.67 MB in the store, 233.7 bytes per entry |
+| Push of that history to a memory store | 0.5 s |
+| Pull, open and check all of it | 2.7 s (debug build, optimised dependencies, one core) |
+| Time at a 2G rate (about 20 KB per second) | about 4 minutes, and it resumes: a cut transfer loses nothing |
+
+Not measured on a real phone or over a real link. The 2G figure is arithmetic.
+
 ## Not yet measured
 
 | What | Needed for | Where |

@@ -28,10 +28,10 @@ A segment holds one author's entries from `first_seq` to `last_seq`, inclusive.
 <circle_tag>/<author_tag>/<first_seq>-<last_seq>.seg
 ```
 
-- `circle_tag` and `author_tag` are 16 lowercase hex characters derived from the epoch key with the label `circle/v0/segment-tag`. A store cannot link them to a circle or a person. After a key rotation new segments use new tags, and old directories stay readable.
+- `circle_tag` and `author_tag` are 16 lowercase hex characters: the first 8 bytes of `H("circle/v0/segment-tag", "circle", epoch_key, circle_id)` and of `H("circle/v0/segment-tag", "author", epoch_key, author_id)`. A store cannot link them to a circle or a person. After a key rotation new segments use new tags, and old directories stay readable: a reader lists the directory of every epoch key it holds.
 - `first_seq` and `last_seq` are 16-digit hex, so names sort in log order.
 - A segment is immutable. To compact many small segments, write one large segment with a wider range. Readers prefer the widest range and ignore ranges it covers. Old small segments MAY be removed later, never during a sync.
-- Inside a segment the circle id and author appear once, `prev` is omitted and rechecked on read (03, size budget).
+- Inside a segment the circle id and author appear once. Each entry drops `seq` and `prev`: both follow from order and the name, and are checked again when the entry is ingested, because the id, and so the signature, depends on them. Only the first entry carries its `prev`. A `control_head` equal to the previous entry's is written as the integer 0. The genesis, whose header carries zeros for its circle, is restored from the entry's kind and seq. Measured: about 136 bytes added per entry with a 100-byte payload (budget 140, `docs/measurements.md`).
 
 ## Segment envelope
 
@@ -55,6 +55,27 @@ need no envelope.
 1. Seal entries as normal. Write the segment locally first.
 2. `put_if_absent` it. If it reports "already there", fetch and compare. Identical bytes: fine. Different bytes under the same name: this is fork evidence (S35). Keep both, report, do not overwrite.
 3. A failed upload leaves nothing visible: the folder store writes through a temporary file and a hard link, and other stores MUST offer an equivalent.
+
+## Bundles (`.circle` files)
+
+A bundle is a store in one file, so it can travel by chat, email or cable. It is
+the 16 bytes `KIBIINA-BUNDLE\0\1` and then a CBOR array of `[name, bytes]`
+pairs, the sealed segments exactly as a store would hold them. Import puts them
+in a memory store and pulls from it, so every entry passes the checks in 03. The
+reader refuses more than 100,000 files, a name over 200 bytes or a file over 8
+MiB, so a hostile file cannot make it allocate without limit. Export carries every
+author's entries.
+
+## Pull and push
+
+Pull lists the directory of each epoch key we hold and fetches names we have not
+finished with. It opens each segment, ingests the entries (control first) and
+remembers a name only when all its entries are stored or refused for good. A
+segment with entries still waiting for earlier ones is fetched again later, so a
+lost segment (S34) costs nothing once it is replaced. Push uploads only the
+device's own log, in runs of at most 500 entries, and fills any hole left by a
+lost segment. If put-if-absent says the name is taken, the device compares the
+entries inside: the same entries are fine, different ones are fork evidence (S35).
 
 ## What the store sees
 

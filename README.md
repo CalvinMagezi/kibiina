@@ -44,7 +44,8 @@ database is a view rebuilt from it (`docs/adr/0008-log-is-truth-projection-is-a-
 | Types, folder store, segment names, health rules | built and tested |
 | Log core: encoding, signing, sealing, ingest checks, forks, clock, replay, vectors | built and tested (M1) |
 | Circle membership, roles, removal with pins, sealed epoch keys | built and tested (M2) |
-| Persistence, folder sync, recovery, browser build, the farm pilot | next (M3 to M5) |
+| Persistence (SQLite), folder sync, `.circle` bundles, join by code, the `kibiina` command | built and tested (M3). The dogfood week is next |
+| Recovery, browser build, the farm pilot | after that (M4, M5) |
 
 Starting a session: `docs/HANDOVER.md`. The picture of the whole thing: `docs/map/implementation-map.html`. Plan: `docs/BUILD_PLAN.md`. Tests: `docs/TEST_PLAN.md`. Open decisions:
 `docs/OPEN_QUESTIONS.md`. Known gaps: `docs/GAPS.md`.
@@ -57,7 +58,9 @@ Starting a session: `docs/HANDOVER.md`. The picture of the whole thing: `docs/ma
 cargo run -p kibiina-cli -- help
 ```
 
-Nothing in the command line works yet. It lists what will.
+The command works for two or more devices that share a folder (a synced
+Drive or cloud folder, a shared drive or a USB disk) or pass a `.circle` file by
+hand. Try `kibiina help`. Recovery by words (`restore-test`, `status`) is next.
 
 ## Test where a page can live
 

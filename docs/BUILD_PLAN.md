@@ -12,7 +12,7 @@ first three are in `docs/briefs/`.
 | M0 | Foundations and spike | partly done: ADR-0006 written, SECURITY.md and CI done, personal-data guard added; spike and probe canary still open (G-015, Lab 0) |
 | M1 | Log core | built except S57 and the iPad run of the core as WebAssembly: codec, seal and open, seven ingest checks, forks, clock, replay, state hash, vectors V001 to V020 with a second reader, S47 measured |
 | M2 | Circle and membership | built: control payloads, membership rules by seq, pins for removal and role change, three-admin limit, no-last-admin, contributor kinds, sealed epoch keys, S14 to S23 and cheat tests, a 50-seed soak. Open: G-021 (first key travels with the invite), G-022 (per-author cap) |
-| M3 | Persistence, folder sync, blind store, bundles, CLI | not started |
+| M3 | Persistence, folder sync, blind store, bundles, CLI | built: SQLite store, segments with the dropped fields, push and pull over a folder, `.circle` bundles, join by request and invite codes, the `kibiina` command, parser fuzz, sync scenarios. Open: the week of dogfood, S31 to S36 on a real folder service, G-024 to G-028 |
 | M4 | Recovery and health | not started |
 | M5 | Browser build and the farm pilot slice | not started |
 | M6 | Simulator soak and gap hunt | not started |
@@ -115,13 +115,13 @@ file can carry a circle by hand.
 
 Tasks:
 
-- [ ] SQLite store (native). Keep it behind the `Store` trait. Atomic append, crash-safe (S40 logic without the browser).
-- [ ] Segment encode and decode with the dropped `prev` and the size budget.
-- [ ] Sync conversation over a folder road using `DirBlindStore` (heads, wants, control first).
-- [ ] `.circle` bundle export and import, verified.
-- [ ] CLI: `init`, `invite`, `join`, `sync`, `export`, `import` working end to end.
-- [ ] Parser fuzzing for entry, segment, bundle and invite (S56).
-- [ ] Sim scenarios S05, S09, S12, S31 to S36, S45, S54.
+- [x] SQLite store (native). Behind the `Store` trait. Atomic append, an uncommitted write is gone after reopening (`kibiina-store`).
+- [x] Segment encode and decode with the dropped `prev` and the size budget (136 bytes against 140).
+- [x] Sync over a folder road using `DirBlindStore`: pull (control first, resumable) and push (own log, fills holes).
+- [x] `.circle` bundle export and import, verified by the same checks as a pull.
+- [x] CLI: `init`, `request`, `invite`, `join`, `sync`, `add`, `list`, `members`, `export`, `import` working end to end, through real processes.
+- [x] Parser fuzzing for entry, header, control payloads, segment, bundle, codes and names (S56): 100,000 inputs per parser in the gates, one million on request.
+- [x] Sim scenarios S05, S09, S12, S31 to S36, S45, S54 (`kibiina-sync/tests/folder_sync.rs`).
 - [ ] Dogfood: the maintainers' own devices keep a shared notes folder in a circle for a week. Log every surprise in `docs/GAPS.md`.
 
 Gate: S05, S09, S12, S31 to S36, S45, S54, S56 green; two laptops converge

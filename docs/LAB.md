@@ -136,11 +136,15 @@ This decides whether the farm hub can serve the local network with no outside he
 
 ### Dogfood: a notes folder in a circle
 
-1. `kibiina init` on the main laptop. Print the recovery card and keep it somewhere that is not the laptop.
-2. `kibiina invite` for the old laptop, and `join` there. It becomes the hub.
-3. Point a notes folder at the circle on both. Edit on each, offline, then sync through the shared store.
-4. Add a copy of the store on a usb disk and one on the server we already run.
-5. Run the weekly checks below for four weeks. Record anything unexpected in `docs/GAPS.md`.
+What works today (M3). Words for recovery, `status` and `remove` are not built yet,
+so this first week tests sync, bundles and the join flow, not recovery.
+
+1. On the main laptop: `kibiina init notes --folder <a folder that a sync tool shares>`. Copy `recovery.secret` from the profile folder to somewhere that is not the laptop (G-024).
+2. On the old laptop: `kibiina request --label "old laptop"`. Paste the code to the main laptop and run `kibiina invite <code> --role writer`. Paste the invite back and run `kibiina join <invite> --folder <the same shared folder>` there.
+3. On both: `kibiina add notes.note "text"` and `kibiina sync`. Edit on each while offline, then sync. `kibiina list` shows the same on both.
+4. Carry a file: `kibiina export week1.circle` on one, send it by chat, `kibiina import week1.circle` on the other. It should add nothing new once synced.
+5. Note every pause, odd message and surprise in `docs/GAPS.md`. Watch the folder: only hex names, no readable words.
+6. Run the weekly checks below for the weeks that are possible. The ones that need `status`, `restore-test` or a removal wait for M4 and the CLI `remove` (G-029).
 
 ### Experiments
 

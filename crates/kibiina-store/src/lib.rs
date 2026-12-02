@@ -1,12 +1,16 @@
 //! kibiina-store: where a device keeps its copy of the logs.
 //!
 //! One trait, [`Store`], so the same rules run over memory in tests, SQLite
-//! on a laptop and IndexedDB in a browser. Only the in-memory store exists
-//! so far. The persistent stores are milestone M3.
+//! on a laptop and IndexedDB in a browser. The in-memory store and the SQLite
+//! store exist. The browser store is milestone M5.
 //!
 //! A store enforces the log's shape: no gaps, no silent forks. It does not
 //! check signatures. That is the job of the ingest path in `kibiina-core`
 //! (M1), which calls the store only with entries it has verified.
+
+pub mod sqlite;
+
+pub use sqlite::SqliteStore;
 
 use std::collections::BTreeMap;
 

@@ -34,6 +34,8 @@ pub enum Error {
     NotPermitted,
     /// The payload did not open under the epoch key (check 7).
     OpenFailed,
+    /// The device's own storage failed (disk full, file locked, damaged).
+    Storage(String),
     /// A feature that belongs to a later milestone.
     NotImplemented(&'static str),
 }
@@ -53,6 +55,7 @@ impl Error {
             Error::AuthorQuarantined { .. } => "AuthorQuarantined",
             Error::NotPermitted => "NotPermitted",
             Error::OpenFailed => "OpenFailed",
+            Error::Storage(_) => "Storage",
             Error::NotImplemented(_) => "NotImplemented",
         }
     }
@@ -88,6 +91,7 @@ impl fmt::Display for Error {
             }
             Error::NotPermitted => write!(f, "role does not allow this entry"),
             Error::OpenFailed => write!(f, "payload did not open"),
+            Error::Storage(why) => write!(f, "storage: {why}"),
             Error::NotImplemented(what) => write!(f, "not implemented yet: {what}"),
         }
     }

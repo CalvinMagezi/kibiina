@@ -31,6 +31,7 @@ Use audited implementations only. Do not write primitives.
 | `circle/v0/recovery-keys` | Deriving the recovery key pair |
 | `circle/v0/blob-key` | Per-blob encryption key |
 | `circle/v0/checkpoint` | Checkpoint hash |
+| `circle/v0/invite-check` | Four-byte check on request and invite codes (typo detection, not security) |
 | `circle/v0/state-hash` | Hash over the ids of the entries that count, in replay order, to compare two replicas |
 
 Adding a label means editing this table in the same change.

@@ -98,6 +98,7 @@ fn err_name(e: &Error) -> &'static str {
         Error::AuthorQuarantined { .. } => "AuthorQuarantined",
         Error::NotPermitted => "NotPermitted",
         Error::OpenFailed => "OpenFailed",
+        Error::Storage(_) => "Storage",
         Error::NotImplemented(_) => "NotImplemented",
     }
 }

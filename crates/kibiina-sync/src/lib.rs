@@ -5,11 +5,15 @@
 //! WebDAV share, a Drive folder, an object bucket. It sees only ciphertext
 //! and names. See `spec/05-segments-and-blind-stores.md`.
 //!
-//! Built so far: the [`BlindStore`] trait, a folder implementation and the
-//! segment naming rules. The sync conversation itself is milestone M3.
+//! Built: the [`BlindStore`] trait with a folder and an in-memory store, sealed
+//! segments, and the push and pull of the folder road.
 
 pub mod blind;
+pub mod folder;
 pub mod segment;
 
-pub use blind::{BlindStore, DirBlindStore, StoreError, validate_name};
-pub use segment::SegmentName;
+pub use blind::{BlindStore, DirBlindStore, MemBlindStore, StoreError, validate_name};
+pub use folder::{Keys, SyncReport, ingest_batch, pull, push};
+pub use segment::{
+    Segment, SegmentName, author_tag, circle_tag, decode_segment, encode_segment, parse_segment,
+};

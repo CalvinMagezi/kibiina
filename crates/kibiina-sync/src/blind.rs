@@ -271,3 +271,62 @@ mod tests {
         assert_eq!(s.list("c/").unwrap(), vec!["c/a/s1".to_string()]);
     }
 }
+
+/// A blind store in memory. For tests, the simulator and tools that want no
+/// disk. Same contract as the folder store.
+#[derive(Debug, Default)]
+pub struct MemBlindStore {
+    files: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+}
+
+impl MemBlindStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Names held, for tests that inspect what a store can see.
+    pub fn names(&self) -> Vec<String> {
+        self.files.lock().expect("lock").keys().cloned().collect()
+    }
+
+    /// Replace bytes under a name. Only for tests that play a bad store.
+    pub fn tamper(&self, name: &str, bytes: Vec<u8>) {
+        self.files
+            .lock()
+            .expect("lock")
+            .insert(name.to_string(), bytes);
+    }
+
+    /// Remove a name. Only for tests that play a store that loses a segment.
+    pub fn lose(&self, name: &str) {
+        self.files.lock().expect("lock").remove(name);
+    }
+}
+
+impl BlindStore for MemBlindStore {
+    fn put_if_absent(&self, name: &str, bytes: &[u8]) -> Result<bool, StoreError> {
+        validate_name(name)?;
+        let mut f = self.files.lock().expect("lock");
+        if f.contains_key(name) {
+            return Ok(false);
+        }
+        f.insert(name.to_string(), bytes.to_vec());
+        Ok(true)
+    }
+
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        validate_name(name)?;
+        Ok(self.files.lock().expect("lock").get(name).cloned())
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        Ok(self
+            .files
+            .lock()
+            .expect("lock")
+            .keys()
+            .filter(|k| k.starts_with(prefix))
+            .cloned()
+            .collect())
+    }
+}

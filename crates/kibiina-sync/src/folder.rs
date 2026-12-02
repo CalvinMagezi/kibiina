@@ -1,0 +1,308 @@
+//! The sync conversation over a blind store: push our own entries as sealed
+//! segments, pull everyone else's. See `spec/04-sync.md` and `spec/05`.
+//!
+//! Both directions are idempotent and safe to cut at any point. Pulling never
+//! lowers anything we hold: a store that serves an old listing only makes us
+//! report that it lacks entries, it cannot roll us back.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use kibiina_core::circle::Circle;
+use kibiina_core::crypto::Entropy;
+use kibiina_core::entry::{Entry, EntryClass};
+use kibiina_core::error::Error;
+use kibiina_core::ids::{DeviceId, Epoch};
+use kibiina_core::log::{Crypto, Ingested};
+
+use crate::blind::{BlindStore, StoreError};
+use crate::segment::{
+    MAX_SEGMENT_ENTRIES, Segment, SegmentName, author_tag, circle_tag, decode_segment,
+    encode_segment,
+};
+
+/// Epoch keys this device holds.
+pub type Keys = BTreeMap<Epoch, [u8; 32]>;
+
+/// What one sync did, in numbers a person can be told.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct SyncReport {
+    /// Segments written to the store.
+    pub uploaded: Vec<String>,
+    /// Segments fetched and opened.
+    pub fetched: u32,
+    /// Entries newly stored.
+    pub stored: u32,
+    /// Entries we already held.
+    pub duplicates: u32,
+    /// Entries refused, by error name.
+    pub rejected: BTreeMap<&'static str, u32>,
+    /// Names that did not open or did not decode: garbage, or a key we lack.
+    pub unreadable: u32,
+    /// Entries still waiting for the ones before them.
+    pub held: u32,
+    /// Names where the store held different bytes under a name we tried to
+    /// write, with different entries inside: fork evidence (S35).
+    pub store_forks: Vec<String>,
+    /// Authors whose newest entries the store does not list (stale listing, a
+    /// lost segment, or our own entries not yet uploaded).
+    pub store_lacks: Vec<DeviceId>,
+}
+
+impl SyncReport {
+    pub fn rejected_total(&self) -> u32 {
+        self.rejected.values().sum()
+    }
+}
+
+fn newest_key(keys: &Keys) -> Option<(Epoch, [u8; 32])> {
+    keys.iter().next_back().map(|(e, k)| (*e, *k))
+}
+
+/// Ranges of `author`'s seqs the store already lists, under any epoch key we
+/// hold, as sorted `(first, last)` pairs.
+fn stored_ranges(
+    store: &dyn BlindStore,
+    circle: &Circle,
+    author: &DeviceId,
+    keys: &Keys,
+    crypto: &Crypto,
+) -> Result<Vec<(u64, u64)>, StoreError> {
+    let mut ranges = Vec::new();
+    for key in keys.values() {
+        let prefix = format!(
+            "{}/{}/",
+            circle_tag(crypto.hasher, key, &circle.id()),
+            author_tag(crypto.hasher, key, author)
+        );
+        for n in store.list(&prefix)? {
+            if let Ok(name) = SegmentName::parse(&n) {
+                ranges.push((name.first_seq, name.last_seq));
+            }
+        }
+    }
+    ranges.sort_unstable();
+    Ok(ranges)
+}
+
+/// The seqs in `1..=len` that no listed range covers, as runs. A lost segment
+/// leaves a hole here, and filling it is what makes put-if-absent a repair (S34).
+fn holes(ranges: &[(u64, u64)], len: u64) -> Vec<(u64, u64)> {
+    let mut out = Vec::new();
+    let mut next = 1;
+    for &(f, l) in ranges {
+        if f > next && next <= len {
+            out.push((next, (f - 1).min(len)));
+        }
+        next = next.max(l + 1);
+    }
+    if next <= len {
+        out.push((next, len));
+    }
+    out
+}
+
+/// Upload what the store lacks of `author`'s entries, as segments of at most
+/// 500 entries, including any hole left by a lost segment. Write access is only
+/// ever for our own log.
+pub fn push(
+    circle: &Circle,
+    author: &DeviceId,
+    store: &dyn BlindStore,
+    keys: &Keys,
+    crypto: &Crypto,
+    entropy: &dyn Entropy,
+) -> Result<SyncReport, StoreError> {
+    let mut report = SyncReport::default();
+    let Some((_, key)) = newest_key(keys) else {
+        return Ok(report);
+    };
+    let chain = circle.log().chain(author);
+    let ranges = stored_ranges(store, circle, author, keys, crypto)?;
+    for (hole_first, hole_last) in holes(&ranges, chain.len() as u64) {
+        let mut first = hole_first;
+        while first <= hole_last {
+            let last = (first + MAX_SEGMENT_ENTRIES - 1).min(hole_last);
+            let entries = chain[(first - 1) as usize..last as usize].to_vec();
+            let seg = Segment {
+                circle: circle.id(),
+                author: *author,
+                first_seq: first,
+                first_prev: if first > 1 {
+                    Some(chain[(first - 2) as usize].id)
+                } else {
+                    None
+                },
+                entries,
+            };
+            let name = SegmentName {
+                circle_tag: circle_tag(crypto.hasher, &key, &circle.id()),
+                author_tag: author_tag(crypto.hasher, &key, author),
+                first_seq: first,
+                last_seq: last,
+            };
+            let bytes = encode_segment(&seg, &name, &key, crypto.aead, entropy);
+            if store.put_if_absent(&name.format(), &bytes)? {
+                report.uploaded.push(name.format());
+            } else {
+                // Someone wrote this name first. The same entries inside is
+                // fine. Different entries is evidence of a fork (S35).
+                let same = store
+                    .get(&name.format())?
+                    .and_then(|b| decode_segment(&b, &name, &key, crypto.aead, crypto.hasher).ok())
+                    .is_some_and(|other| {
+                        other
+                            .entries
+                            .iter()
+                            .map(|e| e.id)
+                            .eq(seg.entries.iter().map(|e| e.id))
+                    });
+                if !same {
+                    report.store_forks.push(name.format());
+                }
+            }
+            first = last + 1;
+        }
+    }
+    Ok(report)
+}
+
+/// Fetch every segment we have not finished with and ingest what is inside.
+///
+/// `seen` holds names that are fully dealt with: stored, refused for good, or
+/// unreadable. A segment whose entries still wait for earlier ones is left out
+/// of `seen`, so it is fetched again once the gap is filled (S34).
+pub fn pull(
+    circle: &mut Circle,
+    store: &dyn BlindStore,
+    keys: &Keys,
+    crypto: &Crypto,
+    now_ms: u64,
+    seen: &mut BTreeSet<String>,
+) -> Result<SyncReport, StoreError> {
+    let mut report = SyncReport::default();
+    let mut incoming: Vec<(String, Vec<Entry>)> = Vec::new();
+    let mut listed: BTreeSet<(String, u64)> = BTreeSet::new();
+    for key in keys.values() {
+        let ctag = circle_tag(crypto.hasher, key, &circle.id());
+        for n in store.list(&format!("{ctag}/"))? {
+            let Ok(name) = SegmentName::parse(&n) else {
+                if seen.insert(n) {
+                    report.unreadable += 1;
+                }
+                continue;
+            };
+            listed.insert((name.author_tag.clone(), name.last_seq));
+            if seen.contains(&n) {
+                continue;
+            }
+            let Some(bytes) = store.get(&n)? else {
+                continue; // vanished between list and get
+            };
+            report.fetched += 1;
+            match decode_segment(&bytes, &name, key, crypto.aead, crypto.hasher) {
+                Ok(seg) if seg.circle == circle.id() => incoming.push((n, seg.entries)),
+                _ => {
+                    report.unreadable += 1;
+                    seen.insert(n);
+                }
+            }
+        }
+    }
+    ingest_all(circle, crypto, now_ms, incoming, seen, &mut report);
+
+    // Report authors whose newest entries the store does not list.
+    let authors: Vec<DeviceId> = circle.log().authors().copied().collect();
+    for author in authors {
+        let head = circle.log().head_seq(&author);
+        let best = keys
+            .values()
+            .flat_map(|k| {
+                let tag = author_tag(crypto.hasher, k, &author);
+                listed
+                    .iter()
+                    .filter(move |(t, _)| *t == tag)
+                    .map(|(_, l)| *l)
+                    .collect::<Vec<_>>()
+            })
+            .max()
+            .unwrap_or(0);
+        if best < head {
+            report.store_lacks.push(author);
+        }
+    }
+    Ok(report)
+}
+
+/// Ingest loose entries, for instance from a bundle: control entries first,
+/// then the rest, retrying what arrives ahead of its chain. Returns what
+/// happened and how many entries still wait.
+pub fn ingest_batch(
+    circle: &mut Circle,
+    crypto: &Crypto,
+    now_ms: u64,
+    entries: Vec<Entry>,
+) -> SyncReport {
+    let mut report = SyncReport::default();
+    let mut seen = BTreeSet::new();
+    ingest_all(
+        circle,
+        crypto,
+        now_ms,
+        vec![("batch".to_string(), entries)],
+        &mut seen,
+        &mut report,
+    );
+    report
+}
+
+/// Ingest every entry from the new segments. Control entries go first, since
+/// the rest cannot be judged without them. Entries that arrive ahead of their
+/// chain are retried until nothing more moves.
+fn ingest_all(
+    circle: &mut Circle,
+    crypto: &Crypto,
+    now_ms: u64,
+    incoming: Vec<(String, Vec<Entry>)>,
+    seen: &mut BTreeSet<String>,
+    report: &mut SyncReport,
+) {
+    let mut pending: Vec<(usize, Entry)> = incoming
+        .iter()
+        .enumerate()
+        .flat_map(|(i, (_, es))| es.iter().cloned().map(move |e| (i, e)))
+        .collect();
+    pending.sort_by_key(|(_, e)| {
+        (
+            e.header.class != EntryClass::Control,
+            e.header.author,
+            e.header.seq,
+        )
+    });
+    let mut waiting_segments: BTreeSet<usize> = BTreeSet::new();
+    loop {
+        let before = pending.len();
+        let mut next = Vec::new();
+        waiting_segments.clear();
+        for (i, e) in pending {
+            match circle.ingest(crypto, now_ms, e.clone()) {
+                Ok(Ingested::Duplicate) => report.duplicates += 1,
+                Ok(_) => report.stored += 1,
+                Err(Error::NonContiguous { .. }) => {
+                    waiting_segments.insert(i);
+                    next.push((i, e));
+                }
+                Err(err) => *report.rejected.entry(err.kind()).or_default() += 1,
+            }
+        }
+        pending = next;
+        if pending.is_empty() || pending.len() == before {
+            break;
+        }
+    }
+    report.held += pending.len() as u32;
+    for (i, (name, _)) in incoming.iter().enumerate() {
+        if !waiting_segments.contains(&i) {
+            seen.insert(name.clone());
+        }
+    }
+}

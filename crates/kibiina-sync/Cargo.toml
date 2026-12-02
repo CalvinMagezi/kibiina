@@ -1,6 +1,6 @@
 [package]
 name = "kibiina-sync"
-description = "Circle: blind stores, segment names and transports."
+description = "Kibiina: blind stores, segments and the folder road."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,10 @@ publish.workspace = true
 
 [dependencies]
 kibiina-core = { path = "../kibiina-core" }
+
+[dev-dependencies]
+kibiina-crypto = { path = "../kibiina-crypto" }
+kibiina-testkit = { path = "../kibiina-testkit" }
 
 [lints]
 workspace = true

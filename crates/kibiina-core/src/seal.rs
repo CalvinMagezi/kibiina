@@ -27,6 +27,12 @@ pub fn entry_id(hasher: &dyn Hasher, header_bytes: &[u8], ciphertext: &[u8]) -> 
     EntryId(hasher.hash(LABEL_ENTRY_ID, &[header_bytes, &ct_hash]))
 }
 
+/// The canonical header bytes that go into an entry id. Same as
+/// [`crate::codec::encode_header`], named for what the id hashes.
+pub fn encode_header_for_id(header: &crate::entry::Header) -> Vec<u8> {
+    encode_header(header)
+}
+
 /// What the device key signs: the label, then the entry id.
 pub fn signing_message(id: &EntryId) -> Vec<u8> {
     let mut m = Vec::with_capacity(LABEL_HEADER_SIG.len() + 32);

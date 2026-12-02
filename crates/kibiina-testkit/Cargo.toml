@@ -1,0 +1,16 @@
+[package]
+name = "kibiina-testkit"
+description = "Kibiina: shared test helpers (throwaway keys, a ready-made circle). Not for production use."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+kibiina-core = { path = "../kibiina-core" }
+kibiina-crypto = { path = "../kibiina-crypto" }
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "kibiina-store"
-description = "Circle: local replica storage behind one trait."
+description = "Kibiina: where a device keeps its copy of the logs. In memory, and in SQLite."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 kibiina-core = { path = "../kibiina-core" }
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
 
 [lints]
 workspace = true

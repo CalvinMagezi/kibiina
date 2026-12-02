@@ -1,0 +1,21 @@
+[package]
+name = "kibiina-node"
+description = "Kibiina: what one device does. Keys on disk, a circle in SQLite, invites, bundles and folder sync. The command line is a thin layer over this."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kibiina-core = { path = "../kibiina-core" }
+kibiina-crypto = { path = "../kibiina-crypto" }
+kibiina-store = { path = "../kibiina-store" }
+kibiina-sync = { path = "../kibiina-sync" }
+
+[dev-dependencies]
+kibiina-testkit = { path = "../kibiina-testkit" }
+
+[lints]
+workspace = true

@@ -10,6 +10,20 @@ hide bugs. Keep the rules few and test every one (scenarios S14 to S23).
 3. The circle id is the hash of the genesis entry's id under `circle/v0/circle-id`. The genesis header carries 32 zero bytes in its `circle` field, because the id cannot name itself. Every later entry carries the real circle id. A replica accepts a zero-circle entry only as seq 1, class control, kind `circle.create`, with a hash that equals the circle it is syncing.
 4. The epoch 0 key is sealed to the creator and to the recovery member.
 
+## Joining a circle
+
+A new device cannot open the `member.add` that admits it, since the entry is
+sealed under a key it lacks (G-021, ADR-0013). So the first keys travel in a
+code, outside the log:
+
+1. The new device makes its keys and shows a **request code**: device id, agreement public key and a label. Nothing in it is secret.
+2. An admin runs `invite` on it. This writes `member.add` and prints an **invite code**: the circle id, the circle's name and every epoch key the device may read, each sealed to its agreement key.
+3. The new device opens the keys with its own agreement secret, learns the circle and syncs the history.
+
+Both codes are `kib1-`, a kind word and base32 with a four-byte check, so a
+mistyped or cut-off code is refused with a plain message. The device id
+fingerprint, not only the label, must be shown to the person who approves (G-023).
+
 ## Control entry kinds
 
 | Kind | Payload | Signed by |

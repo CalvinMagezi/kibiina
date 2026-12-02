@@ -31,10 +31,11 @@ waiting on the maintainer.
 
 ## Your first session
 
-M1 and M2 are built (see `docs/BUILD_PLAN.md`). Next is Part 2 of
-`docs/briefs/BRIEF-02-membership-persistence-recovery.md` (M3: persistence, folder
-sync, bundles, CLI). Read ADR-0012 first, and G-021 (how a new member gets its
-first key) before the join flow. The leftovers of BRIEF-01 are: the real spike and the iPad WebAssembly run
+M1 to M3 are built (see `docs/BUILD_PLAN.md`). Next is Part 3 of
+`docs/briefs/BRIEF-02-membership-persistence-recovery.md` (M4: recovery and health),
+and in parallel the dogfood week of `docs/LAB.md`, which is the maintainers' to run:
+the command line works today, see "Try what exists" in the README. Read ADR-0012
+and ADR-0013 first, and G-024 (the recovery secret file stands in for words). The leftovers of BRIEF-01 are: the real spike and the iPad WebAssembly run
 (G-015), `cargo audit` and `cargo deny` in CI (G-020), and Part 2, which is a
 maintainer job.
 

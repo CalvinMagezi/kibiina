@@ -43,7 +43,7 @@ marked for later milestones are listed now so the design is judged against them.
 | S06 | Arrival order does not matter | Same entry set delivered in 100 shuffled orders | Identical final state every time | sim | M1 |
 | S07 | Duplicate delivery | Every entry delivered 1 to 5 times | Same state as clean delivery | sim | M1 |
 | S08 | Out of order within one log | Entry 5 arrives before 1 to 4 | Never stored with a gap; applied when the gap fills, or refused and re-requested | sim | M1 |
-| S09 | Truncated segment | A segment is cut mid-entry | Whole entries before the cut are kept, the partial one is dropped, no panic | sim | M3 |
+| S09 | Truncated segment | A segment is cut mid-entry | A segment is sealed whole, so the cut one is dropped entirely and fetched again later; whole segments before it are kept; no panic | sim | M3 |
 | S10 | Bit flip in ciphertext | Flip one bit in one entry | That entry is rejected and reported once; the rest sync | sim | M1 |
 | S11 | Bit flip in header | Flip a bit in author, seq or prev | Rejected by the id or signature check | sim | M1 |
 | S12 | Replay of an old segment | Serve a stale valid segment again | No state change, no duplicate entries | sim | M3 |

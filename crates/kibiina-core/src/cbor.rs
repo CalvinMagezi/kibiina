@@ -199,6 +199,17 @@ impl<'a> Dec<'a> {
         }
     }
 
+    /// True and consumed if the next value is the unsigned integer 0, which
+    /// formats use as a "same as before" marker where a byte string may stand.
+    pub fn same_as_before(&mut self) -> bool {
+        if self.buf.get(self.pos) == Some(&0x00) {
+            self.pos += 1;
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn array(&mut self) -> Result<u64, Error> {
         match self.head()? {
             (ARRAY, n) => Ok(n),

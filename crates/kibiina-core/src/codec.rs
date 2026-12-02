@@ -140,9 +140,24 @@ pub fn encode_entry(entry: &Entry) -> Vec<u8> {
     e.finish()
 }
 
+/// Strictly decode an entry whose id is already known, for bytes we wrote
+/// ourselves into our own storage. Everything is checked again when a stored
+/// entry goes back through ingest on load.
+pub fn decode_entry_with_id(b: &[u8], id: EntryId) -> Result<Entry, Error> {
+    let mut e = decode_entry_inner(b)?;
+    e.id = id;
+    Ok(e)
+}
+
 /// Strictly decode an entry and derive its id. Size limits and canonical form
 /// are enforced here.
 pub fn decode_entry(b: &[u8], hasher: &dyn Hasher) -> Result<Entry, Error> {
+    let mut e = decode_entry_inner(b)?;
+    e.id = entry_id(hasher, &encode_header(&e.header), &e.ciphertext);
+    Ok(e)
+}
+
+fn decode_entry_inner(b: &[u8]) -> Result<Entry, Error> {
     let mut d = Dec::new(b);
     if d.array()? != 3 {
         return Err(Error::BadEncoding("entry must have 3 items"));
@@ -154,9 +169,8 @@ pub fn decode_entry(b: &[u8], hasher: &dyn Hasher) -> Result<Entry, Error> {
     }
     let signature = d.bytes_exact::<SIGNATURE_LEN>()?.to_vec();
     d.end()?;
-    let id = entry_id(hasher, &encode_header(&header), &ciphertext);
     Ok(Entry {
-        id,
+        id: EntryId([0; 32]),
         header,
         ciphertext,
         signature,

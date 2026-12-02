@@ -15,7 +15,7 @@ rural estate (`docs/ESTATE.md`). It is infrastructure, not an app, and not a
 hosted product. Read `docs/adr/0007-internal-first.md` (who we build for first)
 and `docs/adr/0011-open-source.md` (why the repository is open) before anything else.
 
-Status: **M2 membership built**. The core encodes, seals, signs, ingests (all seven checks), judges membership and roles by seq (ADR-0012), replays and hashes state, with conformance vectors and an independent second reader. A folder blind store and the health rules exist. Persistence and sync (M3), recovery (M4) and the browser build (M5) are still to build.
+Status: **M3 built: sync, bundles, SQLite and the command line work**. The core encodes, seals, signs, ingests (all seven checks), judges membership and roles by seq (ADR-0012), replays and hashes state, with conformance vectors and an independent second reader. Two devices converge through a shared folder and a `.circle` file imports. The week of dogfood has not been run. Recovery (M4) and the browser build (M5) are still to build.
 The device lab (`docs/LAB.md`, Lab 0) can run today on devices we already own.
 
 ## Read in this order
@@ -71,8 +71,10 @@ farmer's relative on a cheap phone, not for engineers.
 | `conformance/` | Test vectors, byte exact, and `check_vectors.py`, the second reader |
 | `crates/kibiina-core` | Types, codec, seal, ingest log, membership, clock, replay. Pure, no dependencies |
 | `crates/kibiina-crypto` | The only crate with crypto dependencies (ADR-0006) |
-| `crates/kibiina-store` | The `Store` trait and an in-memory store |
-| `crates/kibiina-sync` | Blind stores, segment names, roads |
+| `crates/kibiina-store` | The `Store` trait, an in-memory store and the SQLite store |
+| `crates/kibiina-sync` | Blind stores, sealed segments, the folder road (push and pull) |
+| `crates/kibiina-node` | What one device does: keys, profile, invites, bundles, sync. The CLI is a thin layer over it |
+| `crates/kibiina-testkit` | Shared test helpers with throwaway keys |
 | `crates/kibiina-backup` | Recovery maths and health |
 | `crates/kibiina-sim` | Deterministic simulator and scenario list read from the test plan |
 | `crates/kibiina-cli` | The `kibiina` command |
