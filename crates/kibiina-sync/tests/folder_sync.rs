@@ -421,3 +421,66 @@ fn s05_s45_a_year_of_history_catches_up_and_resumes_after_a_cut() {
     assert_eq!(hash(&a), hash(&b));
     assert_eq!(b.log().len(), 20_001);
 }
+
+/// A segment holds one epoch only, sealed under that epoch's key, so a device
+/// with the old key reads up to the key change and a removed device reads no
+/// further (ADR-0014).
+#[test]
+fn segments_split_at_a_key_change_and_each_is_sealed_under_its_own_epoch() {
+    let (mut f, mut a) = owner_with(3);
+    let suite = Suite::default();
+    // Entries in epoch 0, then entries in epoch 1.
+    a.add_epoch_key(&suite.aead, Epoch(1), epoch_key(1));
+    let head = f.head;
+    for _ in 0..3 {
+        let e = f.owner.entry(
+            f.circle,
+            EntryClass::Data,
+            "farm.milk_sale",
+            &[1u8; 20],
+            1,
+            Some(head),
+        );
+        a.ingest(&suite.crypto(), NOW, e).unwrap();
+    }
+    let both: Keys = [(Epoch(0), epoch_key(0)), (Epoch(1), epoch_key(1))]
+        .into_iter()
+        .collect();
+    let store = MemBlindStore::new();
+    let r = push(
+        &a,
+        &f.owner.id(),
+        &store,
+        &both,
+        &suite.crypto(),
+        &TestEntropy::new(5),
+    )
+    .unwrap();
+    assert_eq!(r.uploaded.len(), 2, "one segment per epoch");
+    // A device holding only the old key reads the first segment and not the second.
+    let mut old = blank(&f);
+    let r = pull(
+        &mut old,
+        &store,
+        &keys(),
+        &suite.crypto(),
+        NOW,
+        &mut BTreeSet::new(),
+    )
+    .unwrap();
+    assert_eq!(r.stored, 4, "genesis and the three entries of epoch 0");
+    assert_eq!(old.log().len(), 4);
+    // With both keys it reads on.
+    let mut full = blank(&f);
+    full.add_epoch_key(&suite.aead, Epoch(1), epoch_key(1));
+    pull(
+        &mut full,
+        &store,
+        &both,
+        &suite.crypto(),
+        NOW,
+        &mut BTreeSet::new(),
+    )
+    .unwrap();
+    assert_eq!(full.log().len(), 7);
+}

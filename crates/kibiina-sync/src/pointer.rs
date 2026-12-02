@@ -1,0 +1,118 @@
+//! The recovery pointer (spec 06): what a blank device finds in the store with
+//! only the recovery words. It holds the circle id and every epoch key, sealed
+//! to the recovery member's agreement key, so only the holder of the words can
+//! open it. A device that is not the recovery member can still write one, since
+//! sealing needs only the public key.
+
+use kibiina_core::cbor::{Dec, Enc};
+use kibiina_core::crypto::{Entropy, Hasher, KeyAgreement};
+use kibiina_core::error::Error;
+use kibiina_core::ids::{CircleId, Epoch};
+
+use crate::blind::{BlindStore, StoreError};
+use crate::folder::Keys;
+
+/// Domain label for where a blank device looks (spec 01).
+pub const LABEL_RECOVERY_LOCATE: &str = "circle/v0/recovery-locate";
+
+/// 32 hex characters derived from the recovery member's public agreement key.
+/// The store sees the tag and nothing that links it to a circle or a person.
+pub fn recovery_tag(hasher: &dyn Hasher, recovery_agreement_public: &[u8; 32]) -> String {
+    let h = hasher.hash(LABEL_RECOVERY_LOCATE, &[recovery_agreement_public]);
+    kibiina_core::hex::encode(&h[..16])
+}
+
+/// One pointer per epoch. Each holds every key up to that epoch.
+pub fn pointer_name(tag: &str, epoch: Epoch) -> String {
+    format!("{tag}/{:08x}.ptr", epoch.0)
+}
+
+fn seal(
+    boxes: &dyn KeyAgreement,
+    recipient: &[u8; 32],
+    circle: &CircleId,
+    keys: &Keys,
+    entropy: &dyn Entropy,
+) -> Vec<u8> {
+    let mut e = Enc::new();
+    e.array(2).bytes(&circle.0).array(keys.len() as u64);
+    for (epoch, key) in keys {
+        e.array(2).uint(u64::from(epoch.0)).bytes(key);
+    }
+    boxes.seal_to(recipient, &e.finish(), entropy)
+}
+
+fn open(
+    boxes: &dyn KeyAgreement,
+    secret: &[u8; 32],
+    bytes: &[u8],
+) -> Result<(CircleId, Keys), Error> {
+    let plain = boxes.open_sealed(secret, bytes).ok_or(Error::OpenFailed)?;
+    let mut d = Dec::new(&plain);
+    if d.array()? != 2 {
+        return Err(Error::BadEncoding("pointer shape"));
+    }
+    let circle = CircleId(d.bytes_exact::<32>()?);
+    let n = d.array()?;
+    if n == 0 || n > 4096 {
+        return Err(Error::BadEncoding("pointer key count"));
+    }
+    let mut keys = Keys::new();
+    for _ in 0..n {
+        if d.array()? != 2 {
+            return Err(Error::BadEncoding("pointer key shape"));
+        }
+        let epoch = u32::try_from(d.uint()?).map_err(|_| Error::BadEncoding("epoch"))?;
+        keys.insert(Epoch(epoch), d.bytes_exact::<32>()?);
+    }
+    d.end()?;
+    Ok((circle, keys))
+}
+
+/// Write the pointer for the newest epoch we hold, unless it is already there.
+/// Returns whether a file was written.
+pub fn publish_pointer(
+    store: &dyn BlindStore,
+    hasher: &dyn Hasher,
+    boxes: &dyn KeyAgreement,
+    recovery_agreement_public: &[u8; 32],
+    circle: &CircleId,
+    keys: &Keys,
+    entropy: &dyn Entropy,
+) -> Result<bool, StoreError> {
+    let Some((&newest, _)) = keys.iter().next_back() else {
+        return Ok(false);
+    };
+    let name = pointer_name(&recovery_tag(hasher, recovery_agreement_public), newest);
+    store.put_if_absent(
+        &name,
+        &seal(boxes, recovery_agreement_public, circle, keys, entropy),
+    )
+}
+
+/// Find the newest pointer that opens with these keys. Anything that does not
+/// open is skipped: junk in the directory never stops a restore. `Ok(None)`
+/// means nothing opened, which is also what a wrong word looks like.
+pub fn find_pointer(
+    store: &dyn BlindStore,
+    hasher: &dyn Hasher,
+    boxes: &dyn KeyAgreement,
+    secret: &[u8; 32],
+    public: &[u8; 32],
+) -> Result<Option<(CircleId, Keys)>, StoreError> {
+    let tag = recovery_tag(hasher, public);
+    let mut names = store.list(&format!("{tag}/"))?;
+    names.sort();
+    for name in names.iter().rev() {
+        if !name.ends_with(".ptr") {
+            continue;
+        }
+        let Some(bytes) = store.get(name)? else {
+            continue;
+        };
+        if let Ok(found) = open(boxes, secret, &bytes) {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}

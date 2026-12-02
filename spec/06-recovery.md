@@ -1,7 +1,7 @@
 # 06. Recovery
 
-Status: proposed. Two parts of this are open decisions: how many words (Q2) and
-how a blank device is authorised (below, option A is the default).
+Status: built in M4 (ADR-0014). Eight words (Q2's default). A blank device is
+authorised by option A, below.
 
 ## What can go wrong
 
@@ -18,18 +18,24 @@ how a blank device is authorised (below, option A is the default).
 ## The recovery member
 
 At creation the circle gets a member flagged `recovery`, with admin role, whose
-keys are derived from the recovery words (Argon2id then HKDF with the label
-`circle/v0/recovery-keys`). The words are shown once and never stored by the
-app. The member is never used for everyday writing.
+keys are derived from the recovery words. The words are shown once and never
+stored by the app. The member is never used for everyday writing.
+
+**The phrase.** Eight words from the BIP-39 English list (2048 words, 11 bits each,
+88 bits). The words are numbered 0 to 2047 in list order and their 11-bit numbers
+are joined, first word first, into 88 bits. A phrase is read in any case and
+spacing, and a word may be shortened to its first four letters.
+
+**The keys.** `master = Argon2id(password = the eight words in lower case joined by single spaces, salt = "circle/v0/recovery-keys", memory 65536 KiB, passes 3, lanes 1, output 32 bytes, version 0x13)`. Then `HKDF-SHA256(master, no salt)` expanded with the info `circle/v0/recovery-keys/sign` to 32 bytes for the Ed25519 seed, and with `circle/v0/recovery-keys/agree` to 32 bytes for the X25519 secret. Vector V024 pins this.
 
 ## Restoring onto a blank device
 
 Option A (default):
 
 1. The person enters the words and names where the circle's blind store is (the **locator** from the recovery card).
-2. The device derives the recovery keys and the lookup tag (`circle/v0/recovery-locate`), and fetches the recovery pointer from the store. The pointer is sealed to the recovery key and holds the circle id and the epoch keys.
+2. The device derives the recovery keys. The lookup tag is the first 16 bytes, in hex, of `H("circle/v0/recovery-locate", recovery_agreement_public)`. It lists `<tag>/` in the store and opens the newest `<epoch as 8 hex>.ptr` that opens. The pointer is a sealed box to the recovery member's public agreement key holding the circle id and every epoch key up to that epoch. Any device that learns a new epoch key writes the matching pointer, so the pointer is kept current without the words. Files that do not open are skipped.
 3. The device generates a **new** device key. It never reuses an old one.
-4. It signs a `member.add` for itself as the recovery member and uploads it. Other replicas accept it because the recovery member is an admin.
+4. The recovery member signs a `member.add` for the new device (admin if the circle has room for another admin, otherwise writer) and uploads it. Other replicas accept it because the recovery member is an admin. The recovery member's own log grows by that entry. Two blank devices restoring at once would fork it (G-030).
 5. It syncs every segment and rebuilds its state.
 6. An existing admin SHOULD later remove the devices that were lost, with a pin.
 
@@ -70,10 +76,13 @@ derivation.
 
 `kibiina restore-test`:
 
-1. Creates a throwaway empty device in a temporary folder.
-2. Runs steps 1 to 5 above using only the words and the locator.
-3. Compares the rebuilt state hash with the live replica's. Reports equal, or how many entries differ and why.
-4. Deletes the throwaway device. Records the result and the date as a local note in the live replica, which also feeds health.
+1. Sends everything the live device holds to the store (a sync), so the two are compared like with like.
+2. Creates a throwaway empty device in a temporary folder.
+3. Runs steps 1 and 2 above, then reads the whole log, using only the words and the store. It writes **nothing** to the store and does not add itself.
+4. Compares the rebuilt state hash with the live replica's. Reports equal, or how many entries are missing or extra.
+5. Deletes the throwaway device. A passing run is recorded with its date as a local note in the live replica, which feeds health. A failing run is reported and not recorded.
+
+The test needs the words typed, because they are never stored. That is what makes it a real test.
 
 An app SHOULD offer the test as one button and ask monthly.
 
@@ -81,7 +90,7 @@ An app SHOULD offer the test as one button and ask monthly.
 
 `kibiina-backup::evaluate` implements this today:
 
-- A copy is **fresh** if its replica synced within 14 days.
+- A copy is **fresh** if its newest entry was seen to move within 14 days. A device that can write sends a one-entry heartbeat (kind `kibiina.heartbeat`, reserved) when it syncs after a quiet day, so a quiet device is told from a lost one. Devices that never write, such as a reader, are not counted as copies.
 - **Green**: at least 3 fresh copies, in at least 2 places, restore tested within 35 days.
 - **Amber**: 2 fresh copies, or restore never tested, or last test 36 to 90 days ago.
 - **Red**: fewer than 2 fresh copies, all fresh copies in one place, or last test older than 90 days.

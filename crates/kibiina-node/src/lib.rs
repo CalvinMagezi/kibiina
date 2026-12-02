@@ -1,9 +1,13 @@
 //! kibiina-node: what one device does. Keys on disk, a circle in SQLite,
-//! join requests and invites, `.circle` bundles and folder sync. The `kibiina`
-//! command is a thin layer over [`Profile`].
+//! join requests and invites, `.circle` bundles, folder sync, recovery and
+//! health. The `kibiina` command is a thin layer over [`Profile`].
 
 pub mod bundle;
+pub mod card;
+pub mod checkpoint;
 pub mod code;
+pub mod health;
 pub mod profile;
+pub mod recover;
 
 pub use profile::{Created, Profile, Row};

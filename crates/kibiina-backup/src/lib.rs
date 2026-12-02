@@ -1,9 +1,10 @@
 //! kibiina-backup: how safe is this circle, and can it be rebuilt from words?
 //!
-//! Built so far: the entropy arithmetic behind the recovery phrase decision
-//! (Q2 in `docs/OPEN_QUESTIONS.md`) and the health rules from
-//! `spec/06-recovery.md`. The phrase encoding, key derivation and the
-//! restore test itself are milestone M4.
+//! The recovery phrase (eight words, [`words`]), the entropy arithmetic behind
+//! it (Q2 in `docs/OPEN_QUESTIONS.md`) and the health rules from
+//! `spec/06-recovery.md`. Key derivation from the words is in `kibiina-crypto`.
+
+pub mod words;
 
 /// Bits of guessing difficulty in a phrase of `words` words drawn uniformly
 /// from a list of `list_size` words.

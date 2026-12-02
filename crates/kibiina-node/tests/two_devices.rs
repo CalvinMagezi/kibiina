@@ -43,7 +43,7 @@ fn two_devices_converge_through_a_shared_folder() {
     let folder = t.path("shared");
     let mut owner = Profile::open(&t.path("owner"), "owner laptop").unwrap();
     let created = owner.init("farm").unwrap();
-    assert!(created.recovery_file.exists());
+    assert_eq!(created.words.len(), 8);
     owner.set_folder(&folder).unwrap();
     owner.add("farm.note", "bought feed").unwrap();
     owner.sync().unwrap();

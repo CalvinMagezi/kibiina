@@ -60,6 +60,14 @@ impl SqliteStore {
         Ok(Self { db })
     }
 
+    /// Move everything the write-ahead log holds into the main file, so the
+    /// file on its own is complete (before copying it as a backup).
+    pub fn flush(&self) -> Result<(), Error> {
+        self.db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))
+            .map_err(db_err)
+    }
+
     /// Small named values: the circle id, epoch keys, settings.
     pub fn kv_get(&self, key: &str) -> Result<Option<Vec<u8>>, Error> {
         self.db

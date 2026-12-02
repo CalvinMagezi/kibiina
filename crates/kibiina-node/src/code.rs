@@ -60,7 +60,7 @@ fn check(hasher: &dyn Hasher, kind: &str, body: &[u8]) -> [u8; 4] {
     [h[0], h[1], h[2], h[3]]
 }
 
-fn wrap(hasher: &dyn Hasher, kind: &str, body: Vec<u8>) -> String {
+pub(crate) fn wrap(hasher: &dyn Hasher, kind: &str, body: Vec<u8>) -> String {
     let mut all = body.clone();
     all.extend_from_slice(&check(hasher, kind, &body));
     let text = base32_encode(&all);
@@ -72,7 +72,7 @@ fn wrap(hasher: &dyn Hasher, kind: &str, body: Vec<u8>) -> String {
     format!("kib1-{kind}-{}", groups.join("-"))
 }
 
-fn unwrap_code(hasher: &dyn Hasher, kind: &str, code: &str) -> Result<Vec<u8>, Error> {
+pub(crate) fn unwrap_code(hasher: &dyn Hasher, kind: &str, code: &str) -> Result<Vec<u8>, Error> {
     if code.len() > MAX_CODE_CHARS {
         return Err(Error::BadEncoding("code is too long"));
     }

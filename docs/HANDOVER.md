@@ -31,11 +31,12 @@ waiting on the maintainer.
 
 ## Your first session
 
-M1 to M3 are built (see `docs/BUILD_PLAN.md`). Next is Part 3 of
-`docs/briefs/BRIEF-02-membership-persistence-recovery.md` (M4: recovery and health),
-and in parallel the dogfood week of `docs/LAB.md`, which is the maintainers' to run:
-the command line works today, see "Try what exists" in the README. Read ADR-0012
-and ADR-0013 first, and G-024 (the recovery secret file stands in for words). The leftovers of BRIEF-01 are: the real spike and the iPad WebAssembly run
+M1 to M4 are built (see `docs/BUILD_PLAN.md`). Next is `docs/briefs/BRIEF-03-browser-and-the-farm-pilot.md`
+(M5). What waits on the maintainers, with the commands ready in `docs/LAB.md`: the
+dogfood week, S53 (the card tested by someone who was not at setup), and Lab 0 on
+the real devices (the Argon2 cost on the oldest phone, G-036). Before M5's gate
+read G-030 and G-034 (the recovery member can be forked, and cannot be replaced).
+Read ADR-0012 to ADR-0014 first. The leftovers of BRIEF-01 are: the real spike and the iPad WebAssembly run
 (G-015), `cargo audit` and `cargo deny` in CI (G-020), and Part 2, which is a
 maintainer job.
 

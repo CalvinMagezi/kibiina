@@ -9,6 +9,8 @@
 //! * Signatures: Ed25519, checked with the strict verifier.
 //! * Sealing: XChaCha20-Poly1305 with a 24-byte nonce.
 
+pub mod recovery;
+
 use chacha20poly1305::aead::{Aead as _, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use ed25519_dalek::{Signature, SigningKey, VerifyingKey};

@@ -9,6 +9,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+kibiina-backup = { path = "../kibiina-backup" }
 kibiina-core = { path = "../kibiina-core" }
 kibiina-crypto = { path = "../kibiina-crypto" }
 kibiina-store = { path = "../kibiina-store" }

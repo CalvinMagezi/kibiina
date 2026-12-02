@@ -35,13 +35,6 @@ fn version_and_help_work() {
 }
 
 #[test]
-fn unbuilt_commands_say_so_and_fail_with_2() {
-    let (code, _, err) = kibiina(&["restore-test"]);
-    assert_eq!(code, Some(2));
-    assert!(err.contains("not implemented yet"));
-}
-
-#[test]
 fn unknown_commands_fail_with_64() {
     let (code, _, err) = kibiina(&["frobnicate"]);
     assert_eq!(code, Some(64));
@@ -60,7 +53,7 @@ fn two_devices_converge_through_the_command_line() {
 
     let (code, out, err) = kibiina(&["init", "farm", "--home", &home_a, "--folder", &folder]);
     assert_eq!(code, Some(0), "{err}");
-    assert!(out.contains("recovery secret"));
+    assert!(out.contains("RECOVERY CARD") && out.contains("THE EIGHT WORDS"));
     kibiina(&["add", "farm.note", "bought", "feed", "--home", &home_a]);
 
     let (_, out, _) = kibiina(&["request", "--home", &home_b, "--label", "farm iPad"]);
@@ -101,5 +94,121 @@ fn two_devices_converge_through_the_command_line() {
     let (code, _, err) = kibiina(&["join", "kib1-inv-nonsense", "--home", &p("d")]);
     assert_eq!(code, Some(1));
     assert!(err.contains("kibiina:"), "{err}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+fn kibiina_in(args: &[&str], input: &str) -> (Option<i32>, String, String) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the kibiina binary runs");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+/// The recovery card, the restore test, a restore on a blank device and a
+/// checkpoint, through the command a person would type (S24, S53 in miniature).
+#[test]
+fn the_words_on_the_card_bring_everything_back_through_the_command_line() {
+    let base = std::env::temp_dir().join(format!("kibiina-cli-rec-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home, blank, folder, card) = (p("a"), p("blank"), p("shared"), p("card.html"));
+
+    let (code, out, err) = kibiina(&[
+        "init",
+        "farm",
+        "--home",
+        &home,
+        "--folder",
+        &folder,
+        "--card",
+        &card,
+        "--store-hint",
+        "the shared drive folder called kibiina-farm",
+    ]);
+    assert_eq!(code, Some(0), "{err}");
+    // The card is shown once, with the eight words numbered.
+    let words: Vec<String> = out
+        .lines()
+        .filter_map(|l| {
+            let l = l.trim();
+            let (n, w) = l.split_once(". ")?;
+            (n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) && !w.contains(' '))
+                .then(|| w.to_string())
+        })
+        .collect();
+    assert_eq!(words.len(), 8, "{out}");
+    assert!(out.contains("the shared drive folder called kibiina-farm"));
+    let html = std::fs::read_to_string(&card).unwrap();
+    assert!(html.contains(&words[0]) && html.contains("To get your records back"));
+    kibiina(&["add", "farm.note", "milk", "was", "high", "--home", &home]);
+    assert_eq!(kibiina(&["sync", "--home", &home]).0, Some(0));
+    let phrase = words.join(" ");
+
+    // The restore test passes, and the words never reach a file in the profile.
+    let (code, out, err) = kibiina_in(&["restore-test", "--home", &home], &phrase);
+    assert_eq!(code, Some(0), "{out} {err}");
+    assert!(out.contains("PASSED"), "{out}");
+    for e in std::fs::read_dir(&home).unwrap().flatten() {
+        if let Ok(text) = std::fs::read(e.path()) {
+            assert!(
+                !text
+                    .windows(words[0].len() + 1 + words[1].len())
+                    .any(|w| w == format!("{} {}", words[0], words[1]).as_bytes()),
+                "the words appear in {:?}",
+                e.path()
+            );
+        }
+    }
+    let (_, status, _) = kibiina(&["status", "--home", &home]);
+    assert!(status.contains("Restore last tested: today"), "{status}");
+
+    // A wrong word fails in plain words and changes nothing.
+    let wrong = phrase.replacen(
+        &words[3],
+        if words[3] == "zoo" { "abandon" } else { "zoo" },
+        1,
+    );
+    let (code, _, err) = kibiina_in(&["restore", "--home", &blank, "--folder", &folder], &wrong);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("open nothing"), "{err}");
+
+    // The right words bring it back on a blank device.
+    let (code, out, err) = kibiina_in(&["restore", "--home", &blank, "--folder", &folder], &phrase);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Got it back"), "{out}");
+    let (_, list, _) = kibiina(&["list", "--home", &blank]);
+    assert!(list.contains("milk was high"), "{list}");
+
+    // A checkpoint and its proof are checked by someone who has no circle at all.
+    let (_, out, _) = kibiina(&["checkpoint", "--home", &home]);
+    let cp = out
+        .lines()
+        .find(|l| l.starts_with("kib1-chk-"))
+        .expect("a checkpoint code")
+        .to_string();
+    kibiina(&["add", "farm.note", "later", "--home", &home]);
+    let proof = p("proof.bin");
+    assert_eq!(kibiina(&["proof", &cp, &proof, "--home", &home]).0, Some(0));
+    let (code, out, err) = kibiina(&["verify", &cp, &proof]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Good."), "{out}");
     let _ = std::fs::remove_dir_all(&base);
 }

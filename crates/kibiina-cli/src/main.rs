@@ -44,16 +44,41 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "",
     ),
     ("import", "read a .circle file: import <file>", ""),
-    ("status", "show copies, places and health", "M4"),
     (
-        "checkpoint",
-        "print a signed summary partners can verify",
-        "M4",
+        "remove",
+        "take a lost device out: remove <start of its id>",
+        "",
+    ),
+    (
+        "place",
+        "name where a device lives: place <start of id | me> <farm|home|...>",
+        "",
+    ),
+    ("status", "show copies, places and health", ""),
+    (
+        "restore",
+        "get a circle back on a blank device, from the eight words",
+        "",
     ),
     (
         "restore-test",
-        "rebuild a blank device from words and compare",
-        "M4",
+        "prove the words and the folder rebuild the circle",
+        "",
+    ),
+    (
+        "checkpoint",
+        "print a signed summary a partner can keep",
+        "",
+    ),
+    (
+        "proof",
+        "make a proof for a checkpoint: proof <code> <file>",
+        "",
+    ),
+    (
+        "verify",
+        "check a checkpoint and its proof: verify <code> <file>",
+        "",
     ),
 ];
 
@@ -81,6 +106,8 @@ struct Args {
     positional: Vec<String>,
     home: Option<PathBuf>,
     folder: Option<PathBuf>,
+    store_hint: String,
+    card: Option<PathBuf>,
     label: String,
     role: String,
     kinds: Vec<String>,
@@ -91,6 +118,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         positional: Vec::new(),
         home: None,
         folder: None,
+        store_hint: "(write here where the shared folder is)".into(),
+        card: None,
         label: "this device".into(),
         role: "writer".into(),
         kinds: Vec::new(),
@@ -106,6 +135,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--home" => a.home = Some(value()?.into()),
             "--folder" => a.folder = Some(value()?.into()),
             "--label" => a.label = value()?,
+            "--store-hint" => a.store_hint = value()?,
+            "--card" => a.card = Some(value()?.into()),
             "--role" => a.role = value()?,
             "--kinds" => a.kinds = value()?.split(',').map(str::to_string).collect(),
             f if f.starts_with("--") => return Err(format!("unknown option {f}")),
@@ -132,6 +163,35 @@ fn short(d: &DeviceId) -> String {
     d.to_hex()[..8].to_string()
 }
 
+/// The eight words are read from the keyboard or a pipe. They are never taken
+/// from an option, so they do not end up in a shell history.
+fn read_words() -> Result<String, String> {
+    use std::io::{IsTerminal, Read};
+    if std::io::stdin().is_terminal() {
+        eprintln!("Type the eight words, then press Enter (they will show on the screen):");
+    }
+    let mut s = String::new();
+    std::io::stdin()
+        .take(4096)
+        .read_to_string(&mut s)
+        .map_err(|e| e.to_string())?;
+    Ok(s)
+}
+
+fn when(ms: Option<u64>, now: u64) -> String {
+    match ms {
+        None => "never".to_string(),
+        Some(t) => {
+            let days = now.saturating_sub(t) / 86_400_000;
+            match days {
+                0 => "today".to_string(),
+                1 => "1 day ago".to_string(),
+                d => format!("{d} days ago"),
+            }
+        }
+    }
+}
+
 fn run(cmd: &str, a: &Args) -> Result<(), String> {
     let e = |e: kibiina_core::Error| e.to_string();
     let need = |n: usize, what: &str| {
@@ -140,27 +200,171 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             .cloned()
             .ok_or_else(|| format!("missing {what}; try `kibiina help`"))
     };
+    if cmd == "verify" {
+        // Needs no circle and no keys of our own: a partner can run it.
+        let cp = kibiina_node::checkpoint::Checkpoint::from_code(&need(0, "the checkpoint code")?)
+            .map_err(e)?;
+        let proof = std::fs::read(need(1, "the proof file")?).map_err(|x| x.to_string())?;
+        let v = kibiina_node::checkpoint::verify(&cp, &proof).map_err(e)?;
+        println!(
+            "Good. The signature fits, and the history of {} devices links up unchanged from the checkpoint to now ({} newer entries).",
+            v.authors_checked, v.entries_since
+        );
+        println!(
+            "This shows nothing was rewritten since the checkpoint. It does not show the records were true when written."
+        );
+        return Ok(());
+    }
     let mut p = Profile::open(&home_dir(a)?, &a.label).map_err(e)?;
     if let Some(f) = &a.folder {
         p.set_folder(f).map_err(e)?;
     }
     match cmd {
         "init" => {
-            let made = p.init(&need(0, "a name for the circle")?).map_err(e)?;
+            let name = need(0, "a name for the circle")?;
+            let made = p.init(&name).map_err(e)?;
             println!(
                 "Circle started. This device ({}) is its admin.",
                 short(&made.device)
             );
-            println!(
-                "A recovery secret was saved to {}.",
-                made.recovery_file.display()
-            );
-            println!("Keep a copy somewhere safe and apart from this device. Recovery by");
-            println!("words is not built yet, so this file is the only way back if every");
-            println!("admin device is lost.");
+            println!();
+            let card = kibiina_node::card::Card {
+                circle_name: &name,
+                store_hint: &a.store_hint,
+                words: &made.words,
+            };
+            println!("{}", kibiina_node::card::card_text(&card));
+            println!("These words are shown now and never kept by Kibiina. Write them down");
+            println!("or print the card, and keep it away from this device and the folder.");
+            if let Some(path) = &a.card {
+                std::fs::write(path, kibiina_node::card::card_html(&card))
+                    .map_err(|x| x.to_string())?;
+                println!(
+                    "A printable card was written to {}. It holds the secret words: print it, then delete the file.",
+                    path.display()
+                );
+            }
             if p.folder().is_none() {
                 println!("Next: set a shared folder with `kibiina sync --folder <folder>`.");
             }
+        }
+        "remove" => {
+            let gone = p
+                .remove(&need(
+                    0,
+                    "the start of the device id (see `kibiina members`)",
+                )?)
+                .map_err(e)?;
+            println!(
+                "Removed {}. A new key was made for everyone else. Run `kibiina sync`.",
+                short(&gone)
+            );
+            println!("It keeps what it already read. Removal stops what it can read from now on.");
+        }
+        "place" => {
+            let d = p
+                .set_place(
+                    &need(0, "a device (start of its id, or me)")?,
+                    &need(1, "a place name")?,
+                )
+                .map_err(e)?;
+            println!("Noted: {} is at \"{}\".", short(&d), a.positional[1]);
+        }
+        "status" => {
+            let r = p.status().map_err(e)?;
+            for row in &r.rows {
+                println!(
+                    "{}  {:<12} {:<10} {:<10} last seen {}{}",
+                    short(&row.device),
+                    row.label,
+                    row.role,
+                    row.place,
+                    when(row.last_seen_ms, r.now_ms),
+                    if row.is_me { "  (this device)" } else { "" }
+                );
+            }
+            println!("Restore last tested: {}", when(r.last_restore_ms, r.now_ms));
+            let word = match r.health.level {
+                kibiina_backup::Level::Green => "GREEN: safe",
+                kibiina_backup::Level::Amber => "AMBER: fine today, not yet proven or spread out",
+                kibiina_backup::Level::Red => {
+                    "RED: one accident from losing data, or no proof it can be restored"
+                }
+            };
+            println!(
+                "{word} ({} fresh copies in {} places)",
+                r.health.fresh_copies, r.health.locations
+            );
+            for why in &r.health.reasons {
+                println!("  - {why}");
+            }
+        }
+        "restore" => {
+            let folder = a
+                .folder
+                .clone()
+                .ok_or("restore needs --folder <the shared folder>")?;
+            let r = p.restore_from_folder(&read_words()?, &folder).map_err(e)?;
+            println!("Got it back: {} entries.", r.entries);
+            if let Some(ms) = r.newest_ms {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                println!(
+                    "The newest record is from {}. If you wrote something more recent, a device that still has it can send it.",
+                    when(Some(ms), now)
+                );
+            }
+            println!(
+                "This device is now a member. Ask someone who looks after the circle to remove the lost one."
+            );
+        }
+        "restore-test" => {
+            let words = read_words()?;
+            // Send everything this device holds first, so the test compares like with like.
+            p.sync().map_err(e)?;
+            let folder = p
+                .folder()
+                .ok_or("restore-test needs --folder <the shared folder>")?
+                .to_path_buf();
+            let t = p
+                .restore_test(&words, &kibiina_sync::DirBlindStore::new(folder))
+                .map_err(e)?;
+            if t.equal {
+                println!(
+                    "PASSED. A blank device with only the words rebuilt all {} entries, identical to this one, in {:.1} seconds. Nothing was written to the folder.",
+                    t.restored_entries, t.seconds
+                );
+            } else {
+                println!(
+                    "FAILED. The rebuilt circle differs: {} entries missing, {} extra. Nothing was written to the folder.",
+                    t.missing, t.extra
+                );
+                return Err("the restore does not match; do not rely on this backup yet".into());
+            }
+        }
+        "checkpoint" => {
+            let cp = p.checkpoint().map_err(e)?;
+            println!(
+                "Checkpoint made at {} entries. Give this code to your partner and keep it:",
+                cp.count
+            );
+            println!("{}", cp.to_code());
+            println!(
+                "Later, `kibiina proof <code> <file>` makes the proof they check with `kibiina verify`."
+            );
+        }
+        "proof" => {
+            let cp =
+                kibiina_node::checkpoint::Checkpoint::from_code(&need(0, "the checkpoint code")?)
+                    .map_err(e)?;
+            let bytes = p.proof(&cp).map_err(e)?;
+            let path = need(1, "a file name")?;
+            std::fs::write(&path, &bytes).map_err(|x| x.to_string())?;
+            println!(
+                "Wrote {path} ({} bytes). It carries no record text.",
+                bytes.len()
+            );
         }
         "request" => {
             println!("Send this code to the person who runs the circle:");

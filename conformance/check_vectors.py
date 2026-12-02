@@ -353,6 +353,29 @@ def run(v):
         # Checks 1 to 6 must pass; only opening (check 7) fails, and that needs XChaCha20.
         assert ingest(i["context"], i["entry_hex"]) == "ok"
         return "partly checked: checks 1 to 6 pass, check 7 (open) skipped"
+    elif vid == "V024":
+        if not HAVE_ED:
+            return "skipped (no cryptography package)"
+        try:
+            from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
+            from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+            from cryptography.hazmat.primitives import hashes
+        except ImportError:
+            return "skipped (this cryptography package has no Argon2id)"
+        label = b"circle/v0/recovery-keys"
+        master = Argon2id(salt=label, length=32, iterations=i["argon2_t"], lanes=i["argon2_p"],
+                          memory_cost=i["argon2_m_kib"]).derive(i["phrase"].encode())
+        def expand(info):
+            return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=info).derive(master)
+        seed, agree = expand(label + b"/sign"), expand(label + b"/agree")
+        assert seed.hex() == x["signing_seed_hex"] and agree.hex() == x["agreement_secret_hex"]
+        sk = Ed25519PrivateKey.from_private_bytes(seed)
+        assert sk.public_key().public_bytes_raw().hex() == x["device_id_hex"]
+        # The agreement public key is X25519 of the secret.
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        pub = X25519PrivateKey.from_private_bytes(agree).public_key().public_bytes_raw()
+        assert pub.hex() == x["agreement_public_hex"]
+        assert H("circle/v0/recovery-locate", pub)[:16].hex() == x["recovery_tag"]
     elif vid == "V021":
         got = [encode_control(p).hex() for p in i["payloads"]]
         assert got == x["payload_hex"]

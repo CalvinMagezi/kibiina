@@ -49,13 +49,24 @@ pub struct SyncReport {
 }
 
 impl SyncReport {
+    /// Add another report's numbers to this one (several pull rounds).
+    pub fn absorb(&mut self, o: SyncReport) {
+        self.uploaded.extend(o.uploaded);
+        self.fetched += o.fetched;
+        self.stored += o.stored;
+        self.duplicates += o.duplicates;
+        for (k, v) in o.rejected {
+            *self.rejected.entry(k).or_default() += v;
+        }
+        self.unreadable += o.unreadable;
+        self.held = o.held;
+        self.store_forks.extend(o.store_forks);
+        self.store_lacks = o.store_lacks;
+    }
+
     pub fn rejected_total(&self) -> u32 {
         self.rejected.values().sum()
     }
-}
-
-fn newest_key(keys: &Keys) -> Option<(Epoch, [u8; 32])> {
-    keys.iter().next_back().map(|(e, k)| (*e, *k))
 }
 
 /// Ranges of `author`'s seqs the store already lists, under any epoch key we
@@ -101,9 +112,12 @@ fn holes(ranges: &[(u64, u64)], len: u64) -> Vec<(u64, u64)> {
     out
 }
 
-/// Upload what the store lacks of `author`'s entries, as segments of at most
-/// 500 entries, including any hole left by a lost segment. Write access is only
-/// ever for our own log.
+/// Upload what the store lacks of `author`'s entries, including any hole left by
+/// a lost segment. A segment holds entries of one epoch only, at most 500, and is
+/// sealed under that epoch's key. So a device that holds an old key can read up
+/// to the key change, learn the new key from it, and carry on into the next
+/// epoch's directory, while a removed device cannot read what comes after.
+/// Write access is only ever for our own log.
 pub fn push(
     circle: &Circle,
     author: &DeviceId,
@@ -113,15 +127,25 @@ pub fn push(
     entropy: &dyn Entropy,
 ) -> Result<SyncReport, StoreError> {
     let mut report = SyncReport::default();
-    let Some((_, key)) = newest_key(keys) else {
-        return Ok(report);
-    };
     let chain = circle.log().chain(author);
     let ranges = stored_ranges(store, circle, author, keys, crypto)?;
     for (hole_first, hole_last) in holes(&ranges, chain.len() as u64) {
         let mut first = hole_first;
         while first <= hole_last {
-            let last = (first + MAX_SEGMENT_ENTRIES - 1).min(hole_last);
+            // One run: same epoch, at most 500 entries, within the hole.
+            let epoch = chain[(first - 1) as usize].header.epoch;
+            let mut last = first;
+            while last < hole_last
+                && last - first + 1 < MAX_SEGMENT_ENTRIES
+                && chain[last as usize].header.epoch == epoch
+            {
+                last += 1;
+            }
+            let Some(key) = keys.get(&epoch) else {
+                // An epoch whose key we do not hold cannot be sealed by us.
+                first = last + 1;
+                continue;
+            };
             let entries = chain[(first - 1) as usize..last as usize].to_vec();
             let seg = Segment {
                 circle: circle.id(),
@@ -135,12 +159,12 @@ pub fn push(
                 entries,
             };
             let name = SegmentName {
-                circle_tag: circle_tag(crypto.hasher, &key, &circle.id()),
-                author_tag: author_tag(crypto.hasher, &key, author),
+                circle_tag: circle_tag(crypto.hasher, key, &circle.id()),
+                author_tag: author_tag(crypto.hasher, key, author),
                 first_seq: first,
                 last_seq: last,
             };
-            let bytes = encode_segment(&seg, &name, &key, crypto.aead, entropy);
+            let bytes = encode_segment(&seg, &name, key, crypto.aead, entropy);
             if store.put_if_absent(&name.format(), &bytes)? {
                 report.uploaded.push(name.format());
             } else {
@@ -148,7 +172,7 @@ pub fn push(
                 // fine. Different entries is evidence of a fork (S35).
                 let same = store
                     .get(&name.format())?
-                    .and_then(|b| decode_segment(&b, &name, &key, crypto.aead, crypto.hasher).ok())
+                    .and_then(|b| decode_segment(&b, &name, key, crypto.aead, crypto.hasher).ok())
                     .is_some_and(|other| {
                         other
                             .entries

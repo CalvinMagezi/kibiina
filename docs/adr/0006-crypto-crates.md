@@ -19,6 +19,7 @@ the simulator.
 | Signature | Ed25519, strict verification | `ed25519-dalek` 2.2.0 (on `curve25519-dalek` 4.1.3) | The most used Rust Ed25519. `verify_strict` rejects malleable signatures and small-order keys |
 | Sealing | XChaCha20-Poly1305, 24-byte nonce | `chacha20poly1305` 0.10.1 | RustCrypto AEAD, audited by NCC Group in 2020. A 24-byte nonce is safe to draw at random, which matters on devices that may restore from a backup |
 | Sealed box (epoch keys to members) | X25519 and XSalsa20-Poly1305, libsodium `crypto_box_seal` | `crypto_box` 0.9.1 (`seal`), `rand_core` 0.6.4 | RustCrypto, same construction as libsodium so another language can open it. We only call it, and feed it our injected entropy |
+| Key derivation from the recovery words | Argon2id, then HKDF-SHA256 | `argon2` 0.5.3, `hkdf` 0.12.4 | RustCrypto, the pair that matches `sha2` 0.10. The 0.6 and 0.13 releases use a newer `digest` and would pull in two copies of the hash. Settings in ADR-0014, vector V024, reproduced by Python's `cryptography` package |
 | Random | operating system source | `getrandom` 0.2.17 | Works on native and in browsers (with the `js` feature, to be turned on in M5) |
 
 Framing that is ours, not a primitive, and is specified in spec 01: a one-byte
@@ -32,7 +33,6 @@ Not yet chosen, and needed later, with the milestone that needs them:
 
 | Need | Candidate | Milestone |
 |------|-----------|-----------|
-| Recovery key derivation from words | Argon2id (`argon2`), then HKDF | M4 |
 | Deterministic CBOR | none. A 200-line strict subset lives in `kibiina-core::cbor`, with the second reader in `conformance/check_vectors.py` to catch our own quirks | done |
 
 ## Consequences

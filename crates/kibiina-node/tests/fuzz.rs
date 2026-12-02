@@ -16,6 +16,7 @@ use kibiina_core::membership::{
 use kibiina_core::role::Role;
 use kibiina_crypto::Suite;
 use kibiina_node::bundle::{decode_bundle, encode_bundle};
+use kibiina_node::checkpoint::{Checkpoint, verify};
 use kibiina_node::code::{Invite, JoinRequest, base32_decode};
 use kibiina_sync::{
     BlindStore, MemBlindStore, SegmentName, decode_segment, parse_segment, push, validate_name,
@@ -181,6 +182,18 @@ fn no_parser_panics_on_random_or_damaged_input() {
     }
     .to_code(&suite.hasher);
 
+    // A real checkpoint and proof to damage.
+    let cp = Checkpoint {
+        circle: f.circle,
+        moment_ms: 1,
+        count: 4,
+        root: [3; 32],
+        signer: f.owner.id(),
+        signature: vec![5; 64],
+    };
+    let cp_code = cp.to_code();
+    let proof_seed = vec![0x82, 0x80, 0x80];
+
     let rng = TestEntropy::new(0xF022);
     for _ in 0..n {
         let b = input(&rng, &entry_bytes);
@@ -199,15 +212,23 @@ fn no_parser_panics_on_random_or_damaged_input() {
         let _ = decode_bundle(&b);
         let t = as_text(&input(
             &rng,
-            &[req.clone().into_bytes(), inv.clone().into_bytes()],
+            &[
+                req.clone().into_bytes(),
+                inv.clone().into_bytes(),
+                cp_code.clone().into_bytes(),
+            ],
         ));
         let _ = JoinRequest::from_code(&suite.hasher, &t);
         let _ = Invite::from_code(&suite.hasher, &t);
         let _ = base32_decode(&t);
+        let _ = Checkpoint::from_code(&t);
+        let _ = kibiina_backup::words::decode(&t);
         let t = as_text(&input(&rng, &[seg_name_text.clone().into_bytes()]));
         let _ = SegmentName::parse(&t);
         let _ = validate_name(&t);
         // The CBOR reader itself, every primitive, on whatever came.
+        let b = input(&rng, std::slice::from_ref(&proof_seed));
+        let _ = verify(&cp, &b);
         let b = input(&rng, &entry_bytes);
         let mut dec = Dec::new(&b);
         let _ = dec.array();

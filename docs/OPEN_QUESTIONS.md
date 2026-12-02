@@ -10,7 +10,7 @@ Owner: **C** is the maintainer. **B** is the build session.
 | # | Question | Owner | Default if unanswered | Needed by |
 |---|----------|-------|-----------------------|-----------|
 | Q1 | Working name. Decided: Kibiina (ADR-0001). A Luganda speaker and a Runyoro speaker should still say it sounds natural. Registry searches are dropped (ADR-0007) | C | use Kibiina in brand and docs | M5 |
-| Q2 | Recovery phrase length. Six words is 66 bits. Eight is 88. Do we also mix in a short passcode as a second factor | C and B | eight words, with a passcode optional | M4 |
+| Q2 | Recovery phrase length. Six words is 66 bits. Eight is 88. Do we also mix in a short passcode as a second factor. Applied by default in M4 (ADR-0014): eight words, no passcode. Still open: does the bookkeeping app insist on six | C and B | eight words, no second factor | M4, done unless the bookkeeping app objects |
 | Q3 | First blind store: a Drive folder (already in use), an object bucket with a free tier, or WebDAV on the home laptop behind a tunnel | C and B | folder store for tests, pick for M5 after measuring from the farm | M5 |
 | Q4 | Adopt p2panda for the log and sync, or write a minimal log (iroh-docs is out, see `docs/PRIOR_ART.md`) | B (spike) | the spike decides by the numbers in ADR-0003 | M0 |
 | Q5 | Who is admin in the farm circle. Answered 2026-12-02: the owner is the default admin. The recovery member (paper card) is the only other admin power, so one lost laptop is recoverable. A second human admin stays optional (up to three, spec 02), not required | C | the owner is admin | done |

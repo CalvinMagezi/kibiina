@@ -13,7 +13,7 @@ first three are in `docs/briefs/`.
 | M1 | Log core | built except S57 and the iPad run of the core as WebAssembly: codec, seal and open, seven ingest checks, forks, clock, replay, state hash, vectors V001 to V020 with a second reader, S47 measured |
 | M2 | Circle and membership | built: control payloads, membership rules by seq, pins for removal and role change, three-admin limit, no-last-admin, contributor kinds, sealed epoch keys, S14 to S23 and cheat tests, a 50-seed soak. Open: G-021 (first key travels with the invite), G-022 (per-author cap) |
 | M3 | Persistence, folder sync, blind store, bundles, CLI | built: SQLite store, segments with the dropped fields, push and pull over a folder, `.circle` bundles, join by request and invite codes, the `kibiina` command, parser fuzz, sync scenarios. Open: the week of dogfood, S31 to S36 on a real folder service, G-024 to G-028 |
-| M4 | Recovery and health | not started |
+| M4 | Recovery and health | built: eight words (BIP-39 list), Argon2id and HKDF (V024, reproduced by the Python reader), recovery pointer, restore onto a blank device, `restore-test` that writes nothing, `remove` with a key change, `status` with health, heartbeat, recovery card (text and print page), checkpoint and proof. S24 to S29 green. Open: S53 run by a human who was not at setup, G-030, G-034 |
 | M5 | Browser build and the farm pilot slice | not started |
 | M6 | Simulator soak and gap hunt | not started |
 | M7 | First real consumers | not started |
@@ -135,15 +135,15 @@ Goal: the promise "you can get it back" is a command that passes.
 
 Tasks:
 
-- [ ] Recovery phrase generation and encoding (word list chosen and recorded; decision from Q2 applied).
-- [ ] Key derivation (Argon2id and HKDF with the labels in spec 01).
-- [ ] Recovery member at genesis. Recovery pointer in the store.
-- [ ] Restore onto a blank device (option A in spec 06).
-- [ ] `kibiina restore-test` and the recorded result.
-- [ ] `kibiina status` with health from `kibiina-backup::evaluate`.
-- [ ] Recovery card generator (text and print-ready page).
-- [ ] Checkpoint and proof (`kibiina checkpoint`).
-- [ ] Sim scenarios S24 to S30, S53 prepared for a human run.
+- [x] Recovery phrase generation and encoding (BIP-39 English list, recorded with its licence; Q2 default applied).
+- [x] Key derivation (Argon2id and HKDF with the labels in spec 01), vector V024.
+- [x] Recovery member at genesis. Recovery pointer in the store.
+- [x] Restore onto a blank device (option A in spec 06).
+- [x] `kibiina restore-test` and the recorded result.
+- [x] `kibiina status` with health from `kibiina-backup::evaluate`, places named on the device, a heartbeat for freshness.
+- [x] Recovery card generator (text and print-ready page).
+- [x] Checkpoint and proof (`kibiina checkpoint`, `proof`, `verify`).
+- [x] Scenarios S24 to S29 (`kibiina-node/tests/recovery.rs`), S53 prepared for a human run (`docs/LAB.md`). S30 does not exist in the test plan.
 
 Gate: S24 to S29 green; S53 run once by a person who was not at setup.
 

@@ -8,13 +8,17 @@ says it supersedes the old one.
 |-----|-------|--------|
 | 0001 | The name is Kibiina | accepted, checks pending |
 | 0002 | Single-writer logs and no consensus | accepted |
-| 0003 | Adopt before build: the spike | proposed, to be decided in M0 |
+| 0003 | Adopt before build: the spike | decided for M1 (minimal log), spike checks open |
 | 0004 | Opaque payloads | accepted |
 | 0005 | Pull-first transport through blind stores | accepted |
 | 0006 | Crypto crates | accepted |
-| 0007 | Internal first | accepted |
+| 0007 | Internal first | accepted, points 3 and 5 superseded by 0011 |
 | 0008 | The log is the truth, the database is a view | accepted, subject to spike numbers |
 | 0009 | Rust core, a second reader later, no Go | accepted |
 | 0010 | Any device we own can be a blind store | accepted |
+| 0011 | Open source from the start | accepted |
+| 0012 | Membership is judged by seq, in causal order, and never refuses at the door | accepted |
+| 0013 | Join by code, bundles are store dumps, SQLite on native | accepted |
+| 0014 | Recovery by eight words, a pointer in the store, a test that writes nothing | accepted |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

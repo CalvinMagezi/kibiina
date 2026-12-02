@@ -43,6 +43,8 @@ named so nobody believes the system covers them.
 | Store serves a stale or doctored view | heads from several roads, checkpoints, "quiet member" health | S32, S33 |
 | Store deletes data | every replica holds a full copy and can re-upload | S34 |
 | Fork from a cloned key | detect, keep evidence, quarantine, tell the admin | S27, S30 |
+| Someone with the store but not the words wants the keys | the pointer is a sealed box to a key derived from 88 bits through Argon2id; guessing costs 2^88 attempts at 64 MiB each | V024, S25 |
+| The store learns that a recovery pointer exists and how many key changes there have been | accepted: names are `<tag>/<epoch>.ptr` | G-032 |
 | Removed device backdates entries | pin recorded at removal, judged by seq, never by the claimed head (ADR-0012) | S17, S18 |
 | Demoted device keeps writing under its old role by naming an old head | `role.change` carries a pin, the new role applies above it (ADR-0012) | S23 |
 | Removed or demoted member fills storage with entries that never count | not closed: verdicts keep evidence. Needs a per-author cap | G-022 |

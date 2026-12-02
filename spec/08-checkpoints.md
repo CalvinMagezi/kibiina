@@ -14,8 +14,19 @@ root = H("circle/v0/checkpoint", sorted list of (author, head seq, head id))
 signature by the member's device key
 ```
 
-Printed as a short code and a longer text block. It reveals the number of
-entries and nothing about content.
+Printed as a short code (`kib1-chk-`, base32 with a check, of: circle id, moment in
+milliseconds, entry count, root, signer, signature). It reveals the number of
+entries and nothing about content. The signature is Ed25519 over
+`H("circle/v0/checkpoint", "statement", circle, moment, count, root)`, and the root is
+`H("circle/v0/checkpoint", "heads", (author, head seq, head id)...)` with the
+authors sorted by id.
+
+**The proof** is a file the owner makes later with the device that made the
+checkpoint (it kept the list of heads). For each author in the checkpoint it
+lists, for every entry after the checkpoint's head, the header bytes and the hash
+of the ciphertext. The partner recomputes each id, checks that each header's
+`prev` is the id before it, and checks the root and the count. The proof grows
+with the entries added since the checkpoint, and carries no record text.
 
 ## What it proves
 

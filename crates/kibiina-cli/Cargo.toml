@@ -14,7 +14,9 @@ path = "src/main.rs"
 
 [dependencies]
 kibiina-core = { path = "../kibiina-core" }
+kibiina-backup = { path = "../kibiina-backup" }
 kibiina-node = { path = "../kibiina-node" }
+kibiina-sync = { path = "../kibiina-sync" }
 
 [lints]
 workspace = true

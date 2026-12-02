@@ -37,6 +37,15 @@ real number needs the segment format (spec 05, M3).
 
 Not measured on a real phone or over a real link. The 2G figure is arithmetic.
 
+## M4: recovery (2026-12-02)
+
+`cargo test -p kibiina-crypto --lib -- --nocapture`
+
+| What | Measured |
+|------|----------|
+| Recovery keys from eight words, Argon2id 64 MiB, 3 passes, 1 lane | 0.11 s (build machine, one core). Not yet measured on a phone (G-036) |
+| Restore test on a circle of a few entries (derive, find pointer, pull, compare, delete) | under one second |
+
 ## Not yet measured
 
 | What | Needed for | Where |

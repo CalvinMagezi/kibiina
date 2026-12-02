@@ -438,6 +438,7 @@ fn all_vectors() -> Vec<(String, String)> {
     ));
 
     v.extend(membership_vectors());
+    v.push(recovery_vector());
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
 }
@@ -863,4 +864,44 @@ fn membership_vectors() -> Vec<(String, String)> {
         ]),
         J::O(vec![("verdicts", J::A(verdicts)), ("state_hash_hex", hx(&c.state_hash(&suite.hasher)))])));
     out
+}
+
+/// V024: the recovery phrase and the keys it gives. At the production settings,
+/// so the vector also pins the Argon2id cost.
+fn recovery_vector() -> (String, String) {
+    use kibiina_core::crypto::KeyAgreement;
+    use kibiina_crypto::recovery::{PRODUCTION, derive};
+    let entropy = [
+        0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10, 0x32, 0x54,
+    ];
+    let phrase = kibiina_backup::words::canonical(&entropy);
+    let k = derive(&entropy, PRODUCTION);
+    let suite = Suite::default();
+    let public = suite.boxes.agreement_public(&k.agreement_secret);
+    vector(
+        "V024",
+        "Recovery phrase to recovery keys: eight words, Argon2id (64 MiB, 3 passes, 1 lane, salt is the label), HKDF-SHA256 with two info labels. Throwaway phrase",
+        J::O(vec![
+            ("entropy_hex", hx(&entropy)),
+            ("phrase", s(&phrase)),
+            ("argon2_m_kib", J::N(u64::from(PRODUCTION.m_kib))),
+            ("argon2_t", J::N(u64::from(PRODUCTION.t))),
+            ("argon2_p", J::N(u64::from(PRODUCTION.p))),
+        ]),
+        J::O(vec![
+            ("signing_seed_hex", hx(&k.signing_seed)),
+            ("agreement_secret_hex", hx(&k.agreement_secret)),
+            (
+                "device_id_hex",
+                hx(&Ed25519Signer::from_seed(k.signing_seed).device_id().0),
+            ),
+            ("agreement_public_hex", hx(&public)),
+            (
+                "recovery_tag",
+                s(&hex::encode(
+                    &suite.hasher.hash("circle/v0/recovery-locate", &[&public])[..16],
+                )),
+            ),
+        ]),
+    )
 }

@@ -12,16 +12,15 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kibiina_core::circle::Circle;
-use kibiina_core::crypto::{Entropy, Hasher, KeyAgreement, Signer};
+use kibiina_core::crypto::{Entropy, KeyAgreement, Signer};
 use kibiina_core::entry::{Entry, EntryClass, Header};
 use kibiina_core::error::Error;
 use kibiina_core::hex;
 use kibiina_core::hlc::HlcClock;
 use kibiina_core::ids::{CircleId, DeviceId, EntryId, Epoch};
-use kibiina_core::log::Ingested;
 use kibiina_core::membership::{Control, Status};
 use kibiina_core::role::Role;
-use kibiina_core::seal::{circle_id_of, seal_entry};
+use kibiina_core::seal::seal_entry;
 use kibiina_crypto::{Ed25519Signer, OsEntropy, Suite};
 use kibiina_store::{SqliteStore, Store};
 use kibiina_sync::{BlindStore, DirBlindStore, Keys, MemBlindStore, SyncReport};
@@ -30,15 +29,15 @@ use crate::bundle::{Files, decode_bundle, encode_bundle};
 use crate::code::{Invite, JoinRequest};
 
 /// A device's secrets. Never leave the profile folder.
-struct Device {
-    signer: Ed25519Signer,
-    seed: [u8; 32],
-    secret: [u8; 32],
-    agreement: [u8; 32],
+pub(crate) struct Device {
+    pub(crate) signer: Ed25519Signer,
+    pub(crate) seed: [u8; 32],
+    pub(crate) secret: [u8; 32],
+    pub(crate) agreement: [u8; 32],
 }
 
 impl Device {
-    fn from_secrets(seed: [u8; 32], secret: [u8; 32]) -> Self {
+    pub(crate) fn from_secrets(seed: [u8; 32], secret: [u8; 32]) -> Self {
         Self {
             signer: Ed25519Signer::from_seed(seed),
             seed,
@@ -48,17 +47,17 @@ impl Device {
     }
 }
 
-fn io(e: std::io::Error) -> Error {
+pub(crate) fn io(e: std::io::Error) -> Error {
     Error::Storage(e.to_string())
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
 }
 
-fn random32() -> [u8; 32] {
+pub(crate) fn random32() -> [u8; 32] {
     let mut b = [0u8; 32];
     OsEntropy.fill(&mut b);
     b
@@ -89,7 +88,8 @@ fn write_secret(path: &Path, text: &str) -> Result<(), Error> {
 pub struct Created {
     pub circle: CircleId,
     pub device: DeviceId,
-    pub recovery_file: PathBuf,
+    /// The recovery phrase. Shown once, never stored (spec 06).
+    pub words: Vec<String>,
 }
 
 /// One row of `list`.
@@ -102,13 +102,15 @@ pub struct Row {
 }
 
 pub struct Profile {
-    dir: PathBuf,
-    store: SqliteStore,
-    device: Device,
-    label: String,
-    circle: Option<Circle>,
-    keys: Keys,
-    folder: Option<PathBuf>,
+    pub(crate) dir: PathBuf,
+    pub(crate) store: SqliteStore,
+    pub(crate) device: Device,
+    pub(crate) label: String,
+    pub(crate) circle: Option<Circle>,
+    pub(crate) keys: Keys,
+    pub(crate) folder: Option<PathBuf>,
+    /// Argon2 settings for the recovery phrase. Production unless a test says otherwise.
+    pub(crate) argon: kibiina_crypto::recovery::Argon,
 }
 
 impl Profile {
@@ -140,6 +142,7 @@ impl Profile {
             circle: None,
             keys: Keys::new(),
             folder: None,
+            argon: kibiina_crypto::recovery::PRODUCTION,
         };
         p.load()?;
         Ok(p)
@@ -193,6 +196,11 @@ impl Profile {
         Ok(())
     }
 
+    /// Make the database file complete on its own, as before copying it.
+    pub fn flush(&self) -> Result<(), Error> {
+        self.store.flush()
+    }
+
     pub fn dir(&self) -> &Path {
         &self.dir
     }
@@ -216,13 +224,13 @@ impl Profile {
         Ok(())
     }
 
-    fn need_circle(&self) -> Result<&Circle, Error> {
+    pub(crate) fn need_circle(&self) -> Result<&Circle, Error> {
         self.circle.as_ref().ok_or(Error::BadEncoding(
             "this device is not in a circle yet: run init or join first",
         ))
     }
 
-    fn learn_key(&mut self, epoch: Epoch, key: [u8; 32]) -> Result<(), Error> {
+    pub(crate) fn learn_key(&mut self, epoch: Epoch, key: [u8; 32]) -> Result<(), Error> {
         self.store.kv_set(&format!("key/{}", epoch.0), &key)?;
         self.keys.insert(epoch, key);
         if let Some(c) = self.circle.as_mut() {
@@ -232,7 +240,7 @@ impl Profile {
     }
 
     /// Save every entry the circle holds that the database does not.
-    fn persist_new(&mut self) -> Result<(), Error> {
+    pub(crate) fn persist_new(&mut self) -> Result<(), Error> {
         let Some(c) = self.circle.as_ref() else {
             return Ok(());
         };
@@ -246,101 +254,34 @@ impl Profile {
         Ok(())
     }
 
-    /// Start a new circle with this device as its owner and admin.
-    pub fn init(&mut self, tag: &str) -> Result<Created, Error> {
-        if self.circle.is_some() {
-            return Err(Error::BadEncoding("this device is already in a circle"));
-        }
-        let suite = Suite::default();
-        let epoch_key = random32();
-        // The recovery member. Recovery by words arrives in M4 (G-024): for now a
-        // random secret in a file, to be kept somewhere safe.
-        let recovery_seed = random32();
-        let recovery_secret = suite
-            .hasher
-            .hash("circle/v0/recovery-keys", &[&recovery_seed]);
-        let recovery = Device::from_secrets(recovery_seed, recovery_secret);
-        let recovery_file = self.dir.join("recovery.secret");
-        write_secret(
-            &recovery_file,
-            &format!(
-                "{} {}\n",
-                hex::encode(&recovery_seed),
-                hex::encode(&recovery_secret)
-            ),
-        )?;
-        let create = Control::Create {
-            tag: tag.to_string(),
-            creator_agreement: self.device.agreement,
-            recovery: recovery.signer.device_id(),
-            recovery_agreement: recovery.agreement,
-            sealed_keys: vec![
-                (
-                    self.device_id(),
-                    suite
-                        .boxes
-                        .seal_to(&self.device.agreement, &epoch_key, &OsEntropy),
-                ),
-                (
-                    recovery.signer.device_id(),
-                    suite
-                        .boxes
-                        .seal_to(&recovery.agreement, &epoch_key, &OsEntropy),
-                ),
-            ],
-        };
-        let header = Header {
-            circle: CircleId([0; 32]),
-            author: self.device_id(),
-            seq: 1,
-            prev: None,
-            epoch: Epoch(0),
-            class: EntryClass::Control,
-            hlc: HlcClock::new().tick(now_ms()),
-            control_head: None,
-            kind: create.kind().to_string(),
-            schema: 1,
-        };
-        let genesis = seal_entry(
-            &suite.hasher,
-            &self.device.signer,
-            &suite.aead,
-            &OsEntropy,
-            &epoch_key,
-            header,
-            &create.encode(),
-        )?;
-        let circle = circle_id_of(&suite.hasher, &genesis.id);
-        self.store.kv_set("circle", &circle.0)?;
-        self.circle = Some(Circle::new(circle));
-        self.learn_key(Epoch(0), epoch_key)?;
-        let outcome = self
-            .circle_mut()?
-            .ingest(&suite.crypto(), now_ms(), genesis)?;
-        debug_assert_eq!(outcome, Ingested::Stored);
-        self.persist_new()?;
-        Ok(Created {
-            circle,
-            device: self.device_id(),
-            recovery_file,
-        })
-    }
-
-    fn circle_mut(&mut self) -> Result<&mut Circle, Error> {
+    pub(crate) fn circle_mut(&mut self) -> Result<&mut Circle, Error> {
         self.circle.as_mut().ok_or(Error::BadEncoding(
             "this device is not in a circle yet: run init or join first",
         ))
     }
 
     /// Write one entry as this device and keep it.
-    fn write_entry(
+    pub(crate) fn write_entry(
         &mut self,
         class: EntryClass,
         kind: &str,
         payload: &[u8],
     ) -> Result<Entry, Error> {
+        let signer = Ed25519Signer::from_seed(self.device.seed);
+        self.write_entry_as(&signer, class, kind, payload)
+    }
+
+    /// Write one entry signed by `signer` (this device, or the recovery member
+    /// during a restore) and keep it.
+    pub(crate) fn write_entry_as(
+        &mut self,
+        signer: &Ed25519Signer,
+        class: EntryClass,
+        kind: &str,
+        payload: &[u8],
+    ) -> Result<Entry, Error> {
         let suite = Suite::default();
-        let me = self.device_id();
+        let me = signer.device_id();
         let c = self.need_circle()?;
         let chain = c.log().chain(&me);
         let (seq, prev, last_hlc) = chain.last().map_or((1, None, None), |l| {
@@ -366,7 +307,7 @@ impl Profile {
         };
         let entry = seal_entry(
             &suite.hasher,
-            &self.device.signer,
+            signer,
             &suite.aead,
             &OsEntropy,
             &key,
@@ -484,21 +425,35 @@ impl Profile {
 
     pub fn sync_with(&mut self, store: &dyn BlindStore) -> Result<SyncReport, Error> {
         let suite = Suite::default();
-        let keys = self.keys.clone();
-        let mut seen: BTreeSet<String> = self.store.seen_all()?.into_iter().collect();
-        let before = seen.clone();
+        let mut report = SyncReport::default();
+        // A key change learned from one pull opens the next epoch's directory,
+        // so pull again until nothing new is learned.
+        for _ in 0..8 {
+            let keys = self.keys.clone();
+            let mut seen: BTreeSet<String> = self.store.seen_all()?.into_iter().collect();
+            let before = seen.clone();
+            let c = self.circle_mut()?;
+            let r = kibiina_sync::pull(c, store, &keys, &suite.crypto(), now_ms(), &mut seen)
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            report.absorb(r);
+            let new_seen: Vec<String> = seen.difference(&before).cloned().collect();
+            self.store.seen_add(&new_seen)?;
+            self.persist_new()?;
+            if !self.refresh_keys()? {
+                break;
+            }
+        }
+        self.note_heads_seen()?;
+        self.maybe_heartbeat()?;
         let me = self.device_id();
-        let c = self.circle_mut()?;
-        let mut report = kibiina_sync::pull(c, store, &keys, &suite.crypto(), now_ms(), &mut seen)
-            .map_err(|e| Error::Storage(e.to_string()))?;
-        let new_seen: Vec<String> = seen.difference(&before).cloned().collect();
-        self.store.seen_add(&new_seen)?;
-        self.persist_new()?;
+        let keys = self.keys.clone();
         let c = self.need_circle()?;
         let pushed = kibiina_sync::push(c, &me, store, &keys, &suite.crypto(), &OsEntropy)
             .map_err(|e| Error::Storage(e.to_string()))?;
-        report.uploaded = pushed.uploaded;
-        report.store_forks = pushed.store_forks;
+        report.uploaded.extend(pushed.uploaded);
+        report.store_forks.extend(pushed.store_forks);
+        self.publish_pointer(store)?;
+        self.store.kv_set("last_sync", &now_ms().to_be_bytes())?;
         Ok(report)
     }
 
@@ -550,7 +505,9 @@ impl Profile {
         let c = self.need_circle()?;
         Ok(c.valid_replay()
             .into_iter()
-            .filter(|e| e.header.class == EntryClass::Data)
+            .filter(|e| {
+                e.header.class == EntryClass::Data && !e.header.kind.starts_with("kibiina.")
+            })
             .map(|e| Row {
                 author: e.header.author,
                 seq: e.header.seq,
@@ -588,7 +545,7 @@ impl Profile {
 }
 
 /// The newest control entry we hold, in replay order.
-fn newest_control(c: &Circle) -> Option<EntryId> {
+pub(crate) fn newest_control(c: &Circle) -> Option<EntryId> {
     c.log()
         .replay()
         .into_iter()
