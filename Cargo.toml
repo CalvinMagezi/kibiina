@@ -21,3 +21,12 @@ print_stdout = "allow"
 # tests that sign and verify hundreds of entries stay quick.
 [profile.dev.package."*"]
 opt-level = 2
+
+# The browser build is sent over a slow link to a cheap phone: small first.
+[profile.wasm]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

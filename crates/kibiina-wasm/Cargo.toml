@@ -1,0 +1,25 @@
+[package]
+name = "kibiina-wasm"
+description = "Kibiina in the browser: the device logic compiled to WebAssembly, with the persistence and the network left to JavaScript."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kibiina-core = { path = "../kibiina-core" }
+kibiina-crypto = { path = "../kibiina-crypto" }
+kibiina-node = { path = "../kibiina-node", default-features = false }
+kibiina-store = { path = "../kibiina-store", default-features = false }
+kibiina-sync = { path = "../kibiina-sync" }
+kibiina-backup = { path = "../kibiina-backup" }
+wasm-bindgen = "=0.2.130"
+js-sys = "0.3"
+
+[lints]
+workspace = true

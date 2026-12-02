@@ -1,8 +1,8 @@
 # Brand
 
-Kibiina uses the MTS design system as its core: the same colours, type, shapes
+Kibiina uses the maintainers' design system as its core: the same colours, type, shapes
 and voice as the maintainers' other products. Only the mark and the name are
-new. If something here disagrees with the MTS guide, the MTS guide wins.
+new. If something here disagrees with that guide, the guide wins.
 
 ## The name
 
@@ -13,7 +13,7 @@ new. If something here disagrees with the MTS guide, the MTS guide wins.
 
 ## The mark: five seats
 
-Five people seated around a fire, seen from above, with the shared record in the middle. Three seats are brand blue on the upper half and two are brand green on the lower half, the same split as the MTS pyramid. The centre dot is white on dark grounds and black on light grounds.
+Five people seated around a fire, seen from above, with the shared record in the middle. Three seats are brand blue on the upper half and two are brand green on the lower half, the same split as the maintainers' pyramid mark. The centre dot is white on dark grounds and black on light grounds.
 
 It is built from circles only: no gradients, no shadows, no outlines, flat colour. It stays readable down to 16 px.
 
@@ -41,14 +41,14 @@ The wordmark in every lockup is outlined artwork made from Clear Sans Bold, not 
 
 ## Rules
 
-Taken from the MTS logo guide and applied here.
+Taken from the maintainers' logo guide and applied here.
 
 - **Grounds.** Colour lockups on charcoal (`#231F20`), black or white only. On a mid-tone, a photograph or a brand colour fill, use a mono lockup.
 - **Clear zone.** Keep one third of the mark's height empty on every side.
 - **Minimum size.** Horizontal lockup 100 px wide on screen (25 mm in print). Vertical lockup 60 px (15 mm). Below that, the mark alone, down to 16 px.
 - **Do not** recolour the seats, swap blue and green, move a seat, stretch or skew, add a gradient or outline, set the wordmark in another typeface, or use the wordmark without the mark.
 - **Type.** Clear Sans (Apache 2.0). Headlines Clear Sans Bold, uppercase for posters only. Body in sentence case.
-- **Voice.** Warm, plain and short. "We" and "you". No em dashes. No emoji. See the MTS README for the voice.
+- **Voice.** Warm, plain and short. "We" and "you". No em dashes. No emoji. See that guide for the voice.
 - **Colour.** `tokens.css` holds the values. Use `text-blue` and `text-green` for text on light grounds, because raw brand green and blue fail contrast on white. Never use colour alone to say a state: add a word or an icon.
 
 ## Regenerating
@@ -58,6 +58,6 @@ Taken from the MTS logo guide and applied here.
 ## Not done yet
 
 - A print one-pager and a letterhead.
-- An endorsement line ("by MTS") has been left out on purpose. Kibiina is not an MTS product, and is open source.
+- An endorsement line has been left out on purpose. Kibiina is open source and not a company's product.
 - A short motion version for the health meter.
 - A check of the mark and the name with Luganda and Runyoro speakers (ADR-0001).

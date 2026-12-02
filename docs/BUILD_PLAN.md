@@ -14,7 +14,7 @@ first three are in `docs/briefs/`.
 | M2 | Circle and membership | built: control payloads, membership rules by seq, pins for removal and role change, three-admin limit, no-last-admin, contributor kinds, sealed epoch keys, S14 to S23 and cheat tests, a 50-seed soak. Open: G-021 (first key travels with the invite), G-022 (per-author cap) |
 | M3 | Persistence, folder sync, blind store, bundles, CLI | built: SQLite store, segments with the dropped fields, push and pull over a folder, `.circle` bundles, join by request and invite codes, the `kibiina` command, parser fuzz, sync scenarios. Open: the week of dogfood, S31 to S36 on a real folder service, G-024 to G-028 |
 | M4 | Recovery and health | built: eight words (BIP-39 list), Argon2id and HKDF (V024, reproduced by the Python reader), recovery pointer, restore onto a blank device, `restore-test` that writes nothing, `remove` with a key change, `status` with health, heartbeat, recovery card (text and print page), checkpoint and proof. S24 to S29 green. Open: S53 run by a human who was not at setup, G-030, G-034 |
-| M5 | Browser build and the farm pilot slice | not started |
+| M5 | Browser build and the farm pilot slice | built and tested in desktop Chromium: WebAssembly engine, TypeScript library, IndexedDB with a journal, one-writer lock, HTTP blind-store adapter and reference server, the ledger testbed, offline shell, signed-release check. Open: Safari and the iPad (G-043), photos of records (G-039), the chosen host and store (Q3), the human scenarios S49 to S52, replay time (G-037) |
 | M6 | Simulator soak and gap hunt | not started |
 | M7 | First real consumers | not started |
 | M8 | Hardening and the internal review | not started |
@@ -157,15 +157,15 @@ the owner's laptop, through a free static page and a blind store.
 
 Tasks:
 
-- [ ] Compile the core, the store trait and sync to WebAssembly. TypeScript wrapper with a small, documented API.
-- [ ] IndexedDB store (and OPFS if the probe shows it works on the iPad). One-writer lock across tabs (S43).
-- [ ] Blind store adapter for the first chosen store (Q3).
-- [ ] Join by link or QR in plain words. The app shows the invite as text a person can read aloud or message.
-- [ ] `examples/ledger-pwa`: a tiny ledger that adds rows, shows author and road, shows health. This is the testbed. The real farm app lives in its own repository and uses the same wrapper.
-- [ ] Offline shell and install prompts that work on iPad Safari (S44).
-- [ ] Bundle signing and service worker update pinning (threat model, mitigation 2).
-- [ ] Blob adds with thumbnails and resumable chunks (spec 07), for photographed record books.
-- [ ] Scenarios S40 to S44, S46, S48 to S52, S55 run by hand and recorded.
+- [x] Compile the core, the store trait and sync to WebAssembly (515 KB). TypeScript wrapper (`packages/kibiina-web`), about seventeen calls rather than seven (G-040).
+- [x] IndexedDB store with a journal and strict durability; one-writer lock across windows (S43). OPFS not tried (G-041).
+- [~] Blind store adapter: the HTTP stand-in and its reference server are built. The chosen store (Q3) is not known, so its adapter waits.
+- [~] Join by code in plain words works in the testbed (a request code and an invite code to paste). A link or QR is not built.
+- [x] `examples/ledger-pwa`: a tiny ledger that adds rows, shows who wrote them, shows health, lets someone in, takes a lost device out and restores from the words. The "road" a record arrived by is not shown yet.
+- [~] Offline shell works in Chromium (S44). Install prompts and iPad Safari are not tested (G-043).
+- [~] Release signing and the check before an update is offered are built. They detect and warn but cannot veto (G-038).
+- [ ] Blob adds with thumbnails and resumable chunks (spec 07), for photographed record books. Not started (G-039).
+- [~] S40, S42, S43, S44, S48 and S52 pass in Chromium (`./scripts/web-test.sh`) and are recorded in `docs/LAB.md`. S41, S46, S49 to S51, S55 and everything on a real iPad or phone are not run.
 
 Gate: S49 to S52 each run once with a real person and logged; the 14-day
 canary data from the probe is read and S41 is answered.

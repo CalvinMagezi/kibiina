@@ -8,8 +8,12 @@
 //! check signatures. That is the job of the ingest path in `kibiina-core`
 //! (M1), which calls the store only with entries it has verified.
 
+pub mod persist;
+#[cfg(feature = "sqlite")]
 pub mod sqlite;
 
+pub use persist::{JournalOp, MemPersist, Persist};
+#[cfg(feature = "sqlite")]
 pub use sqlite::SqliteStore;
 
 use std::collections::BTreeMap;

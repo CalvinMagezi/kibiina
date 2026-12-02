@@ -1,0 +1,15 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "strict": true,
+    "noUncheckedIndexedAccess": false,
+    "skipLibCheck": true,
+    "rootDir": ".",
+    "outDir": "build/web",
+    "declaration": false
+  },
+  "include": ["packages/kibiina-web/src/**/*.ts", "packages/kibiina-web/pkg/*.d.ts", "examples/ledger-pwa/src/**/*.ts"]
+}

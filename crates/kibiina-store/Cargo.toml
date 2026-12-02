@@ -10,7 +10,12 @@ publish.workspace = true
 
 [dependencies]
 kibiina-core = { path = "../kibiina-core" }
-rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rusqlite = { version = "=0.43.0", features = ["bundled"], optional = true }
+
+[features]
+default = ["sqlite"]
+# The SQLite store compiles C code and does not build for the browser.
+sqlite = ["dep:rusqlite"]
 
 [lints]
 workspace = true

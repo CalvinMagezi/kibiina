@@ -12,3 +12,8 @@ dist/
 # Local scratch for the spike. Its build output is large; keep it out of git.
 /spike/target
 /spike/**/target
+
+# The browser build writes this with the release key of the moment.
+examples/ledger-pwa/src/config.ts
+/build/
+/packages/kibiina-web/pkg/

@@ -46,10 +46,26 @@ Not measured on a real phone or over a real link. The 2G figure is arithmetic.
 | Recovery keys from eight words, Argon2id 64 MiB, 3 passes, 1 lane | 0.11 s (build machine, one core). Not yet measured on a phone (G-036) |
 | Restore test on a circle of a few entries (derive, find pointer, pull, compare, delete) | under one second |
 
+## M5: the browser build (2026-12-02)
+
+`./scripts/web-test.sh` (Chromium 1243 headless, one machine, one core for the page)
+
+| What | Measured |
+|------|----------|
+| WebAssembly, size-optimised (`--profile wasm`, after wasm-bindgen) | 514,610 bytes |
+| The same, gzipped at level 9 | 202,008 bytes |
+| Whole app folder before compression (wasm, JavaScript, page, icons, release files) | about 666 KB |
+| Open a circle of 20,000 records (replay and verify every entry), this machine | 4.2 s |
+| The same with the CPU slowed 4x (a cheap phone's order of speed, not measured on one) | 16.8 s |
+| Restore from eight words in the browser, small circle, Argon2id at 64 MiB | under 2 s including the test setup |
+
+The 4x figure is an estimate of a phone, not a measurement of one. A circle of
+100,000 entries would take about 80 s at that speed, past the one-minute stop
+number in ADR-0008. See G-037.
+
 ## Not yet measured
 
 | What | Needed for | Where |
 |------|------------|-------|
-| Replay time of a real farm history on the cheapest phone | the "over a minute means change course" stop number (ADR-0008) | Lab 0 and M5 |
-| WebAssembly size of the core and crypto | the iPad PWA (ADR-0009) | M5 |
+| Replay time of a real farm history on the cheapest phone and the iPad | the "over a minute means change course" stop number (ADR-0008). The Chromium numbers above are the first estimate | Lab 0 |
 | SQLite for the browser: size, 100,000 inserts, replay time | ADR-0008 | Lab 0 (L0-7) |

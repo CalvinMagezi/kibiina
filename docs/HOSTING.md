@@ -13,6 +13,30 @@ trust, not about architecture.
 | Whether any candidate is fast from Uganda | not measured. The probe measures it |
 | Whether iOS keeps data for an installed web app across weeks | assumed, not measured. The probe's canary measures it (S41) |
 
+## The shared place (the blind store) in the browser
+
+The app talks to its store through three calls (spec 05): list, get and put-if-absent.
+Until the farm chooses a store (Q3), `tools/blind-server.mjs` is the stand-in, and the
+contract it speaks is in `packages/kibiina-web/src/http-store.ts`:
+
+| Call | HTTP |
+|------|------|
+| list | `GET /?list=<prefix>` returns a JSON array of names |
+| get | `GET /<name>` returns the bytes or 404 |
+| put-if-absent | `PUT /<name>` with `If-None-Match: *`: 201 written, 412 taken |
+
+A real store needs a small adapter that makes these three calls out of its own API, and
+must answer the browser's cross-origin check (CORS) for the app's address. What to
+check before choosing one, each with a date when read (nothing here is checked yet):
+
+| Question | Why it matters |
+|----------|----------------|
+| Can it refuse to overwrite an existing name, atomically (`If-None-Match: *` or the like)? | put-if-absent. Google Drive allows two files of one name (G-011) |
+| Does it answer CORS preflights for the app's origin, with the headers `authorization`, `if-none-match`? | the page calls it directly |
+| Can write access be scoped to one folder or prefix, and revoked? | removing a member must be able to cut it off |
+| Free tier terms for a farm or small business | same question as the host |
+| Listing cost for a few hundred names | the page lists on every sync |
+
 ## Requirements for a host
 
 | Requirement | Why |

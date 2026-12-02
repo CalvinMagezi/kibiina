@@ -18,11 +18,11 @@ bare stem `kibiina` is short enough to type and say.
 
 - The project, the command line tool and the crates are called **kibiina**.
 - In running prose the name is written **Kibiina**. In the logo it is always
-  lowercase, `kibiina`, the same way the MTS logo is lowercase `mts`.
+  lowercase, `kibiina`, the same way the maintainers' own logo is lowercase.
 - The plain-English word for one group of devices stays **circle** in the
   specs, the types and the code until Q21 is answered. Q21 asks whether users
   should see "a kibiina" or "a circle".
-- The logo is the five seats mark (concept B), built on the MTS design system.
+- The logo is the five seats mark (concept B), built on the maintainers' design system.
   See `brand/README.md`.
 
 ## Checks still to do

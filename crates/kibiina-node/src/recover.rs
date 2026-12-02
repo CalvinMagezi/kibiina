@@ -1,9 +1,9 @@
 //! Starting a circle with a recovery phrase, taking a member out, and coming
 //! back from nothing (spec 06). Extra methods on [`Profile`].
 
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
+#[cfg(feature = "native")]
+use std::path::Path;
+use std::path::PathBuf;
 
 use kibiina_backup::words;
 use kibiina_core::circle::Circle;
@@ -17,11 +17,11 @@ use kibiina_core::role::Role;
 use kibiina_core::seal::{circle_id_of, seal_entry};
 use kibiina_crypto::recovery::{self, Argon};
 use kibiina_crypto::{Ed25519Signer, OsEntropy, Suite};
-use kibiina_sync::{BlindStore, DirBlindStore};
+use kibiina_sync::BlindStore;
+#[cfg(feature = "native")]
+use kibiina_sync::DirBlindStore;
 
 use crate::profile::{Created, Device, Profile, now_ms, random32};
-
-static TEMP_N: AtomicU32 = AtomicU32::new(0);
 
 /// What a restore found, in numbers a person can check.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,6 +193,42 @@ impl Profile {
             .ok_or(Error::BadEncoding("the circle has no recovery member yet"))
     }
 
+    /// The directories in a store a sync must list: one per epoch key held, and
+    /// the recovery pointer's. For a driver that has to list before it fetches.
+    pub fn sync_prefixes(&self) -> Result<Vec<String>, Error> {
+        let suite = Suite::default();
+        let c = self.need_circle()?;
+        let mut out: Vec<String> = self
+            .keys
+            .values()
+            .map(|k| format!("{}/", kibiina_sync::circle_tag(&suite.hasher, k, &c.id())))
+            .collect();
+        if c.state().genesis.is_some() {
+            out.push(format!(
+                "{}/",
+                kibiina_sync::recovery_tag(&suite.hasher, &self.recovery_public()?)
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Of the names a store lists, those worth fetching: segment names not
+    /// dealt with yet.
+    pub fn sync_wanted(&self, names: &[String]) -> Result<Vec<String>, Error> {
+        let seen: std::collections::BTreeSet<String> = self.store.seen_all()?.into_iter().collect();
+        Ok(names
+            .iter()
+            .filter(|n| !seen.contains(*n) && kibiina_sync::SegmentName::parse(n).is_ok())
+            .cloned()
+            .collect())
+    }
+
+    /// How many epoch keys this device holds. A sync that raises it must be
+    /// followed by another, which lists the new epoch's directory.
+    pub fn key_count(&self) -> usize {
+        self.keys.len()
+    }
+
     /// Write the recovery pointer for the newest epoch, if the store lacks it.
     pub(crate) fn publish_pointer(&self, store: &dyn BlindStore) -> Result<(), Error> {
         let suite = Suite::default();
@@ -267,13 +303,10 @@ impl Profile {
         Ok(target)
     }
 
-    /// Fetch everything a blank device needs from the words and a store: the
-    /// pointer, then the log. No file is written to the store.
-    fn fetch_from_words(
-        &mut self,
-        phrase: &str,
-        store: &dyn BlindStore,
-    ) -> Result<RecoveryAccess, Error> {
+    /// Work out from the words where the recovery pointer lives and hold the
+    /// recovery member's keys for the rest of the restore. Takes a second or so:
+    /// this is where the Argon2id cost is paid.
+    pub fn restore_plan(&self, phrase: &str) -> Result<RestorePlan, Error> {
         if self.circle.is_some() {
             return Err(Error::BadEncoding(
                 "this device already has a circle: restore on a blank one",
@@ -282,14 +315,28 @@ impl Profile {
         let suite = Suite::default();
         let entropy = words::decode(phrase).map_err(|e| Error::Storage(e.to_string()))?;
         let rk = recovery::derive(&entropy, self.argon);
-        let signer = Ed25519Signer::from_seed(rk.signing_seed);
         let public = suite.boxes.agreement_public(&rk.agreement_secret);
+        Ok(RestorePlan {
+            signer: Ed25519Signer::from_seed(rk.signing_seed),
+            secret: rk.agreement_secret,
+            prefix: format!("{}/", kibiina_sync::recovery_tag(&suite.hasher, &public)),
+            public,
+        })
+    }
+
+    /// Open the pointer in the store and take the circle id and the epoch keys.
+    pub fn restore_adopt(
+        &mut self,
+        plan: &RestorePlan,
+        store: &dyn BlindStore,
+    ) -> Result<(), Error> {
+        let suite = Suite::default();
         let found = kibiina_sync::find_pointer(
             store,
             &suite.hasher,
             &suite.boxes,
-            &rk.agreement_secret,
-            &public,
+            &plan.secret,
+            &plan.public,
         )
         .map_err(|e| Error::Storage(e.to_string()))?;
         // A wrong word, a wrong folder and a missing pointer look the same, and
@@ -304,6 +351,13 @@ impl Profile {
         for (e, k) in keys {
             self.learn_key(e, k)?;
         }
+        Ok(())
+    }
+
+    /// Read the whole log from a store, following key changes. No file is
+    /// written to the store.
+    fn pull_everything(&mut self, store: &dyn BlindStore) -> Result<(), Error> {
+        let suite = Suite::default();
         let mut seen = std::collections::BTreeSet::new();
         let keys = self.keys.clone();
         let c = self.circle_mut()?;
@@ -325,7 +379,20 @@ impl Profile {
             .map_err(|e| Error::Storage(e.to_string()))?;
             self.persist_new()?;
         }
-        Ok(RecoveryAccess { signer })
+        Ok(())
+    }
+
+    /// Fetch everything a blank device needs from the words and a store: the
+    /// pointer, then the log. No file is written to the store.
+    fn fetch_from_words(
+        &mut self,
+        phrase: &str,
+        store: &dyn BlindStore,
+    ) -> Result<RestorePlan, Error> {
+        let plan = self.restore_plan(phrase)?;
+        self.restore_adopt(&plan, store)?;
+        self.pull_everything(store)?;
+        Ok(plan)
     }
 
     fn report(&self) -> Result<RestoreReport, Error> {
@@ -346,10 +413,21 @@ impl Profile {
         phrase: &str,
         store: &dyn BlindStore,
     ) -> Result<RestoreReport, Error> {
-        let access = self.fetch_from_words(phrase, store)?;
+        let plan = self.fetch_from_words(phrase, store)?;
+        let report = self.restore_finish(&plan)?;
+        // Send our own news, the recovery member's entry and our pointer, so
+        // the circle is whole again.
+        self.sync_with(store)?;
+        Ok(report)
+    }
+
+    /// The last step of a restore, once the log has been read: the recovery
+    /// member signs a `member.add` for this new device (admin if there is room,
+    /// writer if not). Nothing is uploaded here; the next sync sends it.
+    pub fn restore_finish(&mut self, plan: &RestorePlan) -> Result<RestoreReport, Error> {
         let report = self.report()?;
         let suite = Suite::default();
-        let rec_id = access.signer.device_id();
+        let rec_id = plan.signer.device_id();
         let is_recovery = self
             .need_circle()?
             .state()
@@ -361,7 +439,6 @@ impl Profile {
                 "the words belong to this circle's store but not to its recovery member",
             ));
         }
-        // Add this device. Admin if the circle has room for another, else writer.
         for role in [Role::Admin, Role::Writer] {
             let sealed = self
                 .keys
@@ -381,23 +458,13 @@ impl Profile {
                 allowed_kinds: Vec::new(),
                 sealed_keys: sealed,
             };
-            let e = self.write_entry_as(
-                &access.signer,
-                EntryClass::Control,
-                add.kind(),
-                &add.encode(),
-            )?;
+            let e =
+                self.write_entry_as(&plan.signer, EntryClass::Control, add.kind(), &add.encode())?;
             if self.need_circle()?.status(&e.id) == Some(Status::Valid) {
                 break;
             }
             // An invalid add stays as evidence and never counts. Try the next role.
         }
-        let keys = self.keys.clone();
-        let c = self.need_circle()?;
-        kibiina_sync::push(c, &rec_id, store, &keys, &suite.crypto(), &OsEntropy)
-            .map_err(|e| Error::Storage(e.to_string()))?;
-        // Sync our own news and our own pointer, so the circle is whole again.
-        self.sync_with(store)?;
         Ok(report)
     }
 
@@ -410,27 +477,26 @@ impl Profile {
         store: &dyn BlindStore,
     ) -> Result<RestoreTest, Error> {
         let started = std::time::Instant::now();
-        let tmp = std::env::temp_dir().join(format!(
-            "kibiina-restore-{}-{}",
-            std::process::id(),
-            TEMP_N.fetch_add(1, Ordering::Relaxed)
-        ));
-        let result = (|| {
-            let mut blank = Profile::open(&tmp, "restore test")?;
+        // A throwaway device that lives only in memory: nothing on disk to clean up.
+        let outcome = (|| {
+            let (seed, secret) = Profile::new_device_secrets();
+            let mut blank = Profile::from_parts(
+                seed,
+                secret,
+                Box::new(kibiina_store::MemPersist::new()),
+                PathBuf::new(),
+                "restore test",
+            )?;
             blank.argon = self.argon;
-            blank.fetch_from_words(phrase, store)?;
-            Ok::<_, Error>(blank)
-        })();
-        let outcome = result.map(|blank| {
+            let _ = blank.fetch_from_words(phrase, store)?;
             let live = self
                 .need_circle()
                 .map(|c| c.log().replay().iter().map(|e| e.id).collect::<Vec<_>>());
             let got = blank
                 .need_circle()
                 .map(|c| c.log().replay().iter().map(|e| e.id).collect::<Vec<_>>());
-            (live, got, blank.state_hash(), self.state_hash())
-        });
-        let _ = fs::remove_dir_all(&tmp);
+            Ok::<_, Error>((live, got, blank.state_hash(), self.state_hash()))
+        })();
         let (live, got, got_hash, live_hash) = outcome?;
         let (live, got) = (live?, got?);
         let set: std::collections::BTreeSet<_> = got.iter().collect();
@@ -452,6 +518,7 @@ impl Profile {
     }
 
     /// Restore from a plain folder path, for the command line.
+    #[cfg(feature = "native")]
     pub fn restore_from_folder(
         &mut self,
         phrase: &str,
@@ -462,8 +529,14 @@ impl Profile {
     }
 }
 
-struct RecoveryAccess {
+/// What a restore holds between its steps. The signing key is the recovery
+/// member's, derived from the words, and is never stored.
+pub struct RestorePlan {
     signer: Ed25519Signer,
+    secret: [u8; 32],
+    public: [u8; 32],
+    /// The directory in the store to list for the recovery pointer.
+    pub prefix: String,
 }
 
 /// Hash helper used by cards and checkpoints.

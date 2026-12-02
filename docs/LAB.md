@@ -214,9 +214,36 @@ what they asked.
 Record: time, where they paused, what they asked, what they misread, what made
 them smile. The smile is data.
 
+### Browser scenarios on the iPad and the phones (M5)
+
+The browser testbed is `examples/ledger-pwa`. Build it with `./scripts/build-web.sh`
+and put `examples/ledger-pwa/dist` on the host you chose. Open it as `<host>/?store=<the store's address>`.
+Every scenario below passed in desktop Chromium (`./scripts/web-test.sh`, see the first block of the
+results log). **None has been run on Safari or an iPad.** That is G-043 and the M5 gate. Run each by hand:
+
+| Scenario | Do | Pass | Chromium (cloud) | iPad Safari | Android Chrome |
+|----------|----|------|------------------|-------------|----------------|
+| S40 Killed mid-write | Add three records, swipe the app away in the middle of adding a fourth, open it again | the first three are there, no half record, the next record saves | pass | not run | not run |
+| S41 Storage eviction | Install the app and add records. Leave it unopened for 8 days. Do the same without installing | the app notices a loss and says so, and a sync gets it back. Write down which case loses data | needs days | not run | not run |
+| S42 Storage nearly full | Fill the device storage, then add a record | a plain message, nothing half saved | pass (simulated) | not run | not run |
+| S43 Two windows | Open the app in two windows | only one can save, the other says so, and takes over when the first closes | pass | not run | not run |
+| S44 Offline from the first launch | Install, switch on airplane mode, close and open the app | it opens, records save, they send when the signal is back | pass | not run | not run |
+| S48 Replay time | `kibiina` circle of 20,000 records, open the app | opens in under a minute | 4.2 s, 16.8 s at 4x slower | not run | not run |
+| S52 Lost iPad | In the app: People and safety, Take it out. Then sync on the lost device | it reads nothing written after | pass | not run | not run |
+
 ## Results log
 
 Newest first. One block per run.
+
+```
+Date: 2026-12-02
+Who ran it: a cloud build session (no person)
+Experiment ids: S40, S42, S43, S44, S48, S52, restore, checkpoint, release signature
+Devices and versions: headless Chromium (Playwright build 1243), two browser contexts as two devices, a blind store over HTTP on the same machine
+Result: all pass
+Time taken: about 70 seconds for the ten scenarios
+Surprises (copy to docs/GAPS.md): G-037 (opening 20,000 records takes 4.2 s here, 17 s slowed), G-043 (no Safari)
+```
 
 ```
 Date:

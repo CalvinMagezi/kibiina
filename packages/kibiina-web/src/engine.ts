@@ -1,0 +1,56 @@
+// The shape of the WebAssembly engine, as wasm-bindgen generates it. Written by
+// hand so the rest of the library is type-checked without the generated file.
+
+export type JournalOp =
+  | ["kv", string, Uint8Array]
+  | ["entry", string, number, Uint8Array, Uint8Array]
+  | ["seen", string[]];
+export type Journal = JournalOp[];
+
+export interface RawEngine {
+  takeJournal(): Journal;
+  deviceId(): string;
+  hasCircle(): boolean;
+  init(tag: string): string[];
+  joinRequestCode(): string;
+  invite(request: string, role: string, kinds: string[]): string;
+  join(invite: string): string;
+  add(kind: string, text: string): void;
+  list(): string;
+  members(): string;
+  status(): string;
+  remove(who: string): string;
+  setPlace(who: string, place: string): void;
+  syncPrefixes(): string[];
+  syncWanted(names: string[]): string[];
+  syncRun(names: string[], fileNames: string[], files: Uint8Array[]): string;
+  takeUploads(): [string, Uint8Array][];
+  exportBundle(): Uint8Array;
+  importBundle(bytes: Uint8Array): string;
+  restoreBegin(words: string): string;
+  restoreAdopt(names: string[], fileNames: string[], files: Uint8Array[]): void;
+  restoreFinish(): string;
+  restoreTest(words: string, names: string[], fileNames: string[], files: Uint8Array[]): string;
+  checkpoint(): string;
+  proof(code: string): Uint8Array;
+  forkCount(): number;
+  free(): void;
+}
+
+export interface WasmModule {
+  default(input?: unknown): Promise<unknown>;
+  Engine: {
+    newSecrets(): Uint8Array;
+    open(
+      secrets: Uint8Array,
+      label: string,
+      kvKeys: string[],
+      kvValues: Uint8Array[],
+      entryIds: Uint8Array,
+      entryBytes: Uint8Array[],
+      seen: string[],
+    ): RawEngine;
+  };
+  verifyProof(code: string, proof: Uint8Array): string;
+  verifyRelease(manifest: Uint8Array, signature: Uint8Array, publicKey: Uint8Array): boolean;
+}

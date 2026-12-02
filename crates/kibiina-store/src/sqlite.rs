@@ -12,7 +12,7 @@ use kibiina_core::ids::EntryId;
 use kibiina_core::{DeviceId, Entry, Error, Heads};
 use rusqlite::{Connection, OptionalExtension, params};
 
-use crate::{Appended, Store};
+use crate::{Appended, Persist, Store};
 
 /// A store backed by one SQLite file in WAL mode.
 pub struct SqliteStore {
@@ -244,6 +244,30 @@ impl Store for SqliteStore {
             }
         }
         heads
+    }
+}
+
+impl Persist for SqliteStore {
+    fn kv_get(&self, key: &str) -> Result<Option<Vec<u8>>, Error> {
+        SqliteStore::kv_get(self, key)
+    }
+    fn kv_set(&self, key: &str, value: &[u8]) -> Result<(), Error> {
+        SqliteStore::kv_set(self, key, value)
+    }
+    fn kv_prefix(&self, prefix: &str) -> Result<Vec<(String, Vec<u8>)>, Error> {
+        SqliteStore::kv_prefix(self, prefix)
+    }
+    fn seen_all(&self) -> Result<Vec<String>, Error> {
+        SqliteStore::seen_all(self)
+    }
+    fn seen_add(&self, names: &[String]) -> Result<(), Error> {
+        SqliteStore::seen_add(self, names)
+    }
+    fn all_entries(&self) -> Result<Vec<Entry>, Error> {
+        SqliteStore::all_entries(self)
+    }
+    fn flush(&self) -> Result<(), Error> {
+        SqliteStore::flush(self)
     }
 }
 

@@ -1,0 +1,402 @@
+import { Db } from "./idb.js";
+import type { RawEngine, WasmModule } from "./engine.js";
+import {
+  type BlindStoreClient,
+  type EntryView,
+  type Health,
+  KibiinaError,
+  type Member,
+  type Role,
+  type SyncResult,
+} from "./types.js";
+
+export interface OpenOptions {
+  /** Names this device's database. One per circle on this origin. */
+  name: string;
+  /** The generated WebAssembly module (`import * as wasm from "./pkg/kibiina_wasm.js"`). */
+  wasm: WasmModule;
+  /** Where the .wasm file is, if it is not next to the module. */
+  wasmUrl?: string | URL;
+  /** What this device is called to others when it asks to join. */
+  label?: string;
+  /** Where the circle is kept. Without one the device works offline only. */
+  store?: BlindStoreClient;
+  /** Take the one-writer lock (S43). On by default. Tests may turn it off. */
+  lock?: boolean;
+}
+
+type Listener = () => void;
+
+const MAX_ROUNDS = 6;
+const FETCH_AT_ONCE = 6;
+
+const READ_ONLY =
+  "This window only shows the records. Another window of this app is the one that writes. Use that one, or close it.";
+
+/**
+ * One device's circle in the browser.
+ *
+ * The device logic runs in WebAssembly in memory. Every change goes to
+ * IndexedDB in one transaction before this object says it succeeded, and the
+ * network is driven from here, since WebAssembly cannot wait on it.
+ */
+export class Kibiina {
+  private engine!: RawEngine;
+  private writer = false;
+  private readonly listeners = new Set<Listener>();
+  private channel?: BroadcastChannel;
+  private chain: Promise<unknown> = Promise.resolve();
+  private timer?: ReturnType<typeof setInterval>;
+  private releaseLock?: () => void;
+
+  private constructor(
+    private readonly opts: OpenOptions,
+    private readonly db: Db,
+    private readonly wasm: WasmModule,
+    private readonly secrets: Uint8Array,
+  ) {}
+
+  static async open(opts: OpenOptions): Promise<Kibiina> {
+    await opts.wasm.default(opts.wasmUrl ? { module_or_path: opts.wasmUrl } : undefined);
+    const db = await Db.open(opts.name);
+    let secrets = await db.secrets();
+    if (!secrets) {
+      await db.saveSecrets(opts.wasm.Engine.newSecrets());
+      secrets = (await db.secrets()) as Uint8Array;
+    }
+    const k = new Kibiina(opts, db, opts.wasm, secrets);
+    await k.reload();
+    await k.takeWriterLock();
+    if (typeof BroadcastChannel !== "undefined") {
+      k.channel = new BroadcastChannel(`kibiina-${opts.name}`);
+      k.channel.onmessage = () => {
+        // Another window of this app wrote. Show what it wrote.
+        if (!k.writer) void k.reload().then(() => k.emit());
+      };
+    }
+    return k;
+  }
+
+  // ---- state -------------------------------------------------------------
+
+  /** Can this window write? Only one window per device may (S43). */
+  get isWriter(): boolean {
+    return this.writer;
+  }
+
+  get hasCircle(): boolean {
+    return this.engine.hasCircle();
+  }
+
+  get deviceId(): string {
+    return this.engine.deviceId();
+  }
+
+  onChange(cb: Listener): () => void {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  private emit(): void {
+    for (const l of this.listeners) l();
+  }
+
+  private async reload(): Promise<void> {
+    const s = await this.db.load();
+    this.engine?.free();
+    this.engine = this.wasm.Engine.open(
+      this.secrets,
+      this.opts.label ?? "this device",
+      s.kvKeys,
+      s.kvValues,
+      s.entryIds,
+      s.entryBytes,
+      s.seen,
+    );
+  }
+
+  private async takeWriterLock(): Promise<void> {
+    if (this.opts.lock === false || !("locks" in navigator)) {
+      this.writer = true;
+      return;
+    }
+    const name = `kibiina-writer-${this.opts.name}`;
+    const first = await new Promise<boolean>((resolve) => {
+      void navigator.locks.request(name, { ifAvailable: true }, async (lock) => {
+        resolve(lock !== null);
+        if (lock === null) return;
+        await new Promise<void>((release) => (this.releaseLock = release));
+      });
+    });
+    if (first) {
+      this.writer = true;
+      return;
+    }
+    // Wait our turn: when the other window closes, this one takes over.
+    void navigator.locks.request(name, async () => {
+      await this.reload();
+      this.writer = true;
+      this.emit();
+      await new Promise<void>((release) => (this.releaseLock = release));
+    });
+  }
+
+  /** Give the writer lock up (a window closing politely). */
+  close(): void {
+    clearInterval(this.timer);
+    this.releaseLock?.();
+    this.channel?.close();
+    this.db.close();
+  }
+
+  private needWriter(): void {
+    if (!this.writer) throw new KibiinaError(READ_ONLY, "read-only");
+  }
+
+  /** Make everything the engine changed durable, or undo it all. */
+  private commit(): Promise<void> {
+    const run = async () => {
+      const journal = this.engine.takeJournal();
+      try {
+        await this.db.apply(journal);
+      } catch (e) {
+        // Nothing of this call was kept. Forget what the engine did in memory,
+        // so memory and disk agree again, and say so (S42).
+        await this.reload();
+        const full = e instanceof DOMException && e.name === "QuotaExceededError";
+        throw new KibiinaError(
+          full
+            ? "This device is full, so that was not saved. Free some space and try again."
+            : "That could not be saved on this device. Nothing was changed. Try again.",
+          full ? "storage-full" : "storage",
+        );
+      }
+      this.channel?.postMessage("changed");
+    };
+    const next = this.chain.then(run, run);
+    this.chain = next.catch(() => undefined);
+    return next;
+  }
+
+  // ---- the circle --------------------------------------------------------
+
+  /** Start a circle. Returns the eight recovery words: show them once. */
+  async createCircle(tag: string): Promise<{ words: string[] }> {
+    this.needWriter();
+    const words = this.engine.init(tag);
+    await this.commit();
+    this.emit();
+    return { words };
+  }
+
+  /** What this device shows an admin so it can be let in. */
+  requestCode(): string {
+    return this.engine.joinRequestCode();
+  }
+
+  /** As an admin: let a device in. Returns the invite to send back. */
+  async invite(requestCode: string, role: Role, kinds: string[] = []): Promise<string> {
+    this.needWriter();
+    const code = this.engine.invite(requestCode.trim(), role, kinds);
+    await this.commit();
+    this.emit();
+    return code;
+  }
+
+  /** Join with an invite. Returns the circle's name. */
+  async join(invite: string): Promise<string> {
+    this.needWriter();
+    const tag = this.engine.join(invite.trim());
+    await this.commit();
+    this.emit();
+    return tag;
+  }
+
+  /** Write a record. The payload is kept as text (JSON if it is not a string). */
+  async append(kind: string, payload: unknown): Promise<void> {
+    this.needWriter();
+    this.engine.add(kind, typeof payload === "string" ? payload : JSON.stringify(payload));
+    await this.commit();
+    this.emit();
+  }
+
+  /** The records that count, oldest first. */
+  entries(): EntryView[] {
+    return JSON.parse(this.engine.list()) as EntryView[];
+  }
+
+  members(): Member[] {
+    return JSON.parse(this.engine.members()) as Member[];
+  }
+
+  health(): Health {
+    return JSON.parse(this.engine.status()) as Health;
+  }
+
+  /** Take a lost device out. `who` is the start of its id. */
+  async remove(who: string): Promise<void> {
+    this.needWriter();
+    this.engine.remove(who);
+    await this.commit();
+    this.emit();
+  }
+
+  async setPlace(who: string, place: string): Promise<void> {
+    this.needWriter();
+    this.engine.setPlace(who, place);
+    await this.commit();
+    this.emit();
+  }
+
+  // ---- bundles and checkpoints ----------------------------------------------
+
+  exportBundle(): Uint8Array {
+    return this.engine.exportBundle();
+  }
+
+  async importBundle(bytes: Uint8Array): Promise<{ stored: number; duplicates: number; rejected: number }> {
+    this.needWriter();
+    const r = JSON.parse(this.engine.importBundle(bytes));
+    await this.commit();
+    this.emit();
+    return r;
+  }
+
+  async checkpoint(): Promise<string> {
+    this.needWriter();
+    const code = this.engine.checkpoint();
+    await this.commit();
+    return code;
+  }
+
+  proof(code: string): Uint8Array {
+    return this.engine.proof(code);
+  }
+
+  /** Check a checkpoint and a proof. Needs no circle. */
+  verifyProof(code: string, proof: Uint8Array): { authors: number; entriesSince: number } {
+    return JSON.parse(this.wasm.verifyProof(code, proof));
+  }
+
+  /** Is this release signed by the key pinned in the installed app? */
+  verifyRelease(manifest: Uint8Array, signature: Uint8Array, publicKey: Uint8Array): boolean {
+    return this.wasm.verifyRelease(manifest, signature, publicKey);
+  }
+
+  // ---- the shared place ------------------------------------------------------
+
+  private need(): BlindStoreClient {
+    if (!this.opts.store) throw new KibiinaError("No shared place is set up, so there is nothing to sync with.", "network");
+    return this.opts.store;
+  }
+
+  private async fetchAll(store: BlindStoreClient, names: string[]): Promise<{ names: string[]; files: Uint8Array[] }> {
+    const out: { names: string[]; files: Uint8Array[] } = { names: [], files: [] };
+    for (let i = 0; i < names.length; i += FETCH_AT_ONCE) {
+      const chunk = names.slice(i, i + FETCH_AT_ONCE);
+      const got = await Promise.all(chunk.map((n) => store.get(n)));
+      got.forEach((b, j) => {
+        if (b) {
+          out.names.push(chunk[j]);
+          out.files.push(b);
+        }
+      });
+    }
+    return out;
+  }
+
+  private async listAll(store: BlindStoreClient, prefixes: string[]): Promise<string[]> {
+    const lists = await Promise.all(prefixes.map((p) => store.list(p)));
+    return lists.flat();
+  }
+
+  /**
+   * Exchange records with the shared place: read what others wrote, send what
+   * this device wrote. Safe to repeat and to cut off. A key change learned on
+   * the way needs another round, which this runs.
+   */
+  async sync(): Promise<SyncResult> {
+    this.needWriter();
+    const store = this.need();
+    const total: SyncResult = {
+      stored: 0, duplicates: 0, rejected: {}, unreadable: 0, held: 0, uploads: 0,
+      forks: 0, newKeys: false, rounds: 0, uploaded: 0,
+    };
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      const names = await this.listAll(store, this.engine.syncPrefixes());
+      const wanted = this.engine.syncWanted(names);
+      const fetched = await this.fetchAll(store, wanted);
+      const r = JSON.parse(this.engine.syncRun(names, fetched.names, fetched.files)) as SyncResult;
+      await this.commit();
+      const uploads = this.engine.takeUploads();
+      for (const [name, bytes] of uploads) {
+        await store.putIfAbsent(name, bytes);
+        total.uploaded++;
+      }
+      total.rounds++;
+      total.stored += r.stored;
+      total.duplicates += r.duplicates;
+      total.unreadable += r.unreadable;
+      total.held = r.held;
+      total.forks += r.forks;
+      for (const [k, v] of Object.entries(r.rejected)) total.rejected[k] = (total.rejected[k] ?? 0) + v;
+      if (!r.newKeys) break;
+    }
+    this.emit();
+    return total;
+  }
+
+  /**
+   * Sync when the app opens, on a timer while it is visible, when the
+   * connection comes back, and when the window is shown again.
+   */
+  startAutoSync(intervalMs = 30_000, onError?: (e: unknown) => void): void {
+    const go = () => {
+      if (document.visibilityState === "visible" && navigator.onLine && this.writer && this.opts.store && this.hasCircle) {
+        this.sync().catch((e) => onError?.(e));
+      }
+    };
+    clearInterval(this.timer);
+    this.timer = setInterval(go, intervalMs);
+    addEventListener("online", go);
+    document.addEventListener("visibilitychange", go);
+    go();
+  }
+
+  // ---- getting it back ---------------------------------------------------------
+
+  /** On a blank device: get the circle back from the eight words. */
+  async restore(words: string): Promise<{ entries: number; newestMs: number | null }> {
+    this.needWriter();
+    const store = this.need();
+    const prefix = this.engine.restoreBegin(words);
+    const names = await store.list(prefix);
+    const files = await this.fetchAll(store, names);
+    this.engine.restoreAdopt(names, files.names, files.files);
+    await this.commit();
+    await this.sync(); // read the whole log
+    const r = JSON.parse(this.engine.restoreFinish()) as { entries: number; newestMs: number | null };
+    await this.commit();
+    await this.sync(); // send our own add
+    this.emit();
+    return r;
+  }
+
+  /** Prove the words rebuild the circle, writing nothing to the shared place. */
+  async restoreTest(words: string): Promise<{ equal: boolean; liveEntries: number; restoredEntries: number; missing: number; extra: number }> {
+    this.needWriter();
+    const store = this.need();
+    await this.sync();
+    const names = await store.list("");
+    const files = await this.fetchAll(store, names);
+    const r = JSON.parse(this.engine.restoreTest(words, names, files.names, files.files));
+    await this.commit();
+    this.emit();
+    return r;
+  }
+
+  /** For tests and diagnostics: the number of forks this device has seen (a copied key). */
+  forkCount(): number {
+    return this.engine.forkCount();
+  }
+}

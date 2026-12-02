@@ -12,8 +12,13 @@ publish.workspace = true
 kibiina-backup = { path = "../kibiina-backup" }
 kibiina-core = { path = "../kibiina-core" }
 kibiina-crypto = { path = "../kibiina-crypto" }
-kibiina-store = { path = "../kibiina-store" }
+kibiina-store = { path = "../kibiina-store", default-features = false }
 kibiina-sync = { path = "../kibiina-sync" }
+
+[features]
+default = ["native"]
+# Keys in a file and SQLite on disk. Off for the browser build.
+native = ["kibiina-store/sqlite"]
 
 [dev-dependencies]
 kibiina-testkit = { path = "../kibiina-testkit" }

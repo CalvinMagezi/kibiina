@@ -46,7 +46,8 @@ database is a view rebuilt from it (`docs/adr/0008-log-is-truth-projection-is-a-
 | Circle membership, roles, removal with pins, sealed epoch keys | built and tested (M2) |
 | Persistence (SQLite), folder sync, `.circle` bundles, join by code, the `kibiina` command | built and tested (M3). The dogfood week is next |
 | Recovery by eight words, a restore test that writes nothing, health, removal, checkpoints | built and tested (M4). The human cold-start run (S53) is next |
-| Browser build, the farm pilot | after that (M5) |
+| Browser build: WebAssembly engine, TypeScript library, an installable ledger page that works offline | built and tested in desktop Chromium (M5). Not yet on an iPad |
+| Photos of records, the farm's chosen store, the human scenarios | next |
 
 Starting a session: `docs/HANDOVER.md`. The picture of the whole thing: `docs/map/implementation-map.html`. Plan: `docs/BUILD_PLAN.md`. Tests: `docs/TEST_PLAN.md`. Open decisions:
 `docs/OPEN_QUESTIONS.md`. Known gaps: `docs/GAPS.md`.
@@ -62,6 +63,18 @@ cargo run -p kibiina-cli -- help
 The command works for two or more devices that share a folder (a synced
 Drive or cloud folder, a shared drive or a USB disk) or pass a `.circle` file by
 hand. Try `kibiina help`. Recovery by eight words (`restore`, `restore-test`), `status` and `remove` work too.
+
+## Try it in a browser
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+./scripts/build-web.sh                      # builds examples/ledger-pwa/dist
+node tools/blind-server.mjs --dir /tmp/store --port 8787 &
+node tools/static-server.mjs examples/ledger-pwa/dist 8080 &
+# open http://127.0.0.1:8080/?store=http://127.0.0.1:8787 in two browser profiles
+./scripts/web-test.sh                       # the browser scenarios, headless
+```
 
 ## Test where a page can live
 

@@ -20,5 +20,6 @@ says it supersedes the old one.
 | 0012 | Membership is judged by seq, in causal order, and never refuses at the door | accepted |
 | 0013 | Join by code, bundles are store dumps, SQLite on native | accepted |
 | 0014 | Recovery by eight words, a pointer in the store, a test that writes nothing | accepted |
+| 0015 | The browser build: WebAssembly in memory, JavaScript for storage and network | accepted |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

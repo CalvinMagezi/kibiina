@@ -1,0 +1,21 @@
+:root{--ground:#fff;--card:#f1f2f2;--ink:#000;--muted:#555;--line:#d0d2d3;--blue:#00668f;--ok:#006b1a;--warn:#7a5200;--bad:#c4001a}
+@media (prefers-color-scheme:dark){:root{--ground:#000;--card:#231f20;--ink:#fff;--muted:#d0d2d3;--line:#4a4647;--blue:#00adee;--ok:#22ff37;--warn:#ffc247;--bad:#ff6b6b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--ground);color:var(--ink);font:18px/1.5 system-ui,sans-serif;padding:0 16px 48px;padding-left:max(16px,env(safe-area-inset-left));padding-right:max(16px,env(safe-area-inset-right))}
+header{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding-top:max(12px,env(safe-area-inset-top))}
+h1{font-size:1.4rem;margin:0 auto 0 0}h2{font-size:1.1rem;margin:24px 0 8px}
+.pill{border:2px solid var(--line);border-radius:99px;padding:2px 12px;font-size:.9rem}
+.pill.green{border-color:var(--ok);color:var(--ok)}.pill.amber{border-color:var(--warn);color:var(--warn)}.pill.red{border-color:var(--bad);color:var(--bad)}
+.card{background:var(--card);border-radius:12px;padding:16px;margin:12px 0}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--ground);border:2px solid var(--line);border-radius:8px;padding:10px 12px;min-height:44px}
+button{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600;cursor:pointer}
+button.quiet{background:transparent;color:var(--blue)}button:disabled{opacity:.5}
+input,select,textarea{width:100%;margin:4px 0 8px}textarea{min-height:5em;font-family:ui-monospace,monospace;font-size:.85rem}
+label{display:block;color:var(--muted);font-size:.9rem}
+table{width:100%;border-collapse:collapse}td,th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-size:.95rem}
+.words{columns:2;font-size:1.4rem;font-weight:700;list-style:none;padding:12px 12px 12px 36px;border:3px solid var(--ink);border-radius:8px}
+.words li::marker{color:var(--muted);font-weight:400}
+#notice,#update{background:var(--card);border-left:6px solid var(--blue);padding:8px 12px;margin:8px 0;border-radius:4px}
+#notice.bad{border-color:var(--bad)}.code{word-break:break-all;font-family:ui-monospace,monospace;font-size:.85rem;background:var(--card);padding:8px;border-radius:8px}
+details{margin:12px 0}summary{cursor:pointer;color:var(--blue);padding:8px 0}.me{font-weight:700}
+label.check{display:flex;gap:8px;align-items:center}label.check input{width:auto;min-height:0;margin:0}

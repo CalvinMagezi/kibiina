@@ -6,7 +6,9 @@
 //! on every open, since the log is the truth (ADR-0008).
 
 use std::collections::BTreeSet;
+#[cfg(feature = "native")]
 use std::fs;
+#[cfg(feature = "native")]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,6 +17,7 @@ use kibiina_core::circle::Circle;
 use kibiina_core::crypto::{Entropy, KeyAgreement, Signer};
 use kibiina_core::entry::{Entry, EntryClass, Header};
 use kibiina_core::error::Error;
+#[cfg(feature = "native")]
 use kibiina_core::hex;
 use kibiina_core::hlc::HlcClock;
 use kibiina_core::ids::{CircleId, DeviceId, EntryId, Epoch};
@@ -22,7 +25,9 @@ use kibiina_core::membership::{Control, Status};
 use kibiina_core::role::Role;
 use kibiina_core::seal::seal_entry;
 use kibiina_crypto::{Ed25519Signer, OsEntropy, Suite};
-use kibiina_store::{SqliteStore, Store};
+use kibiina_store::Persist;
+#[cfg(feature = "native")]
+use kibiina_store::SqliteStore;
 use kibiina_sync::{BlindStore, DirBlindStore, Keys, MemBlindStore, SyncReport};
 
 use crate::bundle::{Files, decode_bundle, encode_bundle};
@@ -47,11 +52,24 @@ impl Device {
     }
 }
 
+#[cfg(feature = "native")]
 pub(crate) fn io(e: std::io::Error) -> Error {
     Error::Storage(e.to_string())
 }
 
+static CLOCK: std::sync::OnceLock<fn() -> u64> = std::sync::OnceLock::new();
+
+/// Tell this library where time comes from, once. A browser build has no system
+/// clock to read and must call this before anything else. Returns false if a
+/// clock was already set.
+pub fn set_clock(now: fn() -> u64) -> bool {
+    CLOCK.set(now).is_ok()
+}
+
 pub(crate) fn now_ms() -> u64 {
+    if let Some(f) = CLOCK.get() {
+        return f();
+    }
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
@@ -64,6 +82,7 @@ pub(crate) fn random32() -> [u8; 32] {
 }
 
 /// Write a secret file that only the owner can read.
+#[cfg(feature = "native")]
 fn write_secret(path: &Path, text: &str) -> Result<(), Error> {
     #[cfg(unix)]
     {
@@ -103,7 +122,7 @@ pub struct Row {
 
 pub struct Profile {
     pub(crate) dir: PathBuf,
-    pub(crate) store: SqliteStore,
+    pub(crate) store: Box<dyn Persist>,
     pub(crate) device: Device,
     pub(crate) label: String,
     pub(crate) circle: Option<Circle>,
@@ -115,29 +134,47 @@ pub struct Profile {
 
 impl Profile {
     /// Open a profile folder, making it and a new device key on first use.
+    #[cfg(feature = "native")]
     pub fn open(dir: &Path, label: &str) -> Result<Self, Error> {
         fs::create_dir_all(dir).map_err(io)?;
         let key_path = dir.join("device.key");
-        let device = if key_path.exists() {
+        let (seed, secret) = if key_path.exists() {
             let text = fs::read_to_string(&key_path).map_err(io)?;
             let (a, b) = text
                 .trim()
                 .split_once(' ')
                 .ok_or(Error::BadEncoding("device.key is damaged"))?;
-            Device::from_secrets(hex::decode_array::<32>(a)?, hex::decode_array::<32>(b)?)
+            (hex::decode_array::<32>(a)?, hex::decode_array::<32>(b)?)
         } else {
-            let d = Device::from_secrets(random32(), random32());
+            let (seed, secret) = (random32(), random32());
             write_secret(
                 &key_path,
-                &format!("{} {}\n", hex::encode(&d.seed), hex::encode(&d.secret)),
+                &format!("{} {}\n", hex::encode(&seed), hex::encode(&secret)),
             )?;
-            d
+            (seed, secret)
         };
         let store = SqliteStore::open(&dir.join("state.db"))?;
+        Self::from_parts(seed, secret, Box::new(store), dir.to_path_buf(), label)
+    }
+
+    /// Make a new device's secrets: a signing seed and an agreement secret.
+    pub fn new_device_secrets() -> ([u8; 32], [u8; 32]) {
+        (random32(), random32())
+    }
+
+    /// Build a profile from a device's secrets and somewhere to keep things.
+    /// The browser build uses this with a memory store it journals to IndexedDB.
+    pub fn from_parts(
+        seed: [u8; 32],
+        secret: [u8; 32],
+        store: Box<dyn Persist>,
+        dir: PathBuf,
+        label: &str,
+    ) -> Result<Self, Error> {
         let mut p = Self {
-            dir: dir.to_path_buf(),
+            dir,
             store,
-            device,
+            device: Device::from_secrets(seed, secret),
             label: label.to_string(),
             circle: None,
             keys: Keys::new(),
@@ -448,10 +485,22 @@ impl Profile {
         let me = self.device_id();
         let keys = self.keys.clone();
         let c = self.need_circle()?;
-        let pushed = kibiina_sync::push(c, &me, store, &keys, &suite.crypto(), &OsEntropy)
-            .map_err(|e| Error::Storage(e.to_string()))?;
-        report.uploaded.extend(pushed.uploaded);
-        report.store_forks.extend(pushed.store_forks);
+        // Our own log, and the recovery member's: a device restored from the
+        // words writes as the recovery member once, and must carry that entry.
+        let mut authors = vec![me];
+        authors.extend(
+            c.state()
+                .members
+                .iter()
+                .filter(|(d, m)| m.recovery && **d != me && c.log().head_seq(d) > 0)
+                .map(|(d, _)| *d),
+        );
+        for author in authors {
+            let pushed = kibiina_sync::push(c, &author, store, &keys, &suite.crypto(), &OsEntropy)
+                .map_err(|e| Error::Storage(e.to_string()))?;
+            report.uploaded.extend(pushed.uploaded);
+            report.store_forks.extend(pushed.store_forks);
+        }
         self.publish_pointer(store)?;
         self.store.kv_set("last_sync", &now_ms().to_be_bytes())?;
         Ok(report)

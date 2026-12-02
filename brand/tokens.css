@@ -1,6 +1,6 @@
 /*
- * Kibiina brand tokens. Values are the MTS design system's, copied here so the
- * repository stands alone. If MTS changes, change these. Do not invent colours.
+ * Kibiina brand tokens. Values are the maintainers' design system's, copied here so the
+ * repository stands alone. If that system changes, change these. Do not invent colours.
  * Dark is the default ground. Use text-blue and text-green on light grounds.
  */
 :root {
