@@ -1,0 +1,21 @@
+{
+  "id": "V019",
+  "purpose": "Flipped bit in the ciphertext, id and signature recomputed: opening fails",
+  "note": "Keys and secrets in this file are throwaway test values.",
+  "format_version": 0,
+  "inputs": {
+    "entry_hex": "838b005820c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c158208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c01f60001821b0000018bcfe5680000f66a746573742e6576656e7401582b892dfbe66f87452769b664a2847da3f0ed4f11bba867fb24e237f0b3e8e99e2c620977d27b02263ac1eb00584056e6ff7ad1c2868632913a8ec0608242ecc6f3211d859f05919f03ffa5d040d270ea2127c8eb3347bbc32c8a73a68bf7d955ba03da247fff6b0cbdeba1026904",
+    "context": {
+      "circle_hex": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+      "epoch": 0,
+      "epoch_key_hex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "now_ms": 1700000100000,
+      "prior_entries_hex": []
+    }
+  },
+  "expected": {
+    "accepted": "false",
+    "error": "OpenFailed",
+    "check": 7
+  }
+}

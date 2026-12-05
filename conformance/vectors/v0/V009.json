@@ -1,0 +1,13 @@
+{
+  "id": "V009",
+  "purpose": "State hash over the ids of V008 in replay order",
+  "note": "Keys and secrets in this file are throwaway test values.",
+  "format_version": 0,
+  "inputs": {
+    "vector": "V008",
+    "label": "circle/v0/state-hash"
+  },
+  "expected": {
+    "state_hash_hex": "a2fff55b48f8173bb177aaa152c1b1d447b7693cd15e9642facd99ac5edc6cfb"
+  }
+}

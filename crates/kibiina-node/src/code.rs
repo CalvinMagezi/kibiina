@@ -8,6 +8,7 @@ use kibiina_core::cbor::{Dec, Enc};
 use kibiina_core::crypto::Hasher;
 use kibiina_core::error::Error;
 use kibiina_core::ids::{CircleId, DeviceId, Epoch};
+use kibiina_core::suite::{AGREEMENT_WIRE_LEN, agreement_from_wire, agreement_to_wire};
 
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 const CHECK_LABEL: &str = "circle/v0/invite-check";
@@ -108,7 +109,7 @@ impl JoinRequest {
         let mut e = Enc::new();
         e.array(3)
             .bytes(&self.device.0)
-            .bytes(&self.agreement)
+            .bytes(&agreement_to_wire(&self.agreement))
             .text(&self.label);
         wrap(hasher, "req", e.finish())
     }
@@ -121,7 +122,7 @@ impl JoinRequest {
         }
         let r = Self {
             device: DeviceId(d.bytes_exact::<32>()?),
-            agreement: d.bytes_exact::<32>()?,
+            agreement: agreement_from_wire(&d.bytes_exact::<AGREEMENT_WIRE_LEN>()?)?,
             label: d.text(64)?.to_string(),
         };
         d.end()?;

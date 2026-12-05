@@ -1,0 +1,76 @@
+{
+  "id": "V007",
+  "purpose": "Hybrid clock steps: normal, equal wall time, backward wall time, a near stamp, a stamp over 24 hours ahead",
+  "note": "Keys and secrets in this file are throwaway test values.",
+  "format_version": 0,
+  "inputs": {
+    "steps": [
+      {
+        "op": "tick",
+        "wall_ms": 100
+      },
+      {
+        "op": "tick",
+        "wall_ms": 100
+      },
+      {
+        "op": "tick",
+        "wall_ms": 40
+      },
+      {
+        "op": "tick",
+        "wall_ms": 101
+      },
+      {
+        "op": "observe",
+        "wall_ms": 101,
+        "remote_wall_ms": 150,
+        "remote_counter": 7
+      },
+      {
+        "op": "observe",
+        "wall_ms": 101,
+        "remote_wall_ms": 86400102,
+        "remote_counter": 0
+      },
+      {
+        "op": "tick",
+        "wall_ms": 102
+      }
+    ]
+  },
+  "expected": {
+    "results": [
+      {
+        "wall_ms": 100,
+        "counter": 0
+      },
+      {
+        "wall_ms": 100,
+        "counter": 1
+      },
+      {
+        "wall_ms": 100,
+        "counter": 2
+      },
+      {
+        "wall_ms": 101,
+        "counter": 0
+      },
+      {
+        "suspect": "false",
+        "last_wall_ms": 150,
+        "last_counter": 7
+      },
+      {
+        "suspect": "true",
+        "last_wall_ms": 150,
+        "last_counter": 7
+      },
+      {
+        "wall_ms": 150,
+        "counter": 8
+      }
+    ]
+  }
+}

@@ -1,8 +1,11 @@
 # ADR-0019: Post-quantum: a suite id now, a hybrid key wrap, and signed checkpoints that last
 
-Status: **proposed**, 2026-12-05. Needs the maintainer's yes, because it changes
-the wire format (spec 01, 02, 06). Nothing here is built. Written after reading
-the specs and the code that seals keys (`kibiina-crypto`, `kibiina-node::recover`).
+Status: **point 1 accepted and built (2026-12-05). Points 2 and 3 proposed.**
+The maintainer said yes to the suite id, and said a request code that travels as
+a file or a QR is acceptable (answers to the two questions at the end). Points 2
+and 3 wait for the hybrid wrap pull request, which needs the library choice
+below. Written after reading the specs and the code that seals keys
+(`kibiina-crypto`, `kibiina-node::recover`).
 Where it differs from G-054 (explainer page) or G-059 (lab branch), this is the
 more exact reading, and those rows should point here.
 
@@ -82,3 +85,53 @@ costs a byte now buys the right to change the wrap later.
 
 1. Yes to point 1 now, and a yes or a hold on points 2 and 3?
 2. Is a request code that must be a file or a QR acceptable for staff on cheap phones? (Q25 says personal phones and some shared tablets.)
+
+## Answers and what was built (2026-12-05)
+
+1. Yes to point 1 now. Points 2 and 3 stay proposed and go in their own pull requests.
+2. A request code that must travel as a file or a QR is acceptable.
+
+Point 1 as built (format version 1):
+
+- `kibiina-core::suite`: suite 1 is the X25519 sealed box. An agreement key is 33 bytes on the wire (suite byte, key). Internal types stay 32 bytes.
+- The control payloads `circle.create`, `member.add` and `recovery.replace`, and the request code, carry the 33 byte form. An unknown suite, or the old bare 32 byte key, cannot be decoded (`UnknownSuite`, `BadEncoding`).
+- `SealedBoxes::seal_to` puts the suite byte first and `open_sealed` refuses any other. That covers `member.add`, `epoch.rotate`, the invite code and the recovery pointer with one change.
+- The header's `v` is now 1. Format 0 had no suite ids. It is **not read** (ADR-0007, point 4 exception: no data that matters exists, so a reader for it would carry weight for nobody). Its vectors are frozen in `conformance/vectors/v0/` and never edited. A circle made on an earlier build must be made again.
+- The domain labels keep `v0`. It names the protocol family, not the format version (spec 01).
+- The invite code and the checkpoint code were not given their own suite byte. The invite holds sealed boxes, which carry one. The checkpoint code (spec 08) changes with point 3, when its signature scheme changes.
+- Vectors V025 (unknown suite, bare key) and V026 (sealed box suite byte) are new. The second reader checks V025 fully and V026 up to the box itself.
+
+## Measurement for point 2: ML-KEM-768 in WebAssembly (2026-12-05)
+
+A throwaway crate outside the workspace, built with the same `wasm` profile as
+the browser build (size-optimised, LTO, panic abort), three functions each:
+key generation from a 64 byte seed, encapsulate, decapsulate. Timed in Node 22
+on a server core (Xeon, 2.1 GHz), 200 runs each. The cost is the whole module,
+which includes a little glue and the SHA-3 code that the real build would share
+with nothing else, so treat the sizes as an upper bound.
+
+| Library | Module, raw | Gzip level 9 | Keygen | Encapsulate | Decapsulate |
+|---------|-------------|--------------|--------|-------------|-------------|
+| RustCrypto `ml-kem` 0.3.4 | 42,468 bytes | 17,840 bytes | 0.34 ms | 0.40 ms | 0.98 ms |
+| `libcrux-ml-kem` 0.0.12 (portable) | 87,787 bytes | 26,415 bytes | 0.32 ms | 0.34 ms | 0.68 ms |
+
+Against the browser build (514,610 bytes, 202,008 gzipped): +8% raw and +9%
+gzipped for `ml-kem`, +17% raw and +13% gzipped for `libcrux`. A 4x slower
+phone is still about 4 ms per decapsulation, so time is not the cost. Size is
+the cost, and it is small next to the 515 KB already sent once and then cached.
+
+Both libraries produce **identical bytes** from the same seed and the same
+message (public key 1,184 bytes, ciphertext 1,088 bytes), and each opens the
+other's ciphertext. So a circle does not depend on the library, and we can
+change the choice later without a format change.
+
+What decides the choice is review state, not size. The `ml-kem` README says
+plainly that it "has never been independently audited". Hard rule 1 and
+ADR-0006 want audited implementations. `libcrux-ml-kem` is formally verified
+by its authors and used by others for this purpose, but I did not read its
+audit reports, so that must be checked before it is adopted. The recommendation
+for the hybrid wrap pull request is `libcrux-ml-kem`, for +45 KB, unless the
+review check says otherwise. The seed API (`from_seed`, 64 bytes) exists in both,
+which is what lets the recovery member's ML-KEM key come from the eight words.
+Not measured: a real cheap phone, and the request code as a QR on the iPad
+(Lab 0).

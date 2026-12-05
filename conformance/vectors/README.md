@@ -1,4 +1,6 @@
-# Vectors to produce in M1
+# Vectors
+
+The files here are format version 1. `v0/` holds format 0, frozen and not read any more (ADR-0019). The table below is the list for the current set.
 
 | Id | Purpose | Kind |
 |----|---------|------|
@@ -22,6 +24,8 @@
 | V018 | Two entries at the same seq with different ids | negative: fork |
 | V019 | Flipped bit in ciphertext | negative: open |
 | V020 | Header changed but ciphertext kept | negative: associated data |
+
+V012 now uses format version 2 as the unknown one. V025 and V026 came with the suite id (ADR-0019): an unknown or missing suite byte on an agreement key is rejected, and a sealed box starts with the suite byte.
 
 M2 added V021 (control payloads), V022 (circle id) and V023 (one membership story with verdicts; the second reader does not implement the rules yet). Later milestones add vectors for segment names and bundles
 (M3), recovery key derivation and the recovery pointer (M4), and checkpoints
