@@ -81,9 +81,17 @@ packed.
 - **The first install trusts the key it is given.** Tell people the fingerprint by
   a road that is not the release page, and have them pass `--key-fingerprint`
   (G-168).
-- **No reproducible builds yet.** `package.sh` strips paths and pins file times,
-  and packing is deterministic, but nobody has built the same tag on two
-  machines and compared. Do that before claiming it.
+- **A build record for each tarball** (G-170). The release workflow asks GitHub
+  to sign a record of which workflow and commit made it (a SLSA provenance
+  attestation). `sign-sums.sh` checks it before signing. Check one yourself with
+  `gh attestation verify <file> --repo <owner>/<repo>`. This trusts GitHub's
+  identity system, which is why it sits beside the offline key, not in place of it.
+- **Same bytes from two folders** (G-171). The `repro` job builds the static Linux
+  command twice from one commit in differently named folders and compares. No
+  signed checksums are made if they differ. It does not show that two different
+  machines agree: do that once by hand (`./scripts/repro-check.sh` on your laptop,
+  then compare with the file from the release) before telling anyone builds are
+  reproducible.
 - **Not run on a phone yet.** G-068. The release run executes the device check
   on Linux x86_64, Linux ARM64 and an Apple-chip Mac, never on a phone.
 - **No browser bundle in a release.** G-069. `scripts/build-web.sh` signs the
@@ -116,11 +124,10 @@ ssh-keygen -l -f release_key.pub                                    # the finger
 
 ## What to build next, in order
 
-1. **Provenance from the build** (GitHub artifact attestations), pinned to a full
-   commit hash, so `sign-sums.sh` can check which workflow made each file. The
-   hash can be checked with `git ls-remote` against the action's own repository.
-2. **Two builds, one tag, the same bytes**, first in different folders on one
-   runner, then on two machines.
+1. **Two machines, one tag, the same bytes.** Build the tag on a Linux laptop with
+   `scripts/package.sh --target x86_64-unknown-linux-musl --version <tag version>`
+   and compare the checksum with the release's.
+2. **Turn an unsigned published release back into a draft** (G-169).
 3. **The command checks its own updates** with Ed25519 and ML-DSA-65 together
    (ADR-0025 point 6), so no outside tool and a post-quantum signature.
 4. **Android 32-bit and Windows**, only when a device in the lab needs them.
