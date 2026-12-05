@@ -145,6 +145,9 @@ fn help() {
     println!("Plan: docs/BUILD_PLAN.md");
 }
 
+/// The name a device has when nobody gave it one.
+const DEFAULT_LABEL: &str = "this device";
+
 struct Args {
     positional: Vec<String>,
     home: Option<PathBuf>,
@@ -167,7 +170,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         folder: None,
         store_hint: "(write here where the shared folder is)".into(),
         card: None,
-        label: "this device".into(),
+        label: DEFAULT_LABEL.into(),
         role: "writer".into(),
         kinds: Vec::new(),
         prune: false,
@@ -384,6 +387,11 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     let home = home_dir(a)?;
     friendly::make_home_private(&home)?;
     let mut p = Profile::open(&home, &a.label).map_err(e)?;
+    // The name is fixed when a home is first opened, and any command opens it.
+    // An explicit --label before joining must still count (G-107).
+    if a.label != DEFAULT_LABEL {
+        p.rename_before_joining(&a.label).map_err(e)?;
+    }
     if let Some(f) = &a.folder {
         p.set_folder(f).map_err(e)?;
     }
