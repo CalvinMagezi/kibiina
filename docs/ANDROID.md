@@ -70,7 +70,10 @@ notification. Leave it on while you test.
 
 ### 1.2 Route A: a release file (fast, if a release exists)
 
-No release exists until the maintainer pushes a tag (`docs/RELEASING.md`). On
+No release exists until the maintainer pushes a tag (`docs/RELEASING.md`).
+Since ADR-0025 a tag is refused until the release key exists, so this route
+costs one extra step the first time: make the key and commit
+`release/allowed_signers` (`docs/RELEASING.md`, "The release key"). Then, on
 the Mac, from a clone of the repository:
 
 ```sh
@@ -79,13 +82,15 @@ git push origin v0.0.0-lab.1
 ```
 
 The tag must be on a commit that is on main. CI builds four files and makes a
-draft prerelease. Read it, then either publish it (then the phone can download
-it itself, see 1.2b), or download the files on the Mac and carry them (1.2a).
+draft prerelease. For a lab phone you do not need the signature step: the
+`--sha256` form below checks the file against a checksum you read yourself. A
+release for anyone else needs the signature (`docs/INSTALL.md`, Route 1).
 The release is a maintainer's decision. This page does not make one.
 
 You need two files: `install.sh` and
 `kibiina-0.0.0-lab.1-aarch64-unknown-linux-musl.tar.gz`. Read the checksum for
-the tarball out of `SHA256SUMS`.
+the tarball out of `SHA256SUMS`. If this is too much before the test, use Route
+B: it needs no key and no release.
 
 **1.2a Carried by cable.** On the Mac, with the phone connected and USB
 debugging on (see 2.1 for how to turn it on):
@@ -112,6 +117,9 @@ sh install.sh --file kibiina-0.0.0-lab.1-aarch64-unknown-linux-musl.tar.gz --sha
 ```sh
 curl -fsSL https://github.com/<owner>/<repo>/releases/download/v0.0.0-lab.1/install.sh | sh
 ```
+
+To check a signature on the phone instead, run `pkg install openssh` and use
+the `--sums`, `--sig` and `--key-fingerprint` form in `docs/INSTALL.md`.
 
 Termux installs into `$PREFIX/bin`, which is already on the PATH. Expected
 last lines: `Installed: kibiina 0.0.0 in /data/data/com.termux/files/usr/bin`.
@@ -170,10 +178,11 @@ Getting the report to the Mac, any of these:
 | the check passes but is very slow | normal for a cheap phone | every time in the report |
 | host names do not resolve (hub branch only) | no `/etc/resolv.conf` on Android for a static program | use the numbered address, and record it (G-123) |
 
-### 1.7 After the main branch has the hub (PR 20)
+### 1.7 The hub (on main since PR 20)
 
-Not on main yet. When it is, a phone can be a client of a hub on the Mac with
-a numbered address, no cable:
+A phone can be a client of a hub on the Mac with a numbered address, no cable.
+This needs a build that has it, so use Route B from a clone of main, or a
+release cut after PR 20 (`docs/HUB.md`):
 
 ```sh
 # on the Mac
@@ -305,13 +314,13 @@ protection for that address. Not tried by us.
 
 ### 2.4 How the browser reaches a hub
 
-Today it cannot. The hub (PR 20) refuses any request that carries an `Origin`,
+Today it cannot. The hub (`docs/HUB.md`) refuses any request that carries an `Origin`,
 sends no CORS headers and does not take the browser's plain token form (G-083).
 What reaches what:
 
 | Client | Reaches | Today |
 |--------|---------|-------|
-| `kibiina` command in Termux | a hub, by number | after PR 20 merges |
+| `kibiina` command in Termux | a hub, by number | yes, untried on a phone (G-081) |
 | the ledger in Chrome | `tools/blind-server.mjs` (the Node stand-in), on the Mac or in Termux | yes |
 | the ledger in Chrome | the hub | no (G-083) |
 
