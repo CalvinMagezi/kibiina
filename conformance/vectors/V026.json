@@ -1,0 +1,18 @@
+{
+  "id": "V026",
+  "purpose": "A sealed box starts with a suite byte (1 = X25519 sealed box). A box with another first byte never opens. Throwaway key",
+  "note": "Keys and secrets in this file are throwaway test values.",
+  "format_version": 1,
+  "inputs": {
+    "agreement_secret_hex": "2626262626262626262626262626262626262626262626262626262626262626",
+    "agreement_public_hex": "920b867cb9471215b75421067517e5a9bd4677e1e1ce13a4c3b7d42d3386b864",
+    "sealed_hex": "0153dcec136f1f8a6880d7773286c2641a41a4ce2455cca1921f1c14cdcf61da65b95d99d259c805679ad92339b22ef68df5fd97f9988062e5a8",
+    "sealed_unknown_suite_hex": "0953dcec136f1f8a6880d7773286c2641a41a4ce2455cca1921f1c14cdcf61da65b95d99d259c805679ad92339b22ef68df5fd97f9988062e5a8"
+  },
+  "expected": {
+    "suite_byte": 1,
+    "plaintext_hex": "65706f6368206b6579",
+    "unknown_suite_opens": "false",
+    "sealed_len": 58
+  }
+}

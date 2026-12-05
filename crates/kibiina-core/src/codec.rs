@@ -15,7 +15,7 @@ use crate::ids::{CircleId, DeviceId, EntryId, Epoch};
 use crate::seal::entry_id;
 
 /// The format version this code reads and writes.
-pub const FORMAT_VERSION: u64 = 0;
+pub const FORMAT_VERSION: u64 = 1;
 /// Longest `kind`, in bytes.
 pub const MAX_KIND: usize = 64;
 /// Longest sealed payload accepted from the wire (nonce, ciphertext, tag).
@@ -240,8 +240,12 @@ mod tests {
     #[test]
     fn unknown_version_is_named() {
         let mut b = encode_header(&sample_header());
-        b[1] = 1; // b[0] is the array head, b[1] the version
-        assert_eq!(decode_header(&b), Err(Error::UnknownVersion(1)));
+        // b[0] is the array head, b[1] the version.
+        b[1] = 2;
+        assert_eq!(decode_header(&b), Err(Error::UnknownVersion(2)));
+        // Format 0 had no suite ids. No resident data exists, so it is not read.
+        b[1] = 0;
+        assert_eq!(decode_header(&b), Err(Error::UnknownVersion(0)));
     }
 
     #[test]

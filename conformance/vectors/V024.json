@@ -2,7 +2,7 @@
   "id": "V024",
   "purpose": "Recovery phrase to recovery keys: eight words, Argon2id (64 MiB, 3 passes, 1 lane, salt is the label), HKDF-SHA256 with two info labels. Throwaway phrase",
   "note": "Keys and secrets in this file are throwaway test values.",
-  "format_version": 0,
+  "format_version": 1,
   "inputs": {
     "entropy_hex": "0123456789abcdef103254",
     "phrase": "abuse boss fly battle rubber wasp dolphin enhance",

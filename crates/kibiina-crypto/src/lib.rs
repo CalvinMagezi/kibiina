@@ -161,13 +161,23 @@ impl KeyAgreement for SealedBoxes {
     }
 
     fn seal_to(&self, recipient: &[u8; 32], plaintext: &[u8], entropy: &dyn Entropy) -> Vec<u8> {
-        crypto_box::PublicKey::from(*recipient)
+        // The first byte names the suite (ADR-0019), so a later suite can
+        // sit beside this one without a second format change.
+        let boxed = crypto_box::PublicKey::from(*recipient)
             .seal(&mut EntropyRng(entropy), plaintext)
-            .expect("sealing an in-memory buffer cannot fail")
+            .expect("sealing an in-memory buffer cannot fail");
+        let mut out = Vec::with_capacity(1 + boxed.len());
+        out.push(kibiina_core::suite::SUITE_X25519);
+        out.extend_from_slice(&boxed);
+        out
     }
 
     fn open_sealed(&self, secret: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>> {
-        crypto_box::SecretKey::from(*secret).unseal(sealed).ok()
+        let (suite, boxed) = sealed.split_first()?;
+        if *suite != kibiina_core::suite::SUITE_X25519 {
+            return None;
+        }
+        crypto_box::SecretKey::from(*secret).unseal(boxed).ok()
     }
 }
 
@@ -264,6 +274,12 @@ mod tests {
         assert!(SealedBoxes.open_sealed(&a, &bad).is_none());
         // Two boxes of the same text differ: the ephemeral key is fresh.
         assert_ne!(sealed, SealedBoxes.seal_to(&pa, b"epoch key", &OsEntropy));
+        // The suite byte leads, and an unknown suite never opens.
+        assert_eq!(sealed[0], kibiina_core::suite::SUITE_X25519);
+        let mut other = sealed.clone();
+        other[0] = 9;
+        assert!(SealedBoxes.open_sealed(&a, &other).is_none());
+        assert!(SealedBoxes.open_sealed(&a, &[]).is_none());
     }
 
     #[test]
