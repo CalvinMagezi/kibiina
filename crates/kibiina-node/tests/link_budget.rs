@@ -90,13 +90,13 @@ fn try_over<T>(
     seed: u64,
     max_tries: u32,
     mut job: impl FnMut(&dyn BlindStore) -> Result<T, kibiina_core::error::Error>,
-) -> (Option<T>, Cost) {
+) -> (Result<T, String>, Cost) {
     let link = SimLink::new(mem, profile, seed);
     let metered = MeteredStore::new(&link);
     let (r, tries) = link.retry(max_tries, || job(&metered));
     let m = metered.meter();
     (
-        r.ok(),
+        r.map_err(|e| e.to_string()),
         Cost {
             calls: m.calls(),
             up: m.up,
@@ -117,7 +117,7 @@ fn over<T>(
     let name = profile.name;
     let (v, cost) = try_over(mem, profile, seed, 200, job);
     (
-        v.unwrap_or_else(|| panic!("never finished over {name}")),
+        v.unwrap_or_else(|e| panic!("never finished over {name}: {e}")),
         cost,
     )
 }
@@ -210,8 +210,11 @@ fn a_lost_reply_does_not_duplicate_or_lose_anything() {
     for seed in 0..12 {
         let mut p = pair(3, true);
         p.a.add("farm.note", &format!("note {seed}")).unwrap();
+        // Runs of 1.2 KB to 3.6 KB: longer than the biggest single request here
+        // (about 1.1 KB), so every request can finish, and short enough that
+        // cuts land in the middle of exchanges, replies included.
         let profile = LinkProfile {
-            cut_every_bytes: Some(900),
+            cut_every_bytes: Some(2_400),
             ..LinkProfile::fast().bare()
         };
         over(&p.mem, profile.clone(), seed, |s| {
@@ -368,7 +371,7 @@ fn report() {
             let (mut c, _t) = newcomer(&mut p);
             let (done, cost) =
                 try_over(&p.mem, l.clone(), 4, TRIES, |s| c.sync_with(s).map(|_| ()));
-            if done.is_some() {
+            if done.is_ok() {
                 p.a.sync_with(&p.mem).unwrap();
                 assert_eq!(c.state_hash().unwrap(), p.a.state_hash().unwrap());
             }
@@ -378,7 +381,7 @@ fn report() {
                 format!("New device catches up, {n} notes, {shape}"),
                 l.name,
                 cost,
-                done.is_some(),
+                done.is_ok(),
             );
         }
     }
@@ -420,7 +423,7 @@ fn report() {
                 format!("Send one {kb} KB photograph"),
                 l.name,
                 cost,
-                done.is_some(),
+                done.is_ok(),
             );
         }
     }
