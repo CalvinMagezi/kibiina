@@ -70,8 +70,11 @@ first session does not rediscover them.
 | G-047 | A deleted or wrong photograph cannot be removed from the store (chunks are never deleted, spec 07), and a record cannot be edited. A correction is a new record. Fine for the farm. A circle with private pictures needs a real delete and a rotation that re-seals | medium | accepted | spec 07 |
 | G-048 | Replacing words protects what is written after, not what the old words could already read. If the words were stolen and the thief can read the store, everything before the key change is exposed, and nothing can take it back. The apps must say this when someone replaces words, and tell them to treat it as a leak | medium | accepted | spec 06 |
 | G-049 | A restore claim waits up to 15 minutes if the device holding the turn died. Two relatives restoring in the same minute is rare, a dead one rarer. The wait is bounded and the message says to try again, but a person on a bad link may not understand why. Watch for it in S49 and S53 | low | open | spec 06 |
+| G-050 | RUSTSEC-2026-0620 in curve25519-dalek 4.1.3. Only the nightly AVX-512 backend is affected and we build with stable. Ignored with a reason until the dalek crates move | medium | accepted | `deny.toml`, `.cargo/audit.toml` |
+| G-051 | The private denylist job passed with no secret set, ran only after merge, and nothing scanned commit messages, identities or ref names. Fixed in CI and hooks. A pull request that edits the workflow itself can still weaken it, so review `.github/` changes by hand | high | fixed | `.github/workflows/check.yml`, `scripts/` |
+| G-052 | The second reader fails V015 and V016 on a laptop with Python 3.15 and no `cryptography` package, on `main` too. CI passes both. Not yet looked into | low | open | `conformance/check_vectors.py` |
 | G-019 | A pending entry (key missing) is stored in the chain before its payload opens. If its key later arrives but the payload does not open, the entry stays pending forever and the author's later entries pile up behind it. Needs a rule in M2 (hold, or mark bad and report) | medium | open | spec 03 check 7 |
-| G-020 | S57 is not wired: no `cargo audit` or `cargo deny` step in CI yet, and the pinned crypto crates have not been checked against advisories in CI | medium | open | ADR-0006, `.github/workflows/check.yml` |
+| G-020 | S57: `cargo audit` and `cargo deny` were not in CI. Wired as the supply chain job | medium | fixed | `.github/workflows/check.yml`, `deny.toml` |
 
 ## Template
 

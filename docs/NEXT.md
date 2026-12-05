@@ -22,7 +22,8 @@ grows? If an item does neither this quarter, it waits.
 - [ ] **S53, the cold start.** Someone who was not at setup restores from the paper card. Also watch for G-049 (a restore waiting on a dead turn) and G-033 (typing eight words once a month).
 - [ ] **S49 to S52 with real people**, the lost-device and lost-words drills, run by someone who did not build them.
 - [ ] **The dogfood week** on devices we already own.
-- [ ] **Repoint `main`** (done with this merge) and set the `PERSONAL_DENYLIST` Actions secret, so CI can check names.
+- [ ] **Set the `PERSONAL_DENYLIST` Actions secret** (one pattern per line). CI fails until it is set.
+- [ ] **Add `PERSONAL_DENYLIST` to the cloud session environment**, if you accept the names living there, so cloud hooks catch names before a push.
 
 ## 2. Decisions that wait on the maintainers
 
@@ -38,7 +39,7 @@ In order of value to the farm:
 
 - [ ] **The chosen store's adapter** once Q3 is answered (BRIEF-03). Do the capability check at start (G-012).
 - [ ] **Browser tests in CI** (G-042). Add a job that installs `wasm-bindgen-cli` 0.2.130 and Chromium and runs `./scripts/web-test.sh`. The job in `.github/workflows/check.yml` has never run on GitHub.
-- [ ] **`cargo audit` and `cargo deny` in CI** (G-020, S57).
+- [x] **`cargo audit` and `cargo deny` in CI** (G-020, S57).
 - [ ] **Open time** (G-027, G-037). Opening replays every entry: about 17 s per 20,000 on a cheap phone. A trusted snapshot of state, checked by a checkpoint, would cut it. Do this before a farm has a year of history.
 - [ ] **Health for devices that only read** (G-031) and **unsent photos as a health risk** (G-044). Both make "your data is safe" more honest.
 - [ ] **Admin-set picture budget** (G-045) and **delete a photo** (G-047).
