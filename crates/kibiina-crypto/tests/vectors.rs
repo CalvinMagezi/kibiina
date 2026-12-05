@@ -450,6 +450,7 @@ fn all_vectors() -> Vec<(String, String)> {
 
     v.extend(membership_vectors());
     v.extend(suite_vectors());
+    v.push(pq_checkpoint_vector());
     v.push(recovery_vector());
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
@@ -1003,6 +1004,75 @@ fn suite_vectors() -> Vec<(String, String)> {
         ]),
     ));
     out
+}
+
+/// V028: the second, post-quantum signature of a checkpoint (spec 08, ADR-0019).
+fn pq_checkpoint_vector() -> (String, String) {
+    use kibiina_core::crypto::Hasher;
+    use kibiina_crypto::pq_sign;
+
+    const LABEL: &str = "circle/v0/checkpoint";
+    let suite = Suite::default();
+    let signing_seed = [0x28u8; 32];
+    let signer = Ed25519Signer::from_seed(signing_seed).device_id();
+    let (circle, moment_ms, count, root) =
+        ([0xC1u8; 32], 1_700_000_000_000u64, 42u64, [0x52u8; 32]);
+    let statement = suite.hasher.hash(
+        LABEL,
+        &[
+            b"statement",
+            &circle,
+            &moment_ms.to_be_bytes(),
+            &count.to_be_bytes(),
+            &root,
+        ],
+    );
+    let pq_suite = 1u64;
+    let message = suite.hasher.hash(
+        LABEL,
+        &[
+            b"pq-statement",
+            &statement,
+            &signer.0,
+            &pq_suite.to_be_bytes(),
+        ],
+    );
+    let public = pq_sign::public_from_signing_seed(&signing_seed);
+    let signature = pq_sign::sign(&signing_seed, &message, &TestEntropy::new(28)).unwrap();
+    assert!(pq_sign::verify(&public, &message, &signature));
+    let mut other = message;
+    other[0] ^= 1;
+    assert!(!pq_sign::verify(&public, &other, &signature));
+    vector(
+        "V028",
+        "The post-quantum signature of a checkpoint: ML-DSA-65 (FIPS 204) over H(checkpoint, pq-statement, statement, signer, suite), context string kibiina/v0/checkpoint. The key is made from H(circle/v0/checkpoint-pq-seed, signing seed). The signature uses a fixed hedge here, so the file is stable. A reader must accept it, and reject it for any changed message",
+        J::O(vec![
+            ("signing_seed_hex", hx(&signing_seed)),
+            ("circle_hex", hx(&circle)),
+            ("moment_ms", J::N(moment_ms)),
+            ("count", J::N(count)),
+            ("root_hex", hx(&root)),
+            ("pq_suite", J::N(pq_suite)),
+            ("context", s("kibiina/v0/checkpoint")),
+        ]),
+        J::O(vec![
+            ("signer_hex", hx(&signer.0)),
+            ("statement_hex", hx(&statement)),
+            ("pq_message_hex", hx(&message)),
+            (
+                "pq_seed_hex",
+                hx(&suite.hasher.hash(pq_sign::LABEL_SEED, &[&signing_seed])),
+            ),
+            ("pq_public_hex", hx(&public)),
+            (
+                "pq_fingerprint_hex",
+                hx(&suite.hasher.hash(LABEL, &[b"pq-key", &public])),
+            ),
+            ("pq_signature_hex", hx(&signature)),
+            ("verifies", s("true")),
+            ("verifies_changed_message", s("false")),
+        ]),
+    )
 }
 
 fn recovery_vector() -> (String, String) {

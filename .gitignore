@@ -21,3 +21,18 @@ dist/
 examples/ledger-pwa/src/config.ts
 /build/
 /packages/kibiina-web/pkg/
+
+# Downloads and build leftovers that must never be committed (the scan refuses them
+# anyway, and a pushed branch cannot be cleaned). `./scripts/preflight.sh` checks.
+__pycache__/
+*.pyc
+*.whl
+*.tar
+*.tgz
+*.egg-info/
+*.zip
+*.gz
+*.db
+*.sqlite
+*.sqlite3
+*.circle

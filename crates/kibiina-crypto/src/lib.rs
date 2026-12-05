@@ -11,6 +11,8 @@
 
 pub mod hybrid;
 pub mod mac;
+#[cfg(feature = "mldsa")]
+pub mod pq_sign;
 pub mod recovery;
 
 use chacha20poly1305::aead::{Aead as _, KeyInit, Payload};

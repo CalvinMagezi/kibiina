@@ -195,6 +195,7 @@ fn no_parser_panics_on_random_or_damaged_input() {
         root: [3; 32],
         signer: f.owner.id(),
         signature: vec![5; 64],
+        pq: None,
     };
     let cp_code = cp.to_code();
     let proof_seed = vec![0x82, 0x80, 0x80];
