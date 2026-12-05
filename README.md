@@ -53,6 +53,12 @@ database is a view rebuilt from it (`docs/adr/0008-log-is-truth-projection-is-a-
 Starting a session: `docs/HANDOVER.md`. The picture of the whole thing: `docs/map/implementation-map.html`. Plan: `docs/BUILD_PLAN.md`. Tests: `docs/TEST_PLAN.md`. Open decisions:
 `docs/OPEN_QUESTIONS.md`. Known gaps: `docs/GAPS.md`.
 
+## Install on a device
+
+The `kibiina` command is one file, built for Linux (also Termux on Android, and a
+Raspberry Pi) and macOS. How to install it, check it and share one download across
+a Wi-Fi when data is costly: `docs/INSTALL.md`.
+
 ## Try what exists
 
 ```sh
