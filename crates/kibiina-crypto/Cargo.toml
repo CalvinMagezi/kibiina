@@ -10,14 +10,14 @@ publish.workspace = true
 
 [dependencies]
 kibiina-core = { path = "../kibiina-core" }
-sha2 = { version = "=0.10.9", default-features = false }
+sha2 = { version = "=0.11.0", default-features = false }
 ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["std", "fast"] }
-chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc"] }
 getrandom = { version = "=0.2.17" }
 crypto_box = { version = "=0.9.1", default-features = false, features = ["seal", "alloc", "salsa20", "rand_core"] }
-rand_core = { version = "=0.6.4", default-features = false }
-argon2 = { version = "=0.5.3", default-features = false, features = ["alloc"] }
-hkdf = { version = "=0.12.4", default-features = false }
+rand_core = { version = "=0.10.1", default-features = false }
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc"] }
+hkdf = { version = "=0.13.0", default-features = false }
 kibiina-backup = { path = "../kibiina-backup" }
 
 # In a browser the operating system's random source is the Web Crypto API.
