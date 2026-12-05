@@ -33,7 +33,8 @@ time of writing (check the Pull requests tab, it moves fast):
 | 24 (merged) | post-quantum second signature on checkpoints | none |
 | 30 (merged) | setup and doctor, codes as files, `bootstrap.sh` | `setup`, `doctor` |
 | 39 (merged) | signed releases, the installer checks the signature | `install.sh --sums --sig` |
-| 20, 38 (open) | the hub, and its secure road with a key per device | `hub`, `link` |
+| 20 (merged) | the hub: one command to serve a circle, one line to link a device | `hub`, `link` |
+| 38 (open) | the hub's secure road and a key per device | none |
 | 27 (open) | trusted snapshot for fast open | `check` |
 | 29 (open) | Android guide `docs/ANDROID.md` | none |
 
@@ -196,6 +197,27 @@ paste the code, which also works.
 `docs/ADD_A_DEVICE.md` is the plain-words version of the request, invite and
 join steps. If a step here is hard to follow, say which one in the notes.
 
+### 5b. Over the Wi-Fi with the hub (optional, if `lab-run` says `has hub, link: yes, yes`)
+
+After the steps above, the circle lives in `~/.kibiina-lab/home` on each device. All three
+devices on the same Wi-Fi:
+
+```sh
+# M4: serves the circle and keeps its own copy fresh. Leave it running
+kibiina hub --lan --every 60 --home ~/.kibiina-lab/home      # prints a "kibiina link http://..." line
+
+# Intel Mac and A32, each: paste that line, then sync
+kibiina link http://<the line it printed> --home ~/.kibiina-lab/home
+kibiina sync --home ~/.kibiina-lab/home                      # says "This used about N KB of data"
+sh scripts/lab/lab-pair.sh write && kibiina sync --home ~/.kibiina-lab/home
+```
+
+Then `lab-pair.sh check` on all three: same fingerprint. Write down the KB each `sync`
+reports: it is the data cost, and the A32 measure for a person on paid data. Some
+Wi-Fi blocks devices from seeing each other (`docs/LAB.md`, L0-3): if the link
+fails, that is the result, with the router or hotspot named by type. `docs/HUB.md`
+has the rest. The hub does not encrypt the road yet (G-080), so use a network you trust.
+
 ### 6. Record the results
 
 Quick and from anywhere: open a new "Device report" issue on the repository
@@ -294,6 +316,4 @@ files show the change.
 
 Not covered here, and still waiting on a person: S53, the cold-start run by
 someone who was not at setup (`docs/LAB.md`), the iPad and Safari, the 14 day
-heartbeat (L0-4, L0-5), and the always-on hub on a real network. Once the hub
-pull request is in the build, `kibiina hub --lan` on the M4 and `kibiina link
-<the line it prints>` on the others is the next run (`docs/HUB.md`).
+heartbeat (L0-4, L0-5), and the always-on hub on a real network for days (G-081).
