@@ -37,7 +37,7 @@ kibiina sync
 
 **Who may use the hub.** The road is encrypted, and the hub talks only to
 devices the circle lists. The first device to link becomes the hub's owner, so
-link your own device first (or start the hub with `--owner <key>`). From then on
+link your own device first (or start the hub with `--owner <key>`, using the 64 hex digits `kibiina link` prints for the owner's device). From then on
 an admin device tells the hub who the circle has: every `kibiina sync`,
 `kibiina invite` and `kibiina remove` on an admin device sends the list when it
 changed. A new device can use the hub as soon as its admin has run `invite`. A
@@ -90,7 +90,7 @@ internet, put it behind a tunnel or a VPN you already trust.
 The client assumes the link will drop.
 
 - One connection serves a whole sync, so there is one handshake and not one per file. On the secure road the hello is one round trip and 150 bytes, and no proof header is sent with each request.
-- A listing that has not changed costs a 304 and a few hundred bytes. A sync with nothing new is about 3 KB over the wire in the tests.
+- A listing that has not changed costs a 304 and a few hundred bytes. A sync with nothing new is about 4 KB over the wire in the tests.
 - A download that breaks carries on from the byte it reached (`Range`).
 - An upload larger than 256 KiB goes in pieces. After a break the client asks how much arrived and sends the rest. A cut costs at most the piece in flight.
 - Every object has its SHA-256 on the way in and on the way out.
@@ -103,7 +103,7 @@ The client assumes the link will drop.
 endian length, and the first message of `Noise_IKpsk0_25519_ChaChaPoly_SHA256`.
 The prologue is `kibiina-hub-channel/1`. The pre-shared key is the secret from
 the link line. The responder's static key is the hub key from the link line, and
-yours is your agreement key. The hub answers with a two byte length and the
+yours is the X25519 key inside your agreement key (`crates/kibiina-crypto/src/hubkey.rs`). The hub answers with a two byte length and the
 second message, or closes the connection. After that each frame is a two byte
 length and a Noise transport message with the next counter, up to 65,535 bytes.
 Inside the frames is the HTTP below, with no `Authorization` header.

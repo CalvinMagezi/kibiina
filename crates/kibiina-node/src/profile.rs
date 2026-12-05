@@ -38,7 +38,18 @@ pub(crate) struct Device {
     pub(crate) signer: Ed25519Signer,
     pub(crate) seed: [u8; 32],
     pub(crate) secret: [u8; 32],
-    pub(crate) agreement: [u8; 32],
+    pub(crate) agreement: Vec<u8>,
+}
+
+/// Seal `plain` to a member's public agreement key, in the suite the key names.
+/// Fails if the key is not one we can seal to.
+pub(crate) fn seal_to(recipient: &[u8], plain: &[u8]) -> Result<Vec<u8>, Error> {
+    Suite::default()
+        .boxes
+        .seal_to(recipient, plain, &OsEntropy)
+        .ok_or(Error::BadEncoding(
+            "a member's agreement key is not one we can seal to",
+        ))
 }
 
 impl Device {
@@ -115,7 +126,7 @@ pub struct Created {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HubRoster {
     pub version: u64,
-    /// `(agreement public key, is an admin)`.
+    /// `(channel public key, is an admin)`.
     pub devices: Vec<([u8; 32], bool)>,
 }
 
@@ -399,7 +410,7 @@ impl Profile {
     pub fn join_request(&self) -> JoinRequest {
         JoinRequest {
             device: self.device_id(),
-            agreement: self.device.agreement,
+            agreement: self.device.agreement.clone(),
             label: self.label.clone(),
         }
     }
@@ -422,11 +433,11 @@ impl Profile {
         let sealed: Vec<(Epoch, Vec<u8>)> = self
             .keys
             .iter()
-            .map(|(e, k)| (*e, suite.boxes.seal_to(&req.agreement, k, &OsEntropy)))
-            .collect();
+            .map(|(e, k)| Ok((*e, seal_to(&req.agreement, k)?)))
+            .collect::<Result<_, Error>>()?;
         let add = Control::Add {
             device: req.device,
-            agreement: req.agreement,
+            agreement: req.agreement.clone(),
             role,
             label: req.label.clone(),
             allowed_kinds: kinds.to_vec(),
@@ -602,16 +613,18 @@ impl Profile {
             .collect())
     }
 
-    /// This device's agreement secret. The hub road uses it as the device's
-    /// key in the secure channel, so the key a hub sees is the key the circle
-    /// log lists for this device (ADR-0023). It stays on the device.
-    pub fn agreement_secret(&self) -> [u8; 32] {
-        self.device.secret
+    /// This device's key on the hub road: the X25519 secret inside its
+    /// agreement key, for the suite the circle records (ADR-0023). It stays on
+    /// the device.
+    pub fn channel_secret(&self) -> [u8; 32] {
+        let suite = self.device.agreement.first().copied().unwrap_or(0);
+        kibiina_crypto::hubkey::secret_for_suite(&self.device.secret, suite)
+            .unwrap_or(self.device.secret)
     }
 
-    /// The public half, as recorded in the circle log.
-    pub fn agreement_public(&self) -> [u8; 32] {
-        self.device.agreement
+    /// The public half, which is the key inside the one the circle log lists.
+    pub fn channel_public(&self) -> [u8; 32] {
+        kibiina_crypto::hubkey::public_of(&self.channel_secret())
     }
 
     /// Who a hub should talk to, worked out from the control log: every member
@@ -626,7 +639,10 @@ impl Profile {
             .members
             .values()
             .filter(|m| !m.is_removed())
-            .map(|m| (m.agreement, !m.recovery && m.current_role() == Role::Admin))
+            .filter_map(|m| {
+                let key = kibiina_crypto::hubkey::public_in_agreement(&m.agreement)?;
+                Some((key, !m.recovery && m.current_role() == Role::Admin))
+            })
             .collect();
         Ok(HubRoster {
             version: state.status.len() as u64,

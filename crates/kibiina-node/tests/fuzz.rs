@@ -23,6 +23,11 @@ use kibiina_sync::{
 };
 use kibiina_testkit::{TestEntropy, epoch_key, fixture};
 
+/// A well-formed suite 1 key made of one repeated byte. Not a real key.
+fn key(b: u8) -> Vec<u8> {
+    [&[1u8][..], &[b; 32]].concat()
+}
+
 fn iters() -> u64 {
     std::env::var("KIBIINA_FUZZ_ITERS")
         .ok()
@@ -85,14 +90,14 @@ fn no_parser_panics_on_random_or_damaged_input() {
     let controls = [
         Control::Create {
             tag: "farm".into(),
-            creator_agreement: [1; 32],
+            creator_agreement: key(1),
             recovery: d(2),
-            recovery_agreement: [3; 32],
+            recovery_agreement: key(3),
             sealed_keys: vec![(d(4), vec![9; 8])],
         },
         Control::Add {
             device: d(5),
-            agreement: [6; 32],
+            agreement: key(6),
             role: Role::Contributor,
             label: "phone".into(),
             allowed_kinds: vec!["farm.old".into()],
@@ -171,7 +176,7 @@ fn no_parser_panics_on_random_or_damaged_input() {
     let bundle = encode_bundle(&vec![(seg_name_text.clone(), sealed.clone())]);
     let req = JoinRequest {
         device: d(1),
-        agreement: [2; 32],
+        agreement: key(2),
         label: "farm iPad".into(),
     }
     .to_code(&suite.hasher);
@@ -190,6 +195,7 @@ fn no_parser_panics_on_random_or_damaged_input() {
         root: [3; 32],
         signer: f.owner.id(),
         signature: vec![5; 64],
+        pq: None,
     };
     let cp_code = cp.to_code();
     let proof_seed = vec![0x82, 0x80, 0x80];

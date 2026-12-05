@@ -2,7 +2,7 @@
   "id": "V007",
   "purpose": "Hybrid clock steps: normal, equal wall time, backward wall time, a near stamp, a stamp over 24 hours ahead",
   "note": "Keys and secrets in this file are throwaway test values.",
-  "format_version": 0,
+  "format_version": 1,
   "inputs": {
     "steps": [
       {

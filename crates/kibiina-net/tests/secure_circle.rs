@@ -49,11 +49,11 @@ fn the_roster_follows_the_circle_and_a_removed_device_is_cut_off() {
     // uses the weak setting and says so.
     owner.use_argon_for_tests(kibiina_crypto::recovery::TEST_ONLY_WEAK);
     let words = owner.init("farm").unwrap().words.join(" ");
-    let owner_store = s.client(h.addr(), owner.agreement_secret());
+    let owner_store = s.client(h.addr(), owner.channel_secret());
     owner.add("farm.note", "bought feed").unwrap();
     owner.sync_with(&owner_store).unwrap();
     assert_eq!(
-        s.roster.level(&owner.agreement_public()),
+        s.roster.level(&owner.channel_public()),
         Some(Level::Admin),
         "the first device through owns the hub"
     );
@@ -66,7 +66,7 @@ fn the_roster_follows_the_circle_and_a_removed_device_is_cut_off() {
         .invite(&phone.join_request_code(), Role::Writer, &[])
         .unwrap();
     phone.join(&invite, None).unwrap();
-    let phone_store = s.client(h.addr(), phone.agreement_secret());
+    let phone_store = s.client(h.addr(), phone.channel_secret());
     assert!(phone.sync_with(&phone_store).is_err());
     owner.sync_with(&owner_store).unwrap();
     assert!(push_roster(&owner, &owner_store));
@@ -83,11 +83,11 @@ fn the_roster_follows_the_circle_and_a_removed_device_is_cut_off() {
     owner.remove(&phone_id[..12]).unwrap();
     owner.sync_with(&owner_store).unwrap();
     assert!(push_roster(&owner, &owner_store));
-    assert_eq!(s.roster.level(&phone.agreement_public()), None);
+    assert_eq!(s.roster.level(&phone.channel_public()), None);
     let err = phone.sync_with(&phone_store).unwrap_err().to_string();
     assert!(err.contains("no longer has this device"), "{err}");
     // And a fresh connection from the same device is not answered either.
-    let again = s.client(h.addr(), phone.agreement_secret());
+    let again = s.client(h.addr(), phone.channel_secret());
     assert!(again.list("x/").is_err());
 
     // The owner still works, and a blank device holding only the eight words
@@ -135,7 +135,7 @@ fn a_hub_run_as_a_member_sets_its_own_roster_from_its_own_log() {
                 .collect(),
         )
         .unwrap();
-    let c = s.client(h.addr(), owner.agreement_secret());
+    let c = s.client(h.addr(), owner.channel_secret());
     owner.add("farm.note", "hello").unwrap();
     owner.sync_with(&c).unwrap();
     // The recovery member is listed as a member, not an admin.

@@ -28,7 +28,7 @@ pub struct HubOpts {
     /// Also serve the old shared-token road, which is not encrypted. Always on
     /// when the hub listens on this device only.
     pub plain: bool,
-    /// The agreement key (64 hex digits) of the device that owns this hub. With
+    /// The hub key (64 hex digits, printed by `kibiina link`) of the device that owns this hub. With
     /// none, the first device to link becomes the owner.
     pub owner: Option<String>,
 }
@@ -173,8 +173,9 @@ pub fn serve(
     // A blind hub belongs to the first device through, unless told whose it is.
     let member = every.is_some();
     if let Some(o) = &o.owner {
-        let key = kibiina_core::hex::decode_array::<32>(o)
-            .map_err(|_| "--owner needs the 64 hex digits of a device's agreement key")?;
+        let key = kibiina_core::hex::decode_array::<32>(o).map_err(
+            |_| "--owner needs the 64 hex digits `kibiina link` printed on the owner's device",
+        )?;
         roster.claim(key).map_err(|e| e.to_string())?;
     }
     let dir = store_dir(home, o);
@@ -369,7 +370,7 @@ pub fn push_roster(p: &Profile, home: &Path) -> Option<String> {
     let url = HubUrl::parse(addr).ok()?;
     let hub_public = url.hub_public?;
     let r = p.hub_roster().ok()?;
-    let me = p.agreement_public();
+    let me = p.channel_public();
     if !r.devices.iter().any(|(k, admin)| *admin && *k == me) {
         return None;
     }
@@ -383,7 +384,7 @@ pub fn push_roster(p: &Profile, home: &Path) -> Option<String> {
     let client = HttpStore::secure(
         url,
         Link {
-            device_secret: p.agreement_secret(),
+            device_secret: p.channel_secret(),
             hub_public,
             psk,
         },
@@ -421,7 +422,7 @@ pub struct Road {
 pub fn roads(p: &Profile, home: &Path) -> Result<Vec<Road>, String> {
     let mut out = Vec::new();
     if let Some(addr) = p.hub() {
-        out.push(hub_road(addr, home, &p.agreement_secret())?);
+        out.push(hub_road(addr, home, &p.channel_secret())?);
     }
     if let Some(f) = p.folder() {
         out.push(Road {

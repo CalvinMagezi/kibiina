@@ -21,17 +21,14 @@
 //! * `25519`, `ChaChaPoly`, `SHA256`: the same primitives the rest of the
 //!   command already carries. No AES, so no hardware dependence on cheap phones.
 //!
-//! The Diffie-Hellman key of a device is its agreement key, the one the circle
-//! log already records for it. That ties the road to circle membership
-//! (ADR-0023 point 3).
+//! The Diffie-Hellman key of a device is the X25519 key inside its agreement
+//! key, the one the circle log already records for it (`crate::hubkey`). That
+//! ties the road to circle membership (ADR-0023 point 3).
 
 use std::fmt;
 use std::sync::Arc;
 
-use kibiina_core::crypto::KeyAgreement;
 use snow::{Builder, HandshakeState, StatelessTransportState};
-
-use crate::SealedBoxes;
 
 pub const PATTERN: &str = "Noise_IKpsk0_25519_ChaChaPoly_SHA256";
 const PROLOGUE: &[u8] = b"kibiina-hub-channel/1";
@@ -58,10 +55,7 @@ impl fmt::Display for ChannelError {
 
 impl std::error::Error for ChannelError {}
 
-/// The public half of a device's agreement secret.
-pub fn public_of(secret: &[u8; 32]) -> [u8; 32] {
-    SealedBoxes.agreement_public(secret)
-}
+pub use crate::hubkey::public_of;
 
 fn builder<'a>(secret: &'a [u8; 32], psk: &'a [u8; 32]) -> Builder<'a> {
     Builder::new(PATTERN.parse().expect("the pattern name is valid"))
@@ -319,13 +313,5 @@ mod tests {
         assert_eq!(f.len(), 65_535);
         assert_eq!(hr.open(&f).unwrap(), big);
         assert!(ds.seal(&vec![0u8; MAX_PLAIN + 1]).is_err());
-    }
-
-    #[test]
-    fn the_public_key_matches_the_one_the_circle_records() {
-        // `public_of` is the circle's own agreement key derivation, so the key
-        // a hub sees is the one the membership log lists for that device.
-        let secret = [3u8; 32];
-        assert_eq!(public_of(&secret), SealedBoxes.agreement_public(&secret));
     }
 }

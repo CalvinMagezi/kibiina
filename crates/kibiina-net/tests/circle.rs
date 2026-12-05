@@ -71,7 +71,7 @@ fn two_devices_converge_through_a_hub_and_the_hub_holds_only_ciphertext() {
     let after = phone_store.stats().snapshot();
     let cost = (after.sent - before.sent) + (after.received - before.received);
     assert!(
-        cost < 4000,
+        cost < 6000,
         "an idle sync cost {cost} bytes in {} requests",
         after.requests - before.requests
     );

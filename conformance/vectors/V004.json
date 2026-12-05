@@ -2,14 +2,14 @@
   "id": "V004",
   "purpose": "Signature over an entry id with a throwaway key",
   "note": "Keys and secrets in this file are throwaway test values.",
-  "format_version": 0,
+  "format_version": 1,
   "inputs": {
     "seed_hex": "0101010101010101010101010101010101010101010101010101010101010101",
-    "id_hex": "ee532118cc77f2ee944a539e677db8fc0c7160bc7a308829631e9d52ee7193b4"
+    "id_hex": "97866f3f0cf4d4496e1aed9abfc449b51c85973352f7b9b28e7b3a4f180ebe7f"
   },
   "expected": {
     "device_id_hex": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
-    "message_hex": "636972636c652f76302f6865616465722d736967ee532118cc77f2ee944a539e677db8fc0c7160bc7a308829631e9d52ee7193b4",
-    "signature_hex": "249f352f04d09c8ff1ab41ddff3790b84123fd052a3fc8c2355233b8b9b118240b7079d3f7181e143acceaff0e39448de9a16ec283a68526effee5953e93ba0f"
+    "message_hex": "636972636c652f76302f6865616465722d73696797866f3f0cf4d4496e1aed9abfc449b51c85973352f7b9b28e7b3a4f180ebe7f",
+    "signature_hex": "9de1d92862db0039472c2a38cab28938ee1eda2594f4ca12136802b25ab209b8d005bd1e91b70bc7950370a9c2ae3919fbc0910ce18c7729c2af50012559b207"
   }
 }

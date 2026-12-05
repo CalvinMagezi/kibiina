@@ -57,6 +57,12 @@ def head(major, val):
 
 def uint(v): return head(0, v)
 def bstr(b): return head(2, len(b)) + b
+FORMAT_VERSION = 1   # 0 had no suite ids (ADR-0019) and is not read
+SUITE_X25519 = 1
+SUITE_HYBRID = 2
+PUBLIC_LEN = {SUITE_X25519: 33, SUITE_HYBRID: 1217}   # an agreement key on the wire, suite byte included
+
+
 def tstr(t): u = t.encode(); return head(3, len(u)) + u
 NULL = b"\xf6"
 
@@ -66,7 +72,7 @@ def opt(b): return NULL if b is None else bstr(b)
 
 def encode_header(h):
     out = head(4, 11)
-    out += uint(0)
+    out += uint(FORMAT_VERSION)
     out += bstr(h["circle"])
     out += bstr(h["author"])
     out += uint(h["seq"])
@@ -143,7 +149,7 @@ def read_header(r):
     m, n = r.head()
     if m != 4 or n != 11:
         raise Reject("BadEncoding", 1)
-    if r.uint() != 0:
+    if r.uint() != FORMAT_VERSION:
         raise Reject("UnknownVersion", 1)
     h = {}
     h["circle"] = r.bstr(32)
@@ -373,14 +379,79 @@ def run(v):
         assert seed.hex() == x["signing_seed_hex"] and agree.hex() == x["agreement_secret_hex"]
         sk = Ed25519PrivateKey.from_private_bytes(seed)
         assert sk.public_key().public_bytes_raw().hex() == x["device_id_hex"]
-        # The agreement public key is X25519 of the secret.
+        # The agreement public key is X-Wing (suite 2): the ML-KEM-768 key, then X25519.
+        # This reader has no ML-KEM, so it checks the X25519 half, the suite byte, the
+        # length and the tag. The ML-KEM half is checked by V027 (the draft's vectors).
         from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
-        pub = X25519PrivateKey.from_private_bytes(agree).public_key().public_bytes_raw()
-        assert pub.hex() == x["agreement_public_hex"]
+        pub = bytes.fromhex(x["agreement_public_hex"])
+        assert pub[0] == SUITE_HYBRID and len(pub) == PUBLIC_LEN[SUITE_HYBRID]
+        sk_x = hashlib.shake_256(agree).digest(96)[64:]
+        assert X25519PrivateKey.from_private_bytes(sk_x).public_key().public_bytes_raw() == pub[-32:]
         assert H("circle/v0/recovery-locate", pub)[:16].hex() == x["recovery_tag"]
+        return "partly checked: derivation, X25519 half and tag; the ML-KEM half is Rust only"
     elif vid == "V021":
         got = [encode_control(p).hex() for p in i["payloads"]]
         assert got == x["payload_hex"]
+    elif vid == "V025":
+        for case, verdict in zip(i["cases"], x["verdicts"]):
+            r = Rd(bytes.fromhex(case["payload_hex"]))
+            assert r.head() == (4, 3)
+            r.bstr(32)
+            try:
+                wire = r.bstr(maxlen=PUBLIC_LEN[SUITE_HYBRID])
+                if not wire:
+                    raise Reject("BadEncoding", 1)
+                if wire[0] not in PUBLIC_LEN:
+                    raise Reject("UnknownSuite", 1)
+                if len(wire) != PUBLIC_LEN[wire[0]]:
+                    raise Reject("BadEncoding", 1)
+                r.uint()
+                got = "accepted"
+            except Reject as rej:
+                got = rej.name
+            assert got == verdict, (case["why"], got)
+    elif vid == "V026":
+        # The boxes are X25519 + XSalsa20-Poly1305 and X-Wing + XChaCha20-Poly1305,
+        # which this reader cannot open. It checks the suite byte and the length.
+        n = len(bytes.fromhex(x["plaintext_hex"]))
+        want = {SUITE_X25519: 1 + 32 + 16 + n, SUITE_HYBRID: 1 + 1088 + 32 + 24 + n + 16}
+        for box, ex in zip(i["boxes"], x["boxes"]):
+            sealed = bytes.fromhex(box["sealed_hex"])
+            assert sealed[0] == box["suite"] == ex["suite"]
+            assert len(sealed) == ex["sealed_len"] == want[box["suite"]]
+            assert len(bytes.fromhex(box["agreement_public_hex"])) == PUBLIC_LEN[box["suite"]]
+            assert bytes.fromhex(box["sealed_unknown_suite_hex"])[0] not in PUBLIC_LEN
+        return "partly checked: suite byte and lengths; opening is Rust only"
+    elif vid == "V028":
+        # Recomputes every hash. ML-DSA itself is not in the standard library, so the
+        # signature is checked for size only, and verified by the Rust code.
+        seed = bytes.fromhex(i["signing_seed_hex"])
+        circle, root = bytes.fromhex(i["circle_hex"]), bytes.fromhex(i["root_hex"])
+        be = lambda n: n.to_bytes(8, "big")
+        statement = H("circle/v0/checkpoint", b"statement", circle, be(i["moment_ms"]), be(i["count"]), root)
+        assert statement.hex() == x["statement_hex"]
+        signer = bytes.fromhex(x["signer_hex"])
+        if HAVE_ED:
+            assert Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes_raw() == signer
+        msg = H("circle/v0/checkpoint", b"pq-statement", statement, signer, be(i["pq_suite"]))
+        assert msg.hex() == x["pq_message_hex"]
+        assert H("circle/v0/checkpoint-pq-seed", seed).hex() == x["pq_seed_hex"]
+        public, sig = bytes.fromhex(x["pq_public_hex"]), bytes.fromhex(x["pq_signature_hex"])
+        assert len(public) == 1952 and len(sig) == 3309
+        assert H("circle/v0/checkpoint", b"pq-key", public).hex() == x["pq_fingerprint_hex"]
+        return "partly checked: every hash and the sizes; the ML-DSA signature is checked by Rust only"
+    elif vid == "V027":
+        # The draft's own vectors. Checks what the standard library and X25519 allow:
+        # the SHAKE256 expansion's X25519 half, the ephemeral X25519 half of the ciphertext, sizes.
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        pk = lambda b: X25519PrivateKey.from_private_bytes(b).public_key().public_bytes_raw()
+        for inp, ex in zip(i["cases"], x["cases"]):
+            seed, eseed = bytes.fromhex(inp["seed_hex"]), bytes.fromhex(inp["eseed_hex"])
+            public, ct = bytes.fromhex(ex["public_key_hex"]), bytes.fromhex(ex["ciphertext_hex"])
+            assert len(public) == 1216 and len(ct) == 1120 and len(bytes.fromhex(ex["shared_secret_hex"])) == 32
+            assert pk(hashlib.shake_256(seed).digest(96)[64:]) == public[-32:]
+            assert pk(eseed[32:64]) == ct[-32:]
+        return "partly checked: X25519 halves and sizes; ML-KEM and the combiner are Rust only"
     elif vid == "V022":
         assert H("circle/v0/circle-id", bytes.fromhex(i["genesis_id_hex"])).hex() == x["circle_id_hex"]
     elif vid == "V023":

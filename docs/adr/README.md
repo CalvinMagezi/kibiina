@@ -24,7 +24,7 @@ says it supersedes the old one.
 | 0016 | Photos of records: sealed on the device first, sent in the background | accepted |
 | 0017 | Restore takes a numbered turn, and lost words can be replaced | accepted |
 | 0018 | One explainer page, kept inside the repository | accepted, amends 0011 point 6 |
-| 0019 | Post-quantum: a suite id now, a hybrid key wrap, signed checkpoints that last | proposed |
+| 0019 | Post-quantum: a suite id now, a hybrid key wrap, signed checkpoints that last | points 1 and 2 accepted and built, point 3 proposed |
 | 0020 | The explainer page may carry its own pictures and video | accepted, amends 0018 |
 | 0021 | The hub: a blind store over HTTP, in the command, with proofs and no TLS stack | proposed |
 | 0023 | The hub's secure road: an encrypted channel, and a key for each device that follows the circle | proposed, amends 0021 |

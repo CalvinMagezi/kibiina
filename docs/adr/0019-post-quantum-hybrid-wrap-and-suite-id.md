@@ -1,8 +1,11 @@
 # ADR-0019: Post-quantum: a suite id now, a hybrid key wrap, and signed checkpoints that last
 
-Status: **proposed**, 2026-12-05. Needs the maintainer's yes, because it changes
-the wire format (spec 01, 02, 06). Nothing here is built. Written after reading
-the specs and the code that seals keys (`kibiina-crypto`, `kibiina-node::recover`).
+Status: **points 1, 2 and 3 built (2026-12-05).**
+The maintainer said yes to the suite id, and said a request code that travels as
+a file or a QR is acceptable (answers to the two questions at the end). Point 2
+(the hybrid wrap) was built next, on `libcrux-ml-kem` as the maintainer chose,
+and point 3 (signed checkpoints) after it. Both are described at the end. Written after reading the specs and the code that seals keys
+(`kibiina-crypto`, `kibiina-node::recover`).
 Where it differs from G-054 (explainer page) or G-059 (lab branch), this is the
 more exact reading, and those rows should point here.
 
@@ -82,3 +85,77 @@ costs a byte now buys the right to change the wrap later.
 
 1. Yes to point 1 now, and a yes or a hold on points 2 and 3?
 2. Is a request code that must be a file or a QR acceptable for staff on cheap phones? (Q25 says personal phones and some shared tablets.)
+
+## Answers and what was built (2026-12-05)
+
+1. Yes to point 1 now. Points 2 and 3 stay proposed and go in their own pull requests.
+2. A request code that must travel as a file or a QR is acceptable.
+
+Point 1 as built (format version 1):
+
+- `kibiina-core::suite`: suite 1 is the X25519 sealed box. An agreement key is 33 bytes on the wire (suite byte, key). Internal types stay 32 bytes.
+- The control payloads `circle.create`, `member.add` and `recovery.replace`, and the request code, carry the 33 byte form. An unknown suite, or the old bare 32 byte key, cannot be decoded (`UnknownSuite`, `BadEncoding`).
+- `SealedBoxes::seal_to` puts the suite byte first and `open_sealed` refuses any other. That covers `member.add`, `epoch.rotate`, the invite code and the recovery pointer with one change.
+- The header's `v` is now 1. Format 0 had no suite ids. It is **not read** (ADR-0007, point 4 exception: no data that matters exists, so a reader for it would carry weight for nobody). Its vectors are not kept as files: they stay in git history as they were at commit `477768a`, never edited. (A frozen copy in the tree would need a new path in the secret-scan allowlist, which a pull request may not change for itself. Add one if a later bump wants frozen copies beside the new set.) A circle made on an earlier build must be made again.
+- The domain labels keep `v0`. It names the protocol family, not the format version (spec 01).
+- The invite code and the checkpoint code were not given their own suite byte. The invite holds sealed boxes, which carry one. The checkpoint code (spec 08) changes with point 3, when its signature scheme changes.
+- Vectors V025 (unknown suite, bare key) and V026 (sealed box suite byte) are new. The second reader checks V025 fully and V026 up to the box itself.
+
+## Measurement for point 2: ML-KEM-768 in WebAssembly (2026-12-05)
+
+A throwaway crate outside the workspace, built with the same `wasm` profile as
+the browser build (size-optimised, LTO, panic abort), three functions each:
+key generation from a 64 byte seed, encapsulate, decapsulate. Timed in Node 22
+on a server core (Xeon, 2.1 GHz), 200 runs each. The cost is the whole module,
+which includes a little glue and the SHA-3 code that the real build would share
+with nothing else, so treat the sizes as an upper bound.
+
+| Library | Module, raw | Gzip level 9 | Keygen | Encapsulate | Decapsulate |
+|---------|-------------|--------------|--------|-------------|-------------|
+| RustCrypto `ml-kem` 0.3.4 | 42,468 bytes | 17,840 bytes | 0.34 ms | 0.40 ms | 0.98 ms |
+| `libcrux-ml-kem` 0.0.12 (portable) | 87,787 bytes | 26,415 bytes | 0.32 ms | 0.34 ms | 0.68 ms |
+
+Against the browser build (514,610 bytes, 202,008 gzipped): +8% raw and +9%
+gzipped for `ml-kem`, +17% raw and +13% gzipped for `libcrux`. A 4x slower
+phone is still about 4 ms per decapsulation, so time is not the cost. Size is
+the cost, and it is small next to the 515 KB already sent once and then cached.
+
+Both libraries produce **identical bytes** from the same seed and the same
+message (public key 1,184 bytes, ciphertext 1,088 bytes), and each opens the
+other's ciphertext. So a circle does not depend on the library, and we can
+change the choice later without a format change.
+
+What decides the choice is review state, not size. The `ml-kem` README says
+plainly that it "has never been independently audited". Hard rule 1 and
+ADR-0006 want audited implementations. `libcrux-ml-kem` is formally verified
+by its authors and used by others for this purpose, but I did not read its
+audit reports, so that must be checked before it is adopted. The recommendation
+for the hybrid wrap pull request is `libcrux-ml-kem`, for +45 KB, unless the
+review check says otherwise. The seed API (`from_seed`, 64 bytes) exists in both,
+which is what lets the recovery member's ML-KEM key come from the eight words.
+Not measured: a real cheap phone, and the request code as a QR on the iPad
+(Lab 0).
+
+## The hybrid wrap as built (2026-12-05)
+
+Point 2 is suite 2 in the format. Spec 01 has the byte layouts, ADR-0006 the crates.
+
+- **X-Wing, not a design of ours.** X25519 and ML-KEM-768 joined by SHA3-256, as in draft-connolly-cfrg-xwing-kem. The draft's three test vectors pass byte for byte (V027, `crates/kibiina-crypto/tests/xwing.rs`), so we agree with other implementations of the standard. Our only addition is framing: the box key is `H("circle/v0/wrap-key", ss)` and the box is XChaCha20-Poly1305 with the suite byte and both ciphertexts as associated data.
+- **One secret, two suites.** The 32 byte agreement secret is the X-Wing secret key, so nothing about key storage changes (`profile.rs`, IndexedDB and the recovery derivation all still hold 32 bytes). The public key is what grows, to 1,217 bytes.
+- **The recovery key comes from the words.** The recovery agreement secret is already derived from the eight words (ADR-0014), so its ML-KEM key is too. Any device can still write a pointer, and only the words open it.
+- **New devices make suite 2.** Suite 1 is still read and written, so a circle can hold both. A box is sealed under the suite of the member it is for.
+- **What this closes.** Cases 1 to 3 of the table above: the `epoch.rotate` boxes that a removed member or a stolen device can read, the recovery pointer, and recorded invite codes now need both a quantum computer and a break of ML-KEM. For a circle made of suite 2 devices, that is every box. A circle with a suite 1 member is only as strong as that member's boxes. **There is no migration button yet** (G-071): moving a suite 1 member to suite 2 means removing and re-adding the device. Case 4 (forged signatures) is point 3, not done.
+- **Cost, measured.** Browser build (WebAssembly, `--profile wasm`): from 533,652 to 640,278 bytes (+106,626, +20%), gzipped from 208,438 to 235,096 (+26,658, +13%). Per member, a sealed epoch key grows from 81 to 1,193 bytes, and a public key from 33 to 1,217. The genesis entry, written once, is about 5 KB larger. The per-entry overhead in a segment is unchanged (132 bytes added to a 100 byte payload, S47). Time is under 1 ms per operation on a server core (see above).
+- **The request code is long.** About 2,400 characters. `kibiina request --out file` writes it to a file and `invite @file` and `join @file` read one, so it travels as an attachment. A QR code is not built, and neither a file nor a QR has been tried on a cheap phone or the iPad (G-072, Lab 0).
+- **Review state.** `libcrux-ml-kem` is formally verified by its authors and the X-Wing vectors pass. A person must still read its audit reports before any release that uses it (G-070).
+
+## Signed checkpoints as built (2026-12-05)
+
+Point 3 is in spec 08. What differs from the proposal above:
+
+- **ML-DSA-65, not 44.** The ADR sized ML-DSA-44 (2,420 byte signature). 65 is category 3, the same level as ML-KEM-768 in the wrap, and the extra 900 bytes cost nothing for something made once a week. It is `libcrux-ml-dsa`, the same vendor as `libcrux-ml-kem`, so the one audit review (G-070) covers both. Public key 1,952 bytes, signature 3,309. RustCrypto's `ml-dsa` agrees with it in a test (dev dependency only, not audited, never shipped).
+- **No new secret.** The ML-DSA key is made from a labelled hash of the device's signing seed, so nothing changes in key storage or in a restore.
+- **A pin is needed.** The proposal said a second signature "cannot be moved once signed". That holds for a partner who already holds the checkpoint. For a partner who meets the circle later, a forger could bring a checkpoint under a key of their own. So the partner keeps the fingerprint of the first key and checks later checkpoints against it (`kibiina verify --pin`). This is trust on first use, with the strength of the first meeting. Where a stronger anchor exists (a printed card, a published root) it can carry the fingerprint.
+- **Optional in the browser build.** ML-DSA adds about 167 KB to a standalone WebAssembly module, and the saving from shared code is not enough to justify that for a signature the browser seldom makes. The `pq-checkpoint` feature of `kibiina-node` (default on for the command line) turns it on. Browser checkpoints carry no second signature, and a browser that is handed one reports `unchecked`, never good. Turn it on when a browser consumer needs durable checkpoints (G-073).
+- **Cost.** A checkpoint code is about 10,500 characters instead of about 350, and travels as a file. Signing takes under 3 ms and checking about 1 ms on a server core (Node, WebAssembly, ML-DSA-65). Nothing changes for entries.
+- **What this does not fix.** Entry signatures stay Ed25519: forging a device's entries after a quantum computer exists is still possible, but it can no longer be passed off to a partner who holds a pinned checkpoint, because the history they hold would not match. That is the claim this closes (G-063). It does not protect a partner with no pin.
