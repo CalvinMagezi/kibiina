@@ -39,6 +39,11 @@ fn s(target: &'static str, name: &str, bytes: Vec<u8>) -> Sample {
     }
 }
 
+/// A device's public agreement key in the newest suite, as the format carries it.
+fn agreement(n: u8) -> Vec<u8> {
+    kibiina_testkit::Dev::new(n).agreement
+}
+
 fn did(n: u8) -> DeviceId {
     DeviceId([n; 32])
 }
@@ -50,9 +55,9 @@ fn controls() -> Vec<(&'static str, Vec<u8>)> {
             0u8,
             Control::Create {
                 tag: "farm".into(),
-                creator_agreement: [1; 32],
+                creator_agreement: agreement(1),
                 recovery: did(2),
-                recovery_agreement: [3; 32],
+                recovery_agreement: agreement(3),
                 sealed_keys: vec![(did(4), vec![9; 8])],
             },
         ),
@@ -60,7 +65,7 @@ fn controls() -> Vec<(&'static str, Vec<u8>)> {
             1,
             Control::Add {
                 device: did(5),
-                agreement: [6; 32],
+                agreement: agreement(6),
                 role: Role::Contributor,
                 label: "phone".into(),
                 allowed_kinds: vec!["farm.old".into()],
@@ -109,7 +114,7 @@ fn controls() -> Vec<(&'static str, Vec<u8>)> {
             7,
             Control::RecoveryReplace {
                 device: did(8),
-                agreement: [9; 32],
+                agreement: agreement(9),
                 pin: 4,
             },
         ),
@@ -243,7 +248,7 @@ pub fn samples() -> Vec<Sample> {
 
     let req = JoinRequest {
         device: did(1),
-        agreement: [2; 32],
+        agreement: agreement(2),
         label: "farm iPad".into(),
     };
     let inv = Invite {
@@ -258,11 +263,26 @@ pub fn samples() -> Vec<Sample> {
         root: [3; 32],
         signer: f.owner.id(),
         signature: vec![5; 64],
+        pq: None,
+    };
+    // The same with a second signature of the right sizes and nothing true in it.
+    let cp_pq = Checkpoint {
+        pq: Some(kibiina_node::checkpoint::PqSignature {
+            suite: 1,
+            public: vec![0x11; 1952],
+            signature: vec![0x22; 3309],
+        }),
+        ..cp.clone()
     };
     let h = &suite.hasher;
     out.push(s("request_text", "code", req.to_code(h).into_bytes()));
     out.push(s("invite_text", "code", inv.to_code(h).into_bytes()));
     out.push(s("checkpoint_text", "code", cp.to_code().into_bytes()));
+    out.push(s(
+        "checkpoint_text",
+        "code-pq",
+        cp_pq.to_code().into_bytes(),
+    ));
     out.push(s("base32", "code", req.to_code(h).into_bytes()));
     // The bodies, without the wrapping the fuzzer cannot get right by chance.
     let body = |kind: &str, code: &str| {
@@ -274,10 +294,12 @@ pub fn samples() -> Vec<Sample> {
     let rb = body("req", &req.to_code(h));
     let ib = body("inv", &inv.to_code(h));
     let cb = body("chk", &cp.to_code());
+    let cb_pq = body("chk", &cp_pq.to_code());
     assert_eq!(wrapped("req", &rb), req.to_code(h));
     out.push(s("request_body", "request", rb));
     out.push(s("invite_body", "invite", ib));
     out.push(s("checkpoint_body", "checkpoint", cb));
+    out.push(s("checkpoint_body", "checkpoint-pq", cb_pq));
 
     out.push(s("proof", "one-author-two-newer", proof_bytes()));
     out.push(s("proof", "no-authors", vec![0x82, 0x80, 0x80]));

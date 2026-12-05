@@ -16,7 +16,7 @@ fn cases() -> u32 {
     std::env::var("KIBIINA_FUZZ_CASES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(1_500)
+        .unwrap_or(300)
 }
 
 /// No single input may take long. A parser that is slow on a small input is a

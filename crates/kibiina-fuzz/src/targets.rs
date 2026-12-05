@@ -270,6 +270,7 @@ pub fn checkpoint_body(data: &[u8]) {
     if let Ok(c) = Checkpoint::from_code(&wrapped("chk", data)) {
         assert_eq!(c.to_code(), wrapped("chk", data));
         let _ = c.signature_ok();
+        let _ = c.durable();
     }
 }
 
@@ -303,6 +304,7 @@ pub fn proof_verdict(
         root,
         signer: signer.device_id(),
         signature,
+        pq: None,
     };
     let verdict = verify(&cp, data);
     // And the same proof against a checkpoint that does not match it.
@@ -314,11 +316,15 @@ pub fn proof_verdict(
 pub fn pointer(data: &[u8]) {
     let suite = Suite::default();
     let secret = [7u8; 32];
-    let public = suite.boxes.agreement_public(&secret);
-    let sealed = suite
-        .boxes
-        .seal_to(&public, data, &TestEntropy::new(data.len() as u64 + 1));
-    let _ = kibiina_sync::fuzzing::open_pointer(&suite.boxes, &secret, &sealed);
+    // Both suites: the first byte of a key names the suite.
+    for n in [1u8, 2] {
+        if let Some(public) = suite.boxes.agreement_public_in(&secret, n) {
+            let entropy = TestEntropy::new(data.len() as u64 + 1);
+            if let Some(sealed) = suite.boxes.seal_to(&public, data, &entropy) {
+                let _ = kibiina_sync::fuzzing::open_pointer(&suite.boxes, &secret, &sealed);
+            }
+        }
+    }
     // And the raw bytes, which are almost never a box.
     let _ = kibiina_sync::fuzzing::open_pointer(&suite.boxes, &secret, data);
 }
@@ -532,14 +538,14 @@ pub fn ingest(data: &[u8]) {
             // A well formed control payload with numbers taken from the bytes.
             3 => {
                 let target = devs[usize::from(b) % DEVICES].id();
-                let agreement = devs[usize::from(b) % DEVICES].agreement;
+                let agreement = devs[usize::from(b) % DEVICES].agreement.clone();
                 let pin = u64::from(a).wrapping_mul(0x0101_0101_0101) % 40;
                 let role = [Role::Admin, Role::Writer, Role::Contributor, Role::Reader]
                     [usize::from(a) % 4];
                 let c = match (a / 4) % 6 {
                     0 => Control::Add {
                         device: target,
-                        agreement,
+                        agreement: agreement.clone(),
                         role,
                         label: "device".into(),
                         allowed_kinds: vec!["farm.note".into()],
@@ -648,13 +654,7 @@ fn converges(circle: &Circle, accepted: &[kibiina_core::Entry]) {
     }
     for e in accepted {
         let (a, b) = (circle.status(&e.id), other.status(&e.id));
-        // TEMP: Pending and Invalid are told apart late (see GAPS), so compare Valid only.
-        assert_eq!(
-            a == Some(kibiina_core::membership::Status::Valid),
-            b == Some(kibiina_core::membership::Status::Valid),
-            "two replicas judged {:?} differently: {a:?} and {b:?}",
-            e.header.kind
-        );
+        assert_eq!(a, b, "two replicas judged {:?} differently", e.header.kind);
     }
     assert_eq!(
         circle.state_hash(&suite.hasher),
