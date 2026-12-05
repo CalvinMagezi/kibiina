@@ -26,6 +26,7 @@ Pick the line that sounds like you.
 | `TEST_PLAN.md` | every scenario, with an id |
 | `LAB.md` | the device lab: tests that need real devices and people |
 | `INSTALL.md` | getting the command onto a device, checking it, running the tests |
+| `ANDROID.md` | the command in Termux and the browser app on an Android phone, step by step, with what to record |
 | `ADD_A_DEVICE.md` | bringing a new device into a circle, step by step, with files instead of pasted codes |
 | `LAB-RUN-1.md` | the first morning on real devices: commands, expected output, time budgets, where results go |
 | `RELEASING.md` | how a release is made and what it does not yet promise |

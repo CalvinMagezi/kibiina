@@ -93,7 +93,7 @@ Pass: under 2 percent downtime, and every gap explained.
 
 Many cheap Android phones kill background apps. We need to know what ours do.
 
-1. Install Termux from F-Droid (the Play Store build is out of date). Check free storage first.
+1. Install Termux from F-Droid (the Play Store build is out of date). Check free storage first. `ANDROID.md` has the full phone setup (battery settings, wake lock).
 2. Run `termux-wake-lock`, then `sh heartbeat.sh` inside Termux. No extra packages are needed. Copy the two scripts over by usb or by sending them as documents.
 3. Leave one phone on a charger with the screen off for 7 days. Leave the second on battery.
 4. Read the report as in L0-4.
