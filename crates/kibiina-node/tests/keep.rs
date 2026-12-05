@@ -1,0 +1,317 @@
+//! BRIEF-04 phase B: a folder of files kept in a circle. Two devices, real
+//! SQLite, real files, a shared folder as the store. Keys are throwaway.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use kibiina_core::role::Role;
+use kibiina_node::Profile;
+use kibiina_node::keep::check_path;
+
+static N: AtomicU32 = AtomicU32::new(0);
+
+struct Tmp(PathBuf);
+
+impl Tmp {
+    fn new(name: &str) -> Self {
+        let p = std::env::temp_dir().join(format!(
+            "kibiina-keep-{}-{}-{name}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&p).unwrap();
+        Tmp(p)
+    }
+    fn path(&self, sub: &str) -> PathBuf {
+        self.0.join(sub)
+    }
+}
+
+impl Drop for Tmp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// An owner and a second device in one circle, sharing a folder.
+fn pair(t: &Tmp) -> (Profile, Profile, PathBuf) {
+    let folder = t.path("shared");
+    let mut a = Profile::open(&t.path("a"), "laptop").unwrap();
+    a.init("notes").unwrap();
+    a.set_folder(&folder).unwrap();
+    a.sync().unwrap();
+    let mut b = Profile::open(&t.path("b"), "old laptop").unwrap();
+    let invite = a.invite(&b.join_request_code(), Role::Writer, &[]).unwrap();
+    b.join(&invite, Some(&folder)).unwrap();
+    a.sync().unwrap();
+    b.sync().unwrap();
+    (a, b, folder)
+}
+
+fn put(root: &Path, rel: &str, bytes: &[u8]) {
+    let p = root.join(rel);
+    std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+    std::fs::write(p, bytes).unwrap();
+}
+
+fn big(n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i * 31 % 251) as u8).collect()
+}
+
+fn sync_both(a: &mut Profile, b: &mut Profile, folder: &Path) {
+    let store = kibiina_sync::DirBlindStore::new(folder.to_path_buf());
+    a.sync().unwrap();
+    a.keep_send_chunks(&store).unwrap();
+    b.sync().unwrap();
+    b.keep_send_chunks(&store).unwrap();
+    a.sync().unwrap();
+}
+
+#[test]
+fn files_travel_with_their_bytes_through_a_shared_folder() {
+    let t = Tmp::new("travel");
+    let (mut a, mut b, folder) = pair(&t);
+    let src = t.path("src-a");
+    let multi = big(200_000); // four chunks
+    put(&src, "readme.txt", b"hello");
+    put(&src, "docs/plan.md", &multi);
+    put(&src, "empty.txt", b"");
+    put(&src, ".hidden", b"never kept");
+    let r = a.keep_folder(&src, false).unwrap();
+    assert_eq!((r.added, r.changed, r.unchanged), (3, 0, 0));
+    assert!(
+        r.skipped.is_empty(),
+        "hidden names are skipped without noise"
+    );
+
+    // Nothing changed: nothing written. Same bytes twice: still nothing.
+    let again = a.keep_folder(&src, false).unwrap();
+    assert_eq!((again.added, again.changed, again.unchanged), (0, 0, 3));
+
+    sync_both(&mut a, &mut b, &folder);
+
+    let dst = t.path("dst-b");
+    let f = b
+        .keep_fetch(
+            &dst,
+            Some(&kibiina_sync::DirBlindStore::new(folder.clone())),
+        )
+        .unwrap();
+    assert_eq!((f.written, f.waiting.len()), (3, 0));
+    assert_eq!(std::fs::read(dst.join("docs/plan.md")).unwrap(), multi);
+    assert_eq!(std::fs::read(dst.join("empty.txt")).unwrap(), b"");
+    assert!(!dst.join(".hidden").exists());
+
+    // The store holds no readable names or text.
+    for entry in walk(&folder) {
+        let bytes = std::fs::read(&entry).unwrap();
+        assert!(!bytes.windows(5).any(|w| w == b"hello"));
+        assert!(!bytes.windows(7).any(|w| w == b"plan.md"));
+    }
+
+    // A change on b goes back to a.
+    put(&dst, "readme.txt", b"hello, changed on b");
+    let r = b.keep_folder(&dst, false).unwrap();
+    assert_eq!((r.added, r.changed), (0, 1));
+    sync_both(&mut a, &mut b, &folder);
+    let back = a
+        .keep_fetch(&src, Some(&kibiina_sync::DirBlindStore::new(folder)))
+        .unwrap();
+    assert_eq!(back.written, 1);
+    assert_eq!(
+        std::fs::read(src.join("readme.txt")).unwrap(),
+        b"hello, changed on b"
+    );
+    assert_eq!(a.state_hash().unwrap(), b.state_hash().unwrap());
+}
+
+fn walk(p: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(p).unwrap() {
+        let e = e.unwrap().path();
+        if e.is_dir() {
+            out.extend(walk(&e));
+        } else {
+            out.push(e);
+        }
+    }
+    out
+}
+
+#[test]
+fn fetch_never_overwrites_a_change_that_was_not_kept() {
+    let t = Tmp::new("unsaved");
+    let (mut a, mut b, folder) = pair(&t);
+    let store = kibiina_sync::DirBlindStore::new(folder.clone());
+    let src = t.path("src-a");
+    put(&src, "todo.txt", b"v1");
+    a.keep_folder(&src, false).unwrap();
+    sync_both(&mut a, &mut b, &folder);
+    let dst = t.path("dst-b");
+    b.keep_fetch(&dst, Some(&store)).unwrap();
+
+    // a writes v2. b types something of its own and has not kept it.
+    put(&src, "todo.txt", b"v2 from a");
+    a.keep_folder(&src, false).unwrap();
+    put(&dst, "todo.txt", b"typed on b, not kept");
+    sync_both(&mut a, &mut b, &folder);
+    let f = b.keep_fetch(&dst, Some(&store)).unwrap();
+    assert_eq!(f.written, 0);
+    assert_eq!(f.skipped.len(), 1);
+    assert_eq!(
+        std::fs::read(dst.join("todo.txt")).unwrap(),
+        b"typed on b, not kept"
+    );
+
+    // Keeping it first makes the replacement safe, and nothing is lost.
+    b.keep_folder(&dst, false).unwrap();
+    sync_both(&mut a, &mut b, &folder);
+    let f = b.keep_fetch(&dst, Some(&store)).unwrap();
+    assert_eq!(f.skipped.len(), 0);
+    let now = std::fs::read(dst.join("todo.txt")).unwrap();
+    assert!(now == b"v2 from a" || now == b"typed on b, not kept");
+    let view = b.keep_view().unwrap();
+    assert_eq!(
+        view.history["todo.txt"].len(),
+        3,
+        "all three versions stay in the log"
+    );
+}
+
+#[test]
+fn removal_is_only_recorded_on_request() {
+    let t = Tmp::new("prune");
+    let (mut a, mut b, folder) = pair(&t);
+    let store = kibiina_sync::DirBlindStore::new(folder.clone());
+    let src = t.path("src-a");
+    put(&src, "a.txt", b"one");
+    put(&src, "b.txt", b"two");
+    a.keep_folder(&src, false).unwrap();
+    sync_both(&mut a, &mut b, &folder);
+    let dst = t.path("dst-b");
+    b.keep_fetch(&dst, Some(&store)).unwrap();
+
+    // An empty folder, kept without --prune, erases nothing.
+    let empty = t.path("empty");
+    std::fs::create_dir_all(&empty).unwrap();
+    let r = b.keep_folder(&empty, false).unwrap();
+    assert_eq!(r.removed, 0);
+    assert_eq!(
+        b.keep_view()
+            .unwrap()
+            .latest
+            .values()
+            .filter(|k| k.file.is_some())
+            .count(),
+        2
+    );
+
+    std::fs::remove_file(src.join("b.txt")).unwrap();
+    let r = a.keep_folder(&src, true).unwrap();
+    assert_eq!(r.removed, 1);
+    sync_both(&mut a, &mut b, &folder);
+    let f = b.keep_fetch(&dst, Some(&store)).unwrap();
+    assert_eq!(f.removed, 1);
+    assert!(!dst.join("b.txt").exists());
+    assert!(dst.join("a.txt").exists());
+}
+
+#[test]
+fn a_hostile_writer_cannot_aim_a_file_outside_the_folder() {
+    let t = Tmp::new("hostile");
+    let (mut a, mut b, folder) = pair(&t);
+    // A writer's own device can put any text in an entry, so write the
+    // dangerous paths by hand, bypassing the checks `keep` makes.
+    for bad in [
+        "../escape.txt",
+        "/etc/passwd",
+        "ok/../../escape.txt",
+        ".git/hooks/pre-commit",
+        "a//b",
+        "win\\path.txt",
+        "c:evil.txt",
+    ] {
+        let payload = format!("keep/1\npath {bad}\n");
+        a.add("keep.gone", &payload).unwrap();
+        assert!(check_path(bad).is_err(), "{bad} must be refused");
+    }
+    sync_both(&mut a, &mut b, &folder);
+    let view = b.keep_view().unwrap();
+    assert!(view.latest.is_empty());
+    assert_eq!(view.unreadable, 7);
+    let dst = t.path("dst-b");
+    let f = b.keep_fetch(&dst, None).unwrap();
+    assert_eq!(f.written + f.removed, 0);
+    assert!(!t.path("escape.txt").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_in_the_way_is_never_followed() {
+    let t = Tmp::new("link");
+    let (mut a, mut b, folder) = pair(&t);
+    let store = kibiina_sync::DirBlindStore::new(folder.clone());
+    let src = t.path("src-a");
+    put(&src, "docs/note.txt", b"inside");
+    let r = a.keep_folder(&src, false).unwrap();
+    assert_eq!(r.added, 1);
+    sync_both(&mut a, &mut b, &folder);
+
+    // On b, `docs` is a link to somewhere else. Fetch must not write through it.
+    let outside = t.path("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let dst = t.path("dst-b");
+    std::fs::create_dir_all(&dst).unwrap();
+    std::os::unix::fs::symlink(&outside, dst.join("docs")).unwrap();
+    let f = b.keep_fetch(&dst, Some(&store)).unwrap();
+    assert_eq!(f.written, 0);
+    assert_eq!(f.skipped.len(), 1);
+    assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+
+    // And keep does not follow a link out of the folder either.
+    put(&outside, "secret.txt", b"not ours");
+    std::os::unix::fs::symlink(&outside, src.join("sneaky")).unwrap();
+    let r = a.keep_folder(&src, false).unwrap();
+    assert_eq!(r.added, 0);
+    assert_eq!(r.skipped.len(), 1);
+}
+
+#[test]
+fn pieces_that_have_not_arrived_wait_instead_of_failing() {
+    let t = Tmp::new("waiting");
+    let (mut a, mut b, folder) = pair(&t);
+    let src = t.path("src-a");
+    put(&src, "photo.bin", &big(100_000));
+    a.keep_folder(&src, false).unwrap();
+    // Entries sync, but a never sends the pieces.
+    a.sync().unwrap();
+    b.sync().unwrap();
+    let store = kibiina_sync::DirBlindStore::new(folder.clone());
+    let dst = t.path("dst-b");
+    let f = b.keep_fetch(&dst, Some(&store)).unwrap();
+    assert_eq!((f.written, f.waiting.len()), (0, 1));
+    // Sending the pieces fixes it, with no other change.
+    assert!(a.keep_send_chunks(&store).unwrap() > 0);
+    assert_eq!(a.keep_send_chunks(&store).unwrap(), 0, "safe to repeat");
+    let f = b.keep_fetch(&dst, Some(&store)).unwrap();
+    assert_eq!((f.written, f.waiting.len()), (1, 0));
+}
+
+#[test]
+fn a_damaged_piece_in_the_store_is_refused() {
+    let t = Tmp::new("damaged");
+    let (mut a, mut b, folder) = pair(&t);
+    let store = kibiina_sync::DirBlindStore::new(folder.clone());
+    let src = t.path("src-a");
+    put(&src, "f.bin", &big(1000));
+    a.keep_folder(&src, false).unwrap();
+    sync_both(&mut a, &mut b, &folder);
+    for p in walk(&folder.join("blobs")) {
+        let mut bytes = std::fs::read(&p).unwrap();
+        bytes[0] ^= 1;
+        std::fs::write(p, bytes).unwrap();
+    }
+    let r = b.keep_fetch(&t.path("dst-b"), Some(&store));
+    assert!(r.is_err());
+    assert!(!t.path("dst-b").join("f.bin").exists());
+}

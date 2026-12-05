@@ -21,7 +21,7 @@ grows? If an item does neither this quarter, it waits.
 - [ ] **Lab 0** (`docs/LAB.md`). Argon2 cost on the oldest phone (G-036), replay time on a cheap phone (G-027, G-037), uptime of the home laptop (Q19).
 - [ ] **S53, the cold start.** Someone who was not at setup restores from the paper card. Also watch for G-049 (a restore waiting on a dead turn) and G-033 (typing eight words once a month).
 - [ ] **S49 to S52 with real people**, the lost-device and lost-words drills, run by someone who did not build them.
-- [ ] **The dogfood week** on devices we already own.
+- [ ] **The dogfood week** on devices we already own. Start with `sh scripts/lab/dogfood-smoke.sh` on each device. `kibiina keep`, `fetch` and `sync --every` exist for it (BRIEF-04, G-057, G-058).
 - [ ] **Set the `PERSONAL_DENYLIST` Actions secret** (one pattern per line). CI fails until it is set.
 - [ ] **Add `PERSONAL_DENYLIST` to the cloud session environment**, if you accept the names living there, so cloud hooks catch names before a push.
 
@@ -46,6 +46,7 @@ In order of value to the farm:
 - [ ] **Hide the words as they are typed** (G-035) in the command line.
 - [ ] **Smaller library** (G-040). About seventeen calls today. Cut it to what the farm app uses.
 - [ ] **Per-author storage cap** (G-022).
+- [ ] **Post-quantum key delivery** (G-059, Q31). Write the ADR and measure a hybrid wrap before data that must stay private for years goes in.
 - [ ] The spike left over from BRIEF-01 (G-015): p2panda against our log, with numbers. Low priority now that the minimal log works.
 
 ## 4. The second layer: research for another session
@@ -64,6 +65,8 @@ code. Raise them, do not build them (ADR-0007: consumers set the order).
 For each, write down: the problem it solves for a person with little money, how
 many people it reaches, what it costs in minutes, bytes and things to remember,
 and what we can measure first.
+
+A proposed path that uses several of these at once is in `docs/briefs/BRIEF-04-lab-circle-self-hosting.md`: one real project, with its history and releases, hosted inside a circle on devices we already own. It waits for the maintainer's yes and does not move anything above.
 
 ## Rules that still hold
 

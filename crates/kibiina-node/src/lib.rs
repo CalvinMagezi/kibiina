@@ -8,6 +8,8 @@ pub mod card;
 pub mod checkpoint;
 pub mod code;
 pub mod health;
+#[cfg(feature = "native")]
+pub mod keep;
 pub mod listed;
 pub mod profile;
 pub mod recover;

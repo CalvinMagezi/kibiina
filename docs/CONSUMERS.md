@@ -12,7 +12,7 @@ belong to several.
 Purpose: find gaps before anyone else depends on it.
 
 - Circle: the developer's laptops, an old laptop at home, a phone, a tablet.
-- Content: a notes folder in folder mode. One entry per file change, with path and content hash, and file bytes in blobs.
+- Content: a notes folder in folder mode. One entry per file change, with path and content hash, and file bytes in blobs. Built: `kibiina keep` and `kibiina fetch` (G-057).
 - Starts at M3. Calls for: folder sync, bundles, restore test, health.
 - Test: the lab protocol in `docs/LAB.md`. Every surprise goes to `docs/GAPS.md`.
 

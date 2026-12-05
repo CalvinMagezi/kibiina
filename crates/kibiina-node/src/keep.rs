@@ -1,0 +1,562 @@
+//! Keeping a folder of files in a circle (BRIEF-04 phase B, consumer 0).
+//!
+//! One entry per changed file. The entry says which path, and where its bytes
+//! are (a blob, spec 07). The protocol reads none of it (ADR-0004): this is an
+//! app layer, and the text format below belongs to it.
+//!
+//! ```text
+//! keep.file   keep/1 / path <p> / size <n> / epoch <n> / content <hex> / chunk <hex> ...
+//! keep.gone   keep/1 / path <p>
+//! ```
+//!
+//! Rules that keep a hostile writer from doing harm. Entries are untrusted
+//! input, since any writer may add one:
+//!
+//! - A path is relative, slash separated, with no `..`, no empty part, no
+//!   control character, no `\` or `:`, and no part that starts with a dot. That
+//!   last rule also keeps `.git` and `.ssh` out of anywhere we write.
+//! - Nothing is written through a symbolic link, and none is followed on keep.
+//! - A size field is checked against the chunk list before anything is read,
+//!   so a small entry cannot make us allocate a large buffer.
+//! - Fetch never overwrites a local file whose bytes were not kept first.
+//!   Nothing a person typed is lost by running it.
+//!
+//! The newest entry for a path, in replay order, is the file as the circle
+//! sees it. Two devices that change one file between syncs both stay in the
+//! history, and one wins. No conflict is shown yet (G-057).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use kibiina_core::entry::EntryClass;
+use kibiina_core::error::Error;
+use kibiina_core::hex;
+use kibiina_core::ids::{DeviceId, Epoch};
+use kibiina_crypto::Suite;
+use kibiina_sync::BlindStore;
+
+use crate::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, content_hash};
+use crate::profile::{Profile, io};
+
+pub const KIND_FILE: &str = "keep.file";
+pub const KIND_GONE: &str = "keep.gone";
+const MAGIC: &str = "keep/1";
+const MAX_PATH_BYTES: usize = 240;
+const MAX_PART_BYTES: usize = 120;
+
+/// A file as the circle holds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Kept {
+    pub path: String,
+    pub author: DeviceId,
+    pub seq: u64,
+    /// `None` when the newest entry says the file was removed.
+    pub file: Option<BlobRef>,
+}
+
+/// What the circle holds now, and every version it has ever held per path.
+#[derive(Debug, Default)]
+pub struct KeepView {
+    pub latest: BTreeMap<String, Kept>,
+    pub history: BTreeMap<String, BTreeSet<[u8; 32]>>,
+    /// Entries with a payload we refused to read (not valid keep text).
+    pub unreadable: usize,
+}
+
+/// What `keep` did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct KeepReport {
+    pub added: usize,
+    pub changed: usize,
+    pub removed: usize,
+    pub unchanged: usize,
+    pub bytes_sealed: u64,
+    /// `(path, why)` for files left out.
+    pub skipped: Vec<(String, String)>,
+}
+
+/// What `fetch` did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FetchReport {
+    pub written: usize,
+    pub removed: usize,
+    pub unchanged: usize,
+    /// Files whose pieces have not reached this device or the folder yet.
+    pub waiting: Vec<String>,
+    /// `(path, why)` for files left alone.
+    pub skipped: Vec<(String, String)>,
+}
+
+/// Check a path from an entry or from the disk.
+pub fn check_path(p: &str) -> Result<(), &'static str> {
+    if p.is_empty() || p.len() > MAX_PATH_BYTES {
+        return Err("the path is empty or too long");
+    }
+    for part in p.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err("the path has an empty part or goes up a folder");
+        }
+        if part.starts_with('.') {
+            return Err("hidden names are not kept");
+        }
+        if part.len() > MAX_PART_BYTES {
+            return Err("a name in the path is too long");
+        }
+        if part
+            .chars()
+            .any(|c| c.is_control() || c == '\\' || c == ':')
+        {
+            return Err("the name has a character that is not allowed");
+        }
+        if part.ends_with(' ') || part.ends_with('.') {
+            return Err("a name ends with a space or a dot");
+        }
+    }
+    Ok(())
+}
+
+fn encode_file(path: &str, r: &BlobRef) -> Vec<u8> {
+    let mut s = format!(
+        "{MAGIC}\npath {path}\nsize {}\nepoch {}\ncontent {}\n",
+        r.size,
+        r.epoch.0,
+        hex::encode(&r.content)
+    );
+    for c in &r.chunks {
+        s.push_str(&format!("chunk {}\n", hex::encode(c)));
+    }
+    s.into_bytes()
+}
+
+fn encode_gone(path: &str) -> Vec<u8> {
+    format!("{MAGIC}\npath {path}\n").into_bytes()
+}
+
+fn field<'a>(line: Option<&'a str>, name: &str) -> Result<&'a str, Error> {
+    line.and_then(|l| l.strip_prefix(name))
+        .and_then(|l| l.strip_prefix(' '))
+        .ok_or(Error::BadEncoding("a kept file's record is not valid"))
+}
+
+/// Read a payload. Strict: anything unexpected is refused.
+fn decode(kind: &str, payload: &[u8]) -> Result<(String, Option<BlobRef>), Error> {
+    let bad = || Error::BadEncoding("a kept file's record is not valid");
+    let text = std::str::from_utf8(payload).map_err(|_| bad())?;
+    let mut lines = text.strip_suffix('\n').ok_or_else(bad)?.split('\n');
+    if lines.next() != Some(MAGIC) {
+        return Err(bad());
+    }
+    let path = field(lines.next(), "path")?.to_string();
+    check_path(&path).map_err(|_| bad())?;
+    if kind == KIND_GONE {
+        return if lines.next().is_none() {
+            Ok((path, None))
+        } else {
+            Err(bad())
+        };
+    }
+    let size: u64 = field(lines.next(), "size")?.parse().map_err(|_| bad())?;
+    let epoch: u32 = field(lines.next(), "epoch")?.parse().map_err(|_| bad())?;
+    let content = hex::decode_array::<32>(field(lines.next(), "content")?)?;
+    if size > MAX_BLOB_BYTES as u64 {
+        return Err(bad());
+    }
+    let want = (size as usize).div_ceil(CHUNK_BYTES);
+    let mut chunks = Vec::with_capacity(want);
+    for l in lines {
+        if chunks.len() == want {
+            return Err(bad());
+        }
+        chunks.push(hex::decode_array::<32>(field(Some(l), "chunk")?)?);
+    }
+    if chunks.len() != want {
+        return Err(bad());
+    }
+    Ok((
+        path,
+        Some(BlobRef {
+            epoch: Epoch(epoch),
+            size,
+            content,
+            chunks,
+        }),
+    ))
+}
+
+/// Files found as `(path, full path)`, and `(path, why)` for those left out.
+type Walked = (Vec<(String, PathBuf)>, Vec<(String, String)>);
+
+/// Every regular, non-hidden file under `root`, as `(path, full path)`, and
+/// what was left out. Links are never followed.
+fn walk(root: &Path) -> Result<Walked, Error> {
+    let mut files = Vec::new();
+    let mut skipped = Vec::new();
+    let mut stack = vec![(root.to_path_buf(), String::new())];
+    while let Some((dir, rel)) = stack.pop() {
+        for item in fs::read_dir(&dir).map_err(io)? {
+            let item = item.map_err(io)?;
+            let name = item.file_name().to_string_lossy().into_owned();
+            let path = if rel.is_empty() {
+                name.clone()
+            } else {
+                format!("{rel}/{name}")
+            };
+            if name.starts_with('.') {
+                continue; // hidden: .git, .DS_Store and friends, left alone without a word
+            }
+            let meta = fs::symlink_metadata(item.path()).map_err(io)?;
+            if meta.file_type().is_symlink() {
+                skipped.push((path, "a link, not followed".into()));
+            } else if meta.is_dir() {
+                stack.push((item.path(), path));
+            } else if meta.is_file() {
+                match check_path(&path) {
+                    Ok(()) => files.push((path, item.path())),
+                    Err(why) => skipped.push((path, why.into())),
+                }
+            } else {
+                skipped.push((path, "not an ordinary file".into()));
+            }
+        }
+    }
+    files.sort();
+    skipped.sort();
+    Ok((files, skipped))
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    // A hidden sibling, so a cut write is never mistaken for a kept file.
+    let tmp = path.with_file_name(format!(".kibiina-tmp-{}", std::process::id()));
+    fs::write(&tmp, bytes).map_err(io)?;
+    fs::rename(&tmp, path).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        io(e)
+    })
+}
+
+/// Can `rel` under `root` be written? No part that exists may be a link, every
+/// folder on the way must be a folder, and the file itself, if it exists, must
+/// be an ordinary file.
+fn safe_to_write(root: &Path, rel: &str) -> Result<(), &'static str> {
+    let parts: Vec<&str> = rel.split('/').collect();
+    let mut at = root.to_path_buf();
+    for (i, part) in parts.iter().enumerate() {
+        at.push(part);
+        let meta = match fs::symlink_metadata(&at) {
+            Ok(m) => m,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(_) => return Err("could not look at it"),
+        };
+        if meta.file_type().is_symlink() {
+            return Err("a link is in the way");
+        }
+        let last = i + 1 == parts.len();
+        if (last && !meta.is_file()) || (!last && !meta.is_dir()) {
+            return Err("something else is in the way");
+        }
+    }
+    Ok(())
+}
+
+impl Profile {
+    fn stash_dir(&self, epoch: Epoch) -> PathBuf {
+        self.dir.join("chunks").join(epoch.0.to_string())
+    }
+
+    /// What the circle holds now.
+    pub fn keep_view(&self) -> Result<KeepView, Error> {
+        let c = self.need_circle()?;
+        let mut v = KeepView::default();
+        for e in c.valid_replay() {
+            let kind = e.header.kind.as_str();
+            if e.header.class != EntryClass::Data || (kind != KIND_FILE && kind != KIND_GONE) {
+                continue;
+            }
+            let Some(payload) = c.log().payload(&e.id) else {
+                continue; // the key has not arrived: not ours to judge yet
+            };
+            match decode(kind, payload) {
+                Ok((path, file)) => {
+                    if let Some(f) = &file {
+                        v.history.entry(path.clone()).or_default().insert(f.content);
+                    }
+                    v.latest.insert(
+                        path.clone(),
+                        Kept {
+                            path,
+                            author: e.header.author,
+                            seq: e.header.seq,
+                            file,
+                        },
+                    );
+                }
+                Err(_) => v.unreadable += 1,
+            }
+        }
+        Ok(v)
+    }
+
+    /// Save every new or changed file under `root` as entries. With `prune`,
+    /// files the circle holds that are gone from `root` are recorded as
+    /// removed. Without it a wrong or empty folder can never erase anything.
+    pub fn keep_folder(&mut self, root: &Path, prune: bool) -> Result<KeepReport, Error> {
+        let suite = Suite::default();
+        let view = self.keep_view()?;
+        let (files, skipped) = walk(root)?;
+        let mut r = KeepReport {
+            skipped,
+            ..KeepReport::default()
+        };
+        let mut on_disk = BTreeSet::new();
+        for (path, full) in files {
+            on_disk.insert(path.clone());
+            let meta = fs::metadata(&full).map_err(io)?;
+            if meta.len() > MAX_BLOB_BYTES as u64 {
+                r.skipped.push((path, "bigger than 32 MiB".into()));
+                continue;
+            }
+            let bytes = fs::read(&full).map_err(io)?;
+            let content = content_hash(&suite.hasher, &bytes);
+            let before = view.latest.get(&path).and_then(|k| k.file.as_ref());
+            if before.is_some_and(|b| b.content == content) {
+                r.unchanged += 1;
+                continue;
+            }
+            let blob = if bytes.is_empty() {
+                BlobRef {
+                    epoch: self.need_circle()?.state().epoch,
+                    size: 0,
+                    content,
+                    chunks: Vec::new(),
+                }
+            } else {
+                let (blob, chunks) = self.blob_seal(&bytes)?;
+                let dir = self.stash_dir(blob.epoch);
+                fs::create_dir_all(&dir).map_err(io)?;
+                for (hash, sealed) in &chunks {
+                    let at = dir.join(hex::encode(hash));
+                    if !at.exists() {
+                        write_atomic(&at, sealed)?;
+                    }
+                }
+                blob
+            };
+            // The pieces are on this device before the entry that needs them.
+            self.write_entry(EntryClass::Data, KIND_FILE, &encode_file(&path, &blob))?;
+            r.bytes_sealed += bytes.len() as u64;
+            if before.is_some() {
+                r.changed += 1;
+            } else {
+                r.added += 1;
+            }
+        }
+        if prune {
+            for (path, k) in &view.latest {
+                if k.file.is_some() && !on_disk.contains(path) {
+                    self.write_entry(EntryClass::Data, KIND_GONE, &encode_gone(path))?;
+                    r.removed += 1;
+                }
+            }
+        }
+        Ok(r)
+    }
+
+    /// Send the pieces held on this device to the store. Safe to repeat and to
+    /// cut off: a piece already there is left alone. Returns how many were sent.
+    pub fn keep_send_chunks(&self, store: &dyn BlindStore) -> Result<usize, Error> {
+        let root = self.dir.join("chunks");
+        let Ok(epochs) = fs::read_dir(&root) else {
+            return Ok(0); // nothing was ever kept here
+        };
+        let mut sent = 0;
+        for e in epochs {
+            let e = e.map_err(io)?;
+            let Some(n) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+                continue;
+            };
+            let dir = self.blob_dir(Epoch(n))?;
+            let have: BTreeSet<String> = store
+                .list(&dir)
+                .map_err(|x| Error::Storage(x.to_string()))?
+                .into_iter()
+                .collect();
+            for f in fs::read_dir(e.path()).map_err(io)? {
+                let f = f.map_err(io)?;
+                let name = f.file_name().to_string_lossy().into_owned();
+                if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    continue; // a half written file or something else: not ours
+                }
+                if have.contains(&format!("{dir}{name}")) {
+                    continue;
+                }
+                let bytes = fs::read(f.path()).map_err(io)?;
+                if store
+                    .put_if_absent(&format!("{dir}{name}"), &bytes)
+                    .map_err(|x| Error::Storage(x.to_string()))?
+                {
+                    sent += 1;
+                }
+            }
+        }
+        Ok(sent)
+    }
+
+    /// The pieces of one file, from this device or else from the store. `None`
+    /// when some have not arrived. A piece from the store is checked before it
+    /// is kept (a wrong one is an error, not a miss).
+    fn keep_pieces(
+        &self,
+        blob: &BlobRef,
+        store: Option<&dyn BlindStore>,
+    ) -> Result<Option<Vec<Vec<u8>>>, Error> {
+        let suite = Suite::default();
+        let stash = self.stash_dir(blob.epoch);
+        let mut out = Vec::with_capacity(blob.chunks.len());
+        for want in &blob.chunks {
+            let name = hex::encode(want);
+            let local = stash.join(&name);
+            let bytes = if let Ok(b) = fs::read(&local) {
+                b
+            } else {
+                let Some(store) = store else { return Ok(None) };
+                let dir = self.blob_dir(blob.epoch)?;
+                let Some(b) = store
+                    .get(&format!("{dir}{name}"))
+                    .map_err(|x| Error::Storage(x.to_string()))?
+                else {
+                    return Ok(None);
+                };
+                use kibiina_core::crypto::Hasher;
+                if suite.hasher.hash(crate::blob::LABEL_BLOB_CHUNK, &[&b]) != *want {
+                    return Err(Error::BadEncoding(
+                        "a piece of a file was damaged on the way",
+                    ));
+                }
+                fs::create_dir_all(&stash).map_err(io)?;
+                write_atomic(&local, &b)?;
+                b
+            };
+            out.push(bytes);
+        }
+        Ok(Some(out))
+    }
+
+    /// Write the circle's files into `root`. A local file is replaced only if
+    /// its bytes were kept before, so nothing typed here is lost.
+    pub fn keep_fetch(
+        &self,
+        root: &Path,
+        store: Option<&dyn BlindStore>,
+    ) -> Result<FetchReport, Error> {
+        let suite = Suite::default();
+        let view = self.keep_view()?;
+        fs::create_dir_all(root).map_err(io)?;
+        let mut r = FetchReport::default();
+        for (path, k) in &view.latest {
+            if let Err(why) = safe_to_write(root, path) {
+                r.skipped.push((path.clone(), why.into()));
+                continue;
+            }
+            let dest = root.join(path);
+            let local = if dest.exists() {
+                let bytes = fs::read(&dest).map_err(io)?;
+                Some(content_hash(&suite.hasher, &bytes))
+            } else {
+                None
+            };
+            let saved = |h: &[u8; 32]| view.history.get(path).is_some_and(|s| s.contains(h));
+            match &k.file {
+                None => match local {
+                    None => {}
+                    Some(h) if saved(&h) => {
+                        fs::remove_file(&dest).map_err(io)?;
+                        r.removed += 1;
+                    }
+                    Some(_) => r.skipped.push((
+                        path.clone(),
+                        "removed elsewhere, but this copy has changes that were never kept".into(),
+                    )),
+                },
+                Some(blob) => {
+                    if local == Some(blob.content) {
+                        r.unchanged += 1;
+                        continue;
+                    }
+                    if local.is_some_and(|h| !saved(&h)) {
+                        r.skipped.push((
+                            path.clone(),
+                            "this copy has changes that were never kept: run keep first".into(),
+                        ));
+                        continue;
+                    }
+                    let bytes = if blob.chunks.is_empty() {
+                        Vec::new()
+                    } else {
+                        match self.keep_pieces(blob, store)? {
+                            Some(p) => self.blob_open(blob, &p)?,
+                            None => {
+                                r.waiting.push(path.clone());
+                                continue;
+                            }
+                        }
+                    };
+                    if let Some(parent) = dest.parent() {
+                        fs::create_dir_all(parent).map_err(io)?;
+                    }
+                    write_atomic(&dest, &bytes)?;
+                    r.written += 1;
+                }
+            }
+        }
+        Ok(r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(size: u64, chunks: usize) -> Vec<u8> {
+        let mut s = format!(
+            "keep/1\npath a.txt\nsize {size}\nepoch 0\ncontent {}\n",
+            "ab".repeat(32)
+        );
+        for _ in 0..chunks {
+            s.push_str(&format!("chunk {}\n", "cd".repeat(32)));
+        }
+        s.into_bytes()
+    }
+
+    #[test]
+    fn a_record_must_agree_with_itself() {
+        assert!(decode(KIND_FILE, &file(100, 1)).is_ok());
+        assert!(decode(KIND_FILE, &file(0, 0)).is_ok());
+        assert!(decode(KIND_FILE, &file(CHUNK_BYTES as u64 + 1, 2)).is_ok());
+        // Too few or too many pieces for the size, a size past the limit.
+        assert!(decode(KIND_FILE, &file(100, 0)).is_err());
+        assert!(decode(KIND_FILE, &file(100, 2)).is_err());
+        assert!(decode(KIND_FILE, &file(MAX_BLOB_BYTES as u64 + 1, 513)).is_err());
+        // Extra lines, a missing newline, wrong order, another version.
+        let mut extra = file(100, 1);
+        extra.extend_from_slice(b"x y\n");
+        assert!(decode(KIND_FILE, &extra).is_err());
+        assert!(decode(KIND_FILE, &file(100, 1)[..file(100, 1).len() - 1]).is_err());
+        assert!(decode(KIND_FILE, b"keep/2\npath a\n").is_err());
+        assert!(decode(KIND_GONE, b"keep/1\npath a.txt\nsize 1\n").is_err());
+        assert!(decode(KIND_GONE, b"keep/1\npath a.txt\n").is_ok());
+    }
+
+    #[test]
+    fn paths_are_checked_the_same_way_in_both_directions() {
+        for ok in ["a", "a b.txt", "dir/file.tar.gz", "ünï.txt"] {
+            assert!(check_path(ok).is_ok(), "{ok}");
+        }
+        for bad in [
+            "", "/a", "a/", "a/./b", "a/../b", ".a", "a/.b", "a\\b", "a:b", "a\nb", "a ", "a.",
+        ] {
+            assert!(check_path(bad).is_err(), "{bad:?}");
+        }
+        assert!(check_path(&"x".repeat(MAX_PATH_BYTES + 1)).is_err());
+    }
+}
