@@ -53,6 +53,10 @@ database is a view rebuilt from it (`docs/adr/0008-log-is-truth-projection-is-a-
 Starting a session: `docs/HANDOVER.md`. The picture of the whole thing: `docs/map/implementation-map.html`. Plan: `docs/BUILD_PLAN.md`. Tests: `docs/TEST_PLAN.md`. Open decisions:
 `docs/OPEN_QUESTIONS.md`. Known gaps: `docs/GAPS.md`.
 
+## See the idea first
+
+`site/` is one page that explains Kibiina in plain words, with a small live demonstration of the log. Open `site/index.html` in a browser or run `node tools/static-server.mjs site 8080`. It states the limits as plainly as the benefits (ADR-0018).
+
 ## Try what exists
 
 ```sh

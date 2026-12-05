@@ -7,24 +7,84 @@
 //   GET  /<name>           the bytes, or 404
 //   PUT  /<name>           with If-None-Match: * writes once. 201 written, 412 taken
 //
-// Run: node tools/blind-server.mjs --dir <folder> [--port 8787] [--token <secret>]
-// A token is optional. Without one, anyone who can reach it can read and write
-// ciphertext, which is all it holds. Never expose it to the internet without one.
+// Run: node tools/blind-server.mjs --dir <folder> [--port 8787] [--host 127.0.0.1]
+//        [--token <secret>] [--max-bytes <n>] [--origin <url>]...
+//
+// Safe by default, because a store on a home laptop or a spare phone is a thing
+// people forget is running:
+//   * It listens on 127.0.0.1 only. To serve other devices pass --host (for
+//     example 0.0.0.0), and then a token of at least 16 characters is required.
+//   * The token is better given as KIBIINA_STORE_TOKEN: a command line shows in
+//     `ps` for every user of the machine.
+//   * It checks the Host header, so a web page cannot reach a loopback store by
+//     DNS rebinding. Add names for a tunnel with --allow-host.
+//   * Without a token, only pages served from this machine may call it (CORS).
+//     With a token, any origin may, because the token is the lock. --origin
+//     (repeatable) narrows or adds origins.
+//   * It stops accepting writes at --max-bytes (default 1 GiB, 0 means no limit)
+//     so one bad client cannot fill the disk. It answers 507.
+//   * What it holds is ciphertext, so a leak shows names, sizes and times only.
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { link, mkdir, open, readFile, readdir, rm } from "node:fs/promises";
+import { link, mkdir, open, readFile, readdir, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-const args = Object.fromEntries(
-  process.argv.slice(2).reduce((acc, a, i, all) => (a.startsWith("--") ? [...acc, [a.slice(2), all[i + 1]]] : acc), []),
-);
-const root = args.dir;
-if (!root) {
-  console.error("usage: blind-server.mjs --dir <folder> [--port 8787] [--token <secret>]");
-  process.exit(64);
+// Flags may repeat (--origin), so collect every value per name.
+const flags = new Map();
+{
+  const argv = process.argv.slice(2);
+  for (let i = 0; i < argv.length; i++) {
+    if (!argv[i].startsWith("--")) continue;
+    const k = argv[i].slice(2);
+    flags.set(k, [...(flags.get(k) ?? []), argv[i + 1] ?? ""]);
+    i++;
+  }
 }
-const port = Number(args.port ?? 8787);
-const token = args.token;
+const arg = (k) => flags.get(k)?.at(-1);
+const die = (msg) => {
+  console.error(msg);
+  process.exit(64);
+};
+
+const root = arg("dir");
+if (!root) die("usage: blind-server.mjs --dir <folder> [--port 8787] [--host 127.0.0.1] [--token <secret>] [--max-bytes N] [--origin URL]");
+const port = Number(arg("port") ?? 8787);
+const host = arg("host") ?? "127.0.0.1";
+// The environment first: arguments show in the process list.
+const token = process.env.KIBIINA_STORE_TOKEN || arg("token") || "";
+const maxBytes = Number(arg("max-bytes") ?? 1024 ** 3);
+if (!Number.isInteger(port) || port < 0 || port > 65535) die("--port must be a number from 0 to 65535");
+if (!Number.isFinite(maxBytes) || maxBytes < 0) die("--max-bytes must be a number of bytes, or 0 for no limit");
+
+const loopback = ["127.0.0.1", "::1", "localhost"].includes(host);
+if (!loopback && token.length < 16) {
+  die(`refusing to listen on ${host} without a token of at least 16 characters (set KIBIINA_STORE_TOKEN). Use the default host to keep it on this machine.`);
+}
+if (token && token.length < 8) die("the token must be at least 8 characters");
+
+// On loopback the Host header must name this machine, or a web page could reach the
+// store by DNS rebinding. When the store is exposed on purpose, the token is the lock.
+const allowedHosts = new Set(["127.0.0.1", "localhost", "[::1]", ...(flags.get("allow-host") ?? []).map((h) => h.toLowerCase())]);
+const hostOk = (h) => !loopback || allowedHosts.has(String(h ?? "").toLowerCase().replace(/:\d+$/, ""));
+const extraOrigins = new Set(flags.get("origin") ?? []);
+const localOrigin = (o) => /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(o);
+// Which origin, if any, to echo back to the browser.
+const corsOrigin = (o) => {
+  if (!o) return null;
+  if (extraOrigins.size > 0) return extraOrigins.has(o) ? o : null;
+  if (token) return o; // the token is the lock
+  return localOrigin(o) ? o : null;
+};
+
+const digest = (x) => createHash("sha256").update(String(x)).digest();
+const tokenOk = (header) => {
+  if (!token) return true;
+  const given = String(header ?? "");
+  const want = `Bearer ${token}`;
+  // Compare fixed-length digests so neither the length nor the content leaks by timing.
+  return timingSafeEqual(digest(given), digest(want));
+};
 
 // The same rule as `validate_name` in kibiina-sync: segments of a-z 0-9 . _ -,
 // none empty, none starting with a dot, at most 200 bytes in all.
@@ -47,27 +107,63 @@ async function walk(dir, base = "") {
   return out;
 }
 
+// Bytes held, so --max-bytes can refuse a write that would pass the limit.
+async function sizeOf(dir) {
+  let total = 0;
+  let items = [];
+  try {
+    items = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const it of items) {
+    if (it.isDirectory()) total += await sizeOf(join(dir, it.name));
+    else if (it.isFile()) total += (await stat(join(dir, it.name))).size;
+  }
+  return total;
+}
+let used = await sizeOf(root);
+const MAX_ONE = 16 << 20;
+
 let tmpN = 0;
 const server = createServer(async (req, res) => {
-  const cors = {
-    "access-control-allow-origin": "*",
+  const origin = corsOrigin(req.headers.origin);
+  const headers = {
     "access-control-allow-headers": "authorization, if-none-match, content-type",
     "access-control-allow-methods": "GET, PUT, OPTIONS",
+    "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    vary: "Origin",
+    ...(origin ? { "access-control-allow-origin": origin } : {}),
   };
   const send = (code, body = "", type = "text/plain") => {
-    res.writeHead(code, { ...cors, "content-type": type });
+    res.writeHead(code, { ...headers, "content-type": type });
     res.end(body);
   };
+  if (!hostOk(req.headers.host)) return send(403, "unknown host");
+  // A page from another site on a tokenless store gets no CORS headers, and its writes stop here too.
+  if (req.headers.origin && !origin) return send(403, "origin not allowed");
   if (req.method === "OPTIONS") return send(204);
-  if (token && req.headers.authorization !== `Bearer ${token}`) return send(401, "token needed");
-  const url = new URL(req.url, "http://x");
+  if (!tokenOk(req.headers.authorization)) return send(401, "token needed");
+  let url;
+  try {
+    url = new URL(req.url, "http://x");
+  } catch {
+    return send(400, "bad url");
+  }
+  let reserved = 0;
   try {
     if (req.method === "GET" && url.searchParams.has("list")) {
       const prefix = url.searchParams.get("list");
       const names = (await walk(root)).filter((n) => n.startsWith(prefix) && okName(n)).sort();
       return send(200, JSON.stringify(names), "application/json");
     }
-    const name = decodeURIComponent(url.pathname.slice(1));
+    let name;
+    try {
+      name = decodeURIComponent(url.pathname.slice(1));
+    } catch {
+      return send(400, "bad name");
+    }
     if (!okName(name)) return send(400, "bad name");
     const path = join(root, ...name.split("/"));
     if (req.method === "GET") {
@@ -79,11 +175,18 @@ const server = createServer(async (req, res) => {
     }
     if (req.method === "PUT") {
       if (req.headers["if-none-match"] !== "*") return send(400, "put-if-absent only: send If-None-Match: *");
+      const declared = Number(req.headers["content-length"] ?? 0);
+      if (declared > MAX_ONE) return send(413, "too big");
+      if (maxBytes > 0 && used + Math.max(declared, 0) > maxBytes) return send(507, "the store is full");
       const chunks = [];
       let size = 0;
       for await (const c of req) {
         size += c.length;
-        if (size > 16 << 20) return send(413, "too big");
+        if (size > MAX_ONE) return send(413, "too big");
+        // Reserve as the bytes arrive, so many writers at once cannot pass the limit together.
+        if (maxBytes > 0 && used + c.length > maxBytes) return send(507, "the store is full");
+        used += c.length;
+        reserved += c.length;
         chunks.push(c);
       }
       await mkdir(dirname(path), { recursive: true });
@@ -96,9 +199,15 @@ const server = createServer(async (req, res) => {
       await f.close();
       try {
         await link(tmp, path);
+        reserved = 0; // kept: the bytes now count for good
         return send(201, "written");
       } catch (e) {
-        if (e.code === "EEXIST") return send(412, "taken");
+        if (e.code === "EEXIST") {
+          // Give the bytes back before answering: the next request may arrive at once.
+          used -= reserved;
+          reserved = 0;
+          return send(412, "taken");
+        }
         throw e;
       } finally {
         await rm(tmp, { force: true });
@@ -106,7 +215,19 @@ const server = createServer(async (req, res) => {
     }
     return send(405, "no");
   } catch (e) {
-    return send(500, String(e));
+    console.error(`request failed: ${e?.code ?? e?.name ?? "error"}`);
+    return send(500, "the store could not do that");
+  } finally {
+    used -= reserved; // give back what a failed or refused write held
   }
 });
-server.listen(port, () => console.error(`blind store on http://127.0.0.1:${port}/ keeping ${root}`));
+// A slow or half-open connection must not hold the store. Uploads get long: a farm link is poor.
+server.headersTimeout = 15_000;
+server.requestTimeout = 10 * 60_000;
+server.keepAliveTimeout = 5_000;
+server.maxConnections = 128;
+server.listen(port, host, () => {
+  const where = server.address();
+  const shown = typeof where === "object" && where ? where.port : port;
+  console.error(`blind store on http://${host.includes(":") ? `[${host}]` : host}:${shown}/ keeping ${root}${token ? " (token required)" : ""}`);
+});

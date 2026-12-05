@@ -25,6 +25,29 @@ contract it speaks is in `packages/kibiina-web/src/http-store.ts`:
 | get | `GET /<name>` returns the bytes or 404 |
 | put-if-absent | `PUT /<name>` with `If-None-Match: *`: 201 written, 412 taken |
 
+### Running the reference store safely (G-060)
+
+`tools/blind-server.mjs` is a stand-in, but people will leave it running on a
+laptop or a spare phone, so it is safe by default:
+
+| Setting | Default | Why |
+|---------|---------|-----|
+| `--host` | `127.0.0.1` | Only this machine can reach it. To serve other devices pass `--host 0.0.0.0`, and then a token of 16 or more characters is required or it will not start |
+| token | none on loopback | Give it as `KIBIINA_STORE_TOKEN`, not `--token`: a command line shows in the process list |
+| `--max-bytes` | 1 GiB (0 for no limit) | One bad client cannot fill the disk. A full store answers 507 |
+| Host header | must name this machine on loopback | Stops a web page reaching it through DNS rebinding. Add a tunnel's name with `--allow-host` |
+| CORS | pages from this machine only, unless a token is set | A tokenless store cannot be written from a stranger's web page. `--origin <url>` (repeatable) lists the pages allowed |
+
+```sh
+KIBIINA_STORE_TOKEN="$(openssl rand -base64 24)" \
+  node tools/blind-server.mjs --dir /srv/kibiina-store --host 0.0.0.0 --port 8787 --origin https://app.example
+```
+
+It holds ciphertext, so a leak shows names, sizes and times only (spec 05).
+Put it behind HTTPS (a tunnel or a reverse proxy) before any phone outside the
+building uses it: the token travels in a header. It is still not a product: no
+rate limit per client, no deletion, one process. A hub that needs no Node is still to do (docs/NEXT.md, section 4).
+
 A real store needs a small adapter that makes these three calls out of its own API, and
 must answer the browser's cross-origin check (CORS) for the app's address. What to
 check before choosing one, each with a date when read (nothing here is checked yet):
