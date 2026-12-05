@@ -53,6 +53,15 @@ if [ "${KIBIINA_SKIP_FMT:-0}" != "1" ]; then
     fi
 fi
 
+# --- numbers -----------------------------------------------------------------
+# A doc change can take a gap, question or ADR number that another branch took.
+if git diff --cached --name-only | grep -q '^docs/'; then
+    if command -v python3 >/dev/null 2>&1 && ! python3 -I scripts/lint-ids.py; then
+        echo -e "${RED}Commit blocked: a gap, question or ADR number is used twice.${NC}"
+        exit 1
+    fi
+fi
+
 # --- personal data -----------------------------------------------------------
 # The staged blobs are scanned by the same script CI runs, so the hook and CI
 # cannot disagree. The private denylist is one extended regex per line, read

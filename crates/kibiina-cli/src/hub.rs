@@ -1,0 +1,438 @@
+//! The hub road: `kibiina hub` serves a folder of sealed files to other
+//! devices, `kibiina link` points this device at a hub, and `roads` gives the
+//! stores a sync should use. See `docs/HUB.md`.
+
+use std::io::Write;
+use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use kibiina_core::crypto::Entropy;
+use kibiina_net::client::Stats;
+use kibiina_net::{HttpStore, Hub, HubConfig, HubUrl, Level, Link, Roster, SecureConfig};
+use kibiina_node::Profile;
+use kibiina_sync::{BlindStore, DirBlindStore};
+
+pub const DEFAULT_LISTEN: &str = "127.0.0.1:8787";
+pub const LAN_LISTEN: &str = "0.0.0.0:8787";
+
+/// What the person asked of `kibiina hub`.
+#[derive(Default)]
+pub struct HubOpts {
+    pub dir: Option<PathBuf>,
+    pub listen: Option<String>,
+    pub lan: bool,
+    pub max_bytes: Option<u64>,
+    pub allow_bearer: bool,
+    pub allow_hosts: Vec<String>,
+    /// Also serve the old shared-token road, which is not encrypted. Always on
+    /// when the hub listens on this device only.
+    pub plain: bool,
+    /// The hub key (64 hex digits, printed by `kibiina link`) of the device that owns this hub. With
+    /// none, the first device to link becomes the owner.
+    pub owner: Option<String>,
+}
+
+/// A secret kept in a file only its owner can read.
+fn write_secret(path: &Path, text: &str) -> Result<(), String> {
+    use std::fs::OpenOptions;
+    let mut o = OpenOptions::new();
+    o.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o
+        .open(path)
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        // A file that already existed keeps its old mode; set it again.
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
+fn read_secret(path: &Path) -> Option<String> {
+    let t = std::fs::read_to_string(path).ok()?;
+    let t = t.trim();
+    (!t.is_empty()).then(|| t.to_string())
+}
+
+/// The token this device's own hub asks for. Made once, 192 bits, kept in the
+/// home folder. `KIBIINA_HUB_TOKEN` overrides it, so a service manager can
+/// supply it without a file.
+fn hub_token(home: &Path) -> Result<String, String> {
+    if let Ok(t) = std::env::var("KIBIINA_HUB_TOKEN")
+        && !t.is_empty()
+    {
+        return Ok(t);
+    }
+    let path = home.join("hub.token");
+    if let Some(t) = read_secret(&path) {
+        return Ok(t);
+    }
+    std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
+    let mut raw = [0u8; 24];
+    kibiina_crypto::OsEntropy.fill(&mut raw);
+    let token = kibiina_core::hex::encode(&raw);
+    write_secret(&path, &token)?;
+    Ok(token)
+}
+
+/// The hub's own key for the secure road and the secret in the link line.
+/// Made once, kept in a file only its owner can read.
+fn hub_channel(home: &Path) -> Result<([u8; 32], [u8; 32]), String> {
+    let path = home.join("hub.channel");
+    if let Some(t) = read_secret(&path) {
+        let (a, b) = t.split_once(' ').ok_or("hub.channel is damaged")?;
+        let dec = |h: &str| {
+            kibiina_core::hex::decode_array::<32>(h).map_err(|_| "hub.channel is damaged")
+        };
+        return Ok((dec(a)?, dec(b)?));
+    }
+    std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
+    let (mut secret, mut psk) = ([0u8; 32], [0u8; 32]);
+    kibiina_crypto::OsEntropy.fill(&mut secret);
+    kibiina_crypto::OsEntropy.fill(&mut psk);
+    write_secret(
+        &path,
+        &format!(
+            "{} {}\n",
+            kibiina_core::hex::encode(&secret),
+            kibiina_core::hex::encode(&psk)
+        ),
+    )?;
+    Ok((secret, psk))
+}
+
+/// The token this device uses to talk to a hub it is linked to.
+fn link_token(home: &Path) -> Option<String> {
+    std::env::var("KIBIINA_HUB_TOKEN")
+        .ok()
+        .filter(|t| !t.is_empty())
+        .or_else(|| read_secret(&home.join("hub-link.token")))
+}
+
+/// The address other devices on this network can reach us at, found without
+/// sending anything: a UDP socket "connected" to a far address only asks the
+/// system which interface it would use.
+fn lan_ip() -> Option<IpAddr> {
+    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.0.2.1:9").ok()?;
+    let ip = s.local_addr().ok()?.ip();
+    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
+}
+
+fn cfg_plain(o: &HubOpts, bound: &SocketAddr) -> bool {
+    o.plain || bound.ip().is_loopback()
+}
+
+/// Where a hub keeps its files.
+pub fn store_dir(home: &Path, o: &HubOpts) -> PathBuf {
+    o.dir.clone().unwrap_or_else(|| home.join("hub-store"))
+}
+
+/// Ask a hub how it is, for `link` to say. Uses the road's own client.
+pub fn check(r: &Road) -> Result<String, String> {
+    // The listing of nothing is the cheapest call every hub answers.
+    r.store
+        .list("0000000000000000/")
+        .map_err(|e| e.to_string())?;
+    Ok(if r.name.contains("khub://") {
+        "Reached the hub over the secure road. Only devices on its list can do this.".to_string()
+    } else {
+        "Reached the hub. It answered with the key you gave.".to_string()
+    })
+}
+
+pub fn human_bytes(n: u64) -> String {
+    match n {
+        0..=999 => format!("{n} bytes"),
+        1_000..=999_999 => format!("{:.1} KB", n as f64 / 1e3),
+        _ => format!("{:.1} MB", n as f64 / 1e6),
+    }
+}
+
+/// Start the hub and keep it going. `tick` runs every `every` seconds on this
+/// thread (the member's own sync against the same folder), and the hub itself
+/// serves on its own threads.
+pub fn serve(
+    home: &Path,
+    o: &HubOpts,
+    every: Option<u64>,
+    mut tick: impl FnMut(&Roster),
+) -> Result<(), String> {
+    let token = hub_token(home)?;
+    let (hub_secret, psk) = hub_channel(home)?;
+    let roster = Arc::new(Roster::open(home.join("hub.roster")).map_err(|e| e.to_string())?);
+    // A hub that is also a member lets its own circle decide who may call.
+    // A blind hub belongs to the first device through, unless told whose it is.
+    let member = every.is_some();
+    if let Some(o) = &o.owner {
+        let key = kibiina_core::hex::decode_array::<32>(o).map_err(
+            |_| "--owner needs the 64 hex digits `kibiina link` printed on the owner's device",
+        )?;
+        roster.claim(key).map_err(|e| e.to_string())?;
+    }
+    let dir = store_dir(home, o);
+    let listen = o
+        .listen
+        .as_deref()
+        .unwrap_or(if o.lan { LAN_LISTEN } else { DEFAULT_LISTEN });
+    let addr: SocketAddr = listen
+        .parse()
+        .map_err(|_| format!("--listen needs an address like 127.0.0.1:8787, not {listen:?}"))?;
+    let mut cfg = HubConfig::new(&dir, &token);
+    if let Some(m) = o.max_bytes {
+        cfg.max_bytes = m;
+    }
+    cfg.allow_bearer = o.allow_bearer;
+    cfg.allowed_hosts = o.allow_hosts.clone();
+    cfg.secure = Some(SecureConfig {
+        hub_secret,
+        psk,
+        roster: roster.clone(),
+        claim_open: !member && o.owner.is_none(),
+    });
+    // The old road sends nothing a watcher can use against a device, but it
+    // does show names, sizes and times. Off the network it is only for the
+    // browser testbed on this machine.
+    cfg.allow_plain = o.plain || addr.ip().is_loopback();
+    let hub = Hub::bind(addr, cfg).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AddrInUse => format!(
+            "{listen} is already in use. Is a hub already running? Choose another with --listen"
+        ),
+        _ => format!("cannot start the hub on {listen}: {e}"),
+    })?;
+    let bound = hub.local_addr();
+    let handle = hub.spawn();
+    println!(
+        "The hub is running. It keeps sealed files in {} and cannot read them.",
+        dir.display()
+    );
+    println!("Listening on {bound}.");
+    let shown = if bound.ip().is_loopback() {
+        println!(
+            "Only this device can reach it. To let your other devices in, stop it and run `kibiina hub --lan`."
+        );
+        bound
+    } else {
+        match lan_ip() {
+            Some(ip) => SocketAddr::new(ip, bound.port()),
+            None => bound,
+        }
+    };
+    let u = HubUrl {
+        host: shown.ip().to_string(),
+        port: shown.port(),
+        token: None,
+        hub_public: Some(kibiina_crypto::channel::public_of(&hub_secret)),
+    };
+    println!("On each other device, run:");
+    println!(
+        "  kibiina link {}",
+        u.with_token(&kibiina_core::hex::encode(&psk))
+    );
+    println!("The road is encrypted, and only devices the circle lists can use it.");
+    if member {
+        println!(
+            "This device is a member, so its own circle decides who may connect. Removing a device from the circle cuts it off here."
+        );
+    } else if o.owner.is_some() {
+        println!("The owner you named is the only device that may add the others.");
+    } else {
+        println!(
+            "The first device to link becomes the owner. Its `kibiina sync` then tells this hub which devices the circle has. Link your own device first."
+        );
+    }
+    println!("The line holds a secret every link needs. Send it only to people you trust.");
+    if cfg_plain(o, &bound) {
+        let plain = HubUrl {
+            hub_public: None,
+            ..u.clone()
+        };
+        println!(
+            "Old road, not encrypted, with a shared key (for a browser on this machine): kibiina link {}",
+            plain.with_token(&token)
+        );
+    }
+    let _ = std::io::stdout().flush();
+    match every {
+        Some(secs) => loop {
+            tick(&roster);
+            std::thread::sleep(std::time::Duration::from_secs(secs));
+        },
+        None => loop {
+            std::thread::park();
+            let _ = &handle;
+        },
+    }
+}
+
+/// Point this device at a hub. The address may carry the secret
+/// (`khub://KEY:SECRET@host:port`, or `http://TOKEN@host:port` for the old
+/// road); it is moved to a private file and the address is kept without it.
+pub fn link(p: &mut Profile, home: &Path, address: &str) -> Result<HubUrl, String> {
+    let url = HubUrl::parse(address)?;
+    if let Some(t) = &url.token {
+        std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
+        write_secret(&home.join("hub-link.token"), t)?;
+    } else if link_token(home).is_none() {
+        return Err("that address has no secret in it. Use the whole line the hub printed".into());
+    }
+    p.set_hub(&url.without_token()).map_err(|e| e.to_string())?;
+    Ok(url)
+}
+
+/// The road to a hub. On the secure road `device_secret` is this device's key,
+/// or on a restore the recovery member's.
+pub fn hub_road(addr: &str, home: &Path, device_secret: &[u8; 32]) -> Result<Road, String> {
+    let url = HubUrl::parse(addr)?;
+    let token = link_token(home)
+        .ok_or("this device has a hub but no secret for it. Run `kibiina link` again with the whole line the hub printed")?;
+    let c = match url.hub_public {
+        Some(hub_public) => {
+            let psk = kibiina_core::hex::decode_array::<32>(&token)
+                .map_err(|_| "the saved hub secret is not a secure-road secret. Run `kibiina link` again with the khub:// line")?;
+            HttpStore::secure(
+                url,
+                Link {
+                    device_secret: *device_secret,
+                    hub_public,
+                    psk,
+                },
+            )
+        }
+        None => HttpStore::new(url, &token),
+    };
+    Ok(Road {
+        name: format!("the hub at {addr}"),
+        stats: Some(c.stats()),
+        store: Box::new(c),
+    })
+}
+
+/// Restore a blank device from the words. A hub on the secure road does not
+/// know a blank device, so the road is opened with the recovery member's key,
+/// which the circle's roster always lists.
+pub fn restore(
+    p: &mut Profile,
+    home: &Path,
+    words: &str,
+) -> Result<kibiina_node::recover::RestoreReport, String> {
+    let secure_hub = p
+        .hub()
+        .is_some_and(|a| HubUrl::parse(a).is_ok_and(|u| u.hub_public.is_some()));
+    if secure_hub {
+        let addr = p.hub().unwrap_or_default().to_string();
+        let mut failed = None;
+        let r = p.restore_with(words, |secret| match hub_road(&addr, home, secret) {
+            Ok(r) => r.store,
+            Err(m) => {
+                failed = Some(m);
+                Box::new(kibiina_sync::MemBlindStore::new())
+            }
+        });
+        if let Some(m) = failed {
+            return Err(m);
+        }
+        return r.map_err(|e| e.to_string());
+    }
+    let roads = roads(p, home).map_err(|_| {
+        "restore needs --folder <the shared folder> or --hub <the hub's line>".to_string()
+    })?;
+    p.restore(words, roads[0].store.as_ref())
+        .map_err(|e| e.to_string())
+}
+
+/// A hub that is a member sets its roster from its own copy of the circle.
+pub fn follow_circle(p: &Profile, roster: &Roster) {
+    let Ok(r) = p.hub_roster() else { return };
+    let devices: Vec<_> = r
+        .devices
+        .iter()
+        .map(|(k, a)| (*k, if *a { Level::Admin } else { Level::Member }))
+        .collect();
+    // A roster of a lower version than the hub holds is an old view of the
+    // circle (an admin sent a newer one). Keep the newer one.
+    let _ = roster.replace(None, r.version, devices);
+}
+
+/// An admin device tells the hub who the circle has, when that changed since
+/// it last did. This is how removing a device from the circle cuts it off the
+/// hub (ADR-0023). Says nothing when there is nothing to say.
+pub fn push_roster(p: &Profile, home: &Path) -> Option<String> {
+    let addr = p.hub()?;
+    let url = HubUrl::parse(addr).ok()?;
+    let hub_public = url.hub_public?;
+    let r = p.hub_roster().ok()?;
+    let me = p.channel_public();
+    if !r.devices.iter().any(|(k, admin)| *admin && *k == me) {
+        return None;
+    }
+    let mark = home.join("hub-roster.sent");
+    let tag = format!("{} {}", kibiina_core::hex::encode(&hub_public), r.version);
+    if read_secret(&mark).as_deref() == Some(tag.as_str()) {
+        return None;
+    }
+    let token = link_token(home)?;
+    let psk = kibiina_core::hex::decode_array::<32>(&token).ok()?;
+    let client = HttpStore::secure(
+        url,
+        Link {
+            device_secret: p.channel_secret(),
+            hub_public,
+            psk,
+        },
+    );
+    let devices: Vec<_> = r
+        .devices
+        .iter()
+        .map(|(k, a)| (*k, if *a { Level::Admin } else { Level::Member }))
+        .collect();
+    match client.send_roster(r.version, &devices) {
+        Ok(_) => {
+            // 409 means the hub already holds this version or a newer one.
+            let _ = write_secret(&mark, &tag);
+            Some(format!(
+                "The hub now knows which {} devices the circle has.",
+                devices.len()
+            ))
+        }
+        Err(e) => Some(format!(
+            "Could not tell the hub which devices the circle has ({e}). Run `kibiina sync` again, or a device you just added cannot use the hub yet."
+        )),
+    }
+}
+
+/// One way to reach the circle's files.
+pub struct Road {
+    pub name: String,
+    pub store: Box<dyn BlindStore>,
+    /// Bytes used, for a hub.
+    pub stats: Option<Arc<Stats>>,
+}
+
+/// The stores this device syncs with: its hub when it has one, and its shared
+/// folder when it has one. Both is fine, and gives the circle two copies.
+pub fn roads(p: &Profile, home: &Path) -> Result<Vec<Road>, String> {
+    let mut out = Vec::new();
+    if let Some(addr) = p.hub() {
+        out.push(hub_road(addr, home, &p.channel_secret())?);
+    }
+    if let Some(f) = p.folder() {
+        out.push(Road {
+            name: format!("the folder {}", f.display()),
+            store: Box::new(DirBlindStore::new(f.to_path_buf())),
+            stats: None,
+        });
+    }
+    if out.is_empty() {
+        return Err("no shared folder is set on this device yet. Say where it is: kibiina sync --folder <the shared folder>, or link a hub: kibiina link <the line the hub printed>".into());
+    }
+    Ok(out)
+}

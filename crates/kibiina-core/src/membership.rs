@@ -12,7 +12,7 @@ use crate::entry::{EntryClass, Header};
 use crate::error::Error;
 use crate::ids::{DeviceId, EntryId, Epoch};
 use crate::log::Log;
-use crate::role::Role;
+use crate::role::{KIND_HEARTBEAT, Role};
 use crate::suite::{AgreementPublic, MAX_AGREEMENT_LEN, check_public};
 
 pub const KIND_CREATE: &str = "circle.create";
@@ -437,6 +437,9 @@ pub struct ControlState {
     pub epoch: Epoch,
     /// The verdict on every control entry held.
     pub status: BTreeMap<EntryId, Status>,
+    /// Entries some control entry names as its control head and has not got
+    /// yet. When one arrives, even a data entry, the verdicts are judged again.
+    pub awaited: std::collections::BTreeSet<EntryId>,
 }
 
 impl ControlState {
@@ -468,7 +471,7 @@ impl ControlState {
                 }
             }
             EntryClass::Data => {
-                if span.role.can_write_kind(&span.allowed, &h.kind) {
+                if span.role.can_write_kind(&span.allowed, &h.kind) || h.kind == KIND_HEARTBEAT {
                     Status::Valid
                 } else {
                     Status::Invalid("the role does not allow this kind")
@@ -476,6 +479,40 @@ impl ControlState {
             }
         }
     }
+
+    /// How much an entry counts toward the author's share of storage (G-022).
+    /// A replica keeps every entry of a member who may write what it wrote. It
+    /// keeps only a bounded amount of the rest.
+    pub fn weight(&self, h: &Header) -> Weight {
+        let Some(m) = self.members.get(&h.author) else {
+            return Weight::Unknown;
+        };
+        let Some(span) = m.span_at(h.seq) else {
+            return Weight::Dead;
+        };
+        match h.class {
+            EntryClass::Control if span.role.can_sign_control() => Weight::Counts,
+            EntryClass::Control => Weight::Dead,
+            EntryClass::Data if span.role.can_write_kind(&span.allowed, &h.kind) => Weight::Counts,
+            EntryClass::Data if h.kind == KIND_HEARTBEAT => Weight::Light,
+            EntryClass::Data => Weight::Dead,
+        }
+    }
+}
+
+/// What an entry weighs against its author's allowance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Weight {
+    /// The author may write this. Kept without a limit.
+    Counts,
+    /// A heartbeat from a role that may write nothing else. Kept up to a limit.
+    Light,
+    /// The author may not write this (removed, demoted, wrong kind). Kept as
+    /// evidence up to a limit.
+    Dead,
+    /// The author has not been added yet. Kept up to a limit shared by all such
+    /// authors.
+    Unknown,
 }
 
 /// Replay the control entries a log holds, in replay order, and say what they
@@ -575,7 +612,10 @@ pub fn evaluate_control(log: &Log) -> ControlState {
             };
             if let Some(head) = h.control_head {
                 match log.get(&head) {
-                    None => return Status::Pending("control head has not arrived"),
+                    None => {
+                        st.awaited.insert(head);
+                        return Status::Pending("control head has not arrived");
+                    }
                     Some(x) if x.header.class != EntryClass::Control => {
                         return Status::Invalid("control head is not a control entry");
                     }

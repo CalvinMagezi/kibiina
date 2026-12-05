@@ -14,14 +14,17 @@ registry package, no store listing and no support promise (ADR-0007, ADR-0011).
 | `kibiina-<version>-aarch64-unknown-linux-musl.tar.gz` | static build, 64-bit ARM Linux (also what Termux on a 64-bit phone should run) |
 | `kibiina-<version>-aarch64-apple-darwin.tar.gz` | Mac with an Apple chip |
 | `kibiina-<version>-x86_64-apple-darwin.tar.gz` | Mac with an Intel chip. Cross-built, so the release run does not execute it |
-| `<each tarball>.sha256` and `SHA256SUMS` | the checksums |
-| `install.sh` | the installer from this repository, with the repository and version filled in |
+| `<each tarball>.sha256` | one checksum each, for a person with a single tarball |
+| `SHA256SUMS` | the checksum of every tarball and of `install.sh` |
+| `SHA256SUMS.sig` | the maintainer's signature on `SHA256SUMS` (ADR-0025). Added by hand, after the draft is checked |
+| `install.sh` | the installer from this repository, with the repository, version and release key filled in |
 
 Each tarball holds the command, `kibiina-device-check` (the device check), both
 licences and `docs/INSTALL.md`.
 
 ## Cutting one
 
+0. **Once:** make the release key and commit its public half (see "The release key"). The workflow refuses a tag until `release/allowed_signers` exists.
 1. Pick the commit. It must be on `main` (the workflow refuses a tag on any other commit). Its `check` run must be green: the personal-data
    scan, secret scan, supply chain, workflow lint, gates and the install road
    (`packaging`). A release is a publication, and nothing here replaces those.
@@ -40,9 +43,19 @@ licences and `docs/INSTALL.md`.
    (except the cross-built Intel Mac file), and uploads to a **draft** release.
    Nobody outside the maintainers can see a draft.
 5. Open the draft. Download the files for the machine you hold. Install one
-   and run `kibiina-device-check`. Read the checksums.
-6. Publish the draft. Only then do the install commands in `docs/INSTALL.md`
-   work for anyone else. `releases/latest` skips pre-releases, so for a trial
+   (`install.sh --unsigned-ok --file ...`, since it is not signed yet) and run
+   `kibiina-device-check`.
+6. **Sign it**, on the machine that holds the key:
+
+   ```sh
+   ./scripts/sign-sums.sh --tag v0.0.0-lab.1 --repo <owner>/<repo> --key ~/path/to/release_key
+   ```
+
+   It checks every downloaded file against `SHA256SUMS`, shows you the list,
+   asks you to type the tag, signs, checks its signature against
+   `release/allowed_signers`, and uploads `SHA256SUMS.sig` to the draft.
+7. Publish the draft. Only then do the install commands in `docs/INSTALL.md`
+   work for anyone else. Do not publish a draft that has no `SHA256SUMS.sig`: the installer refuses it (G-169). `releases/latest` skips pre-releases, so for a trial
    with a suffix give people the exact release URL.
 
 A dry run, without a tag: Actions, then release, then Run workflow. It builds
@@ -58,16 +71,27 @@ packed.
 
 ## What we can and cannot promise today
 
-- **Checksums** catch a broken or half-finished download. They do not stop
-  someone who controls the release page, because the checksum lives beside the
-  file.
-- **No signature, no provenance record yet.** G-067. Until that is closed, a
-  person who needs more than a checksum should build from source at a tag and
-  compare, or take the checksum from the maintainer by another road
-  (`install.sh --sha256`).
-- **No reproducible builds yet.** `package.sh` strips paths and pins file times,
-  and packing is deterministic, but nobody has built the same tag on two
-  machines and compared. Do that before claiming it.
+- **Signed checksums** (ADR-0025). `install.sh` verifies an Ed25519 signature on
+  `SHA256SUMS` and takes each file's checksum only from there, so someone who
+  only controls the release page cannot swap a file. It cannot save a person who
+  runs a swapped `install.sh` and never compares the key fingerprint (below), and
+  it does not make a malicious build safe if the maintainer signs it.
+- **No post-quantum signature yet** (G-167). Forging a release needs a quantum
+  computer at install time, not a recording today. The plan is in ADR-0025.
+- **The first install trusts the key it is given.** Tell people the fingerprint by
+  a road that is not the release page, and have them pass `--key-fingerprint`
+  (G-168).
+- **A build record for each tarball** (G-180). The release workflow asks GitHub
+  to sign a record of which workflow and commit made it (a SLSA provenance
+  attestation). `sign-sums.sh` checks it before signing. Check one yourself with
+  `gh attestation verify <file> --repo <owner>/<repo>`. This trusts GitHub's
+  identity system, which is why it sits beside the offline key, not in place of it.
+- **Same bytes from two folders** (G-181). The `repro` job builds the static Linux
+  command twice from one commit in differently named folders and compares. No
+  signed checksums are made if they differ. It does not show that two different
+  machines agree: do that once by hand (`./scripts/repro-check.sh` on your laptop,
+  then compare with the file from the release) before telling anyone builds are
+  reproducible.
 - **Not run on a phone yet.** G-068. The release run executes the device check
   on Linux x86_64, Linux ARM64 and an Apple-chip Mac, never on a phone.
 - **No browser bundle in a release.** G-069. `scripts/build-web.sh` signs the
@@ -76,21 +100,39 @@ packed.
   is hosted from a build the maintainers make with the offline key
   (`docs/HOSTING.md`).
 
+## The release key
+
+Make it once, on a machine you trust, ideally with no network. A file key with a
+long passphrase is enough: a hardware key costs money we do not need to spend.
+
+```sh
+ssh-keygen -t ed25519 -C "kibiina release key" -f release_key      # choose a long passphrase
+mkdir -p release
+printf 'kibiina-release namespaces="kibiina-release" %s\n' "$(cut -d ' ' -f 1,2 release_key.pub)" > release/allowed_signers
+ssh-keygen -l -f release_key.pub                                    # the fingerprint to hand out
+```
+
+- Commit `release/allowed_signers` (the public half only) in a pull request.
+  Never commit `release_key` (the scan refuses `*.key` and `*.pem`, but a file
+  with no extension is your job).
+- Keep `release_key` on two USB sticks in two places, with the passphrase written
+  down somewhere else. Losing every copy means a new key and a notice to everyone.
+- Give the fingerprint to the people who install, by message or in person, and
+  print it on the lab card. Do not rely on the release page for it.
+- To rotate or replace a lost or stolen key: new key, a pull request that changes
+  `release/allowed_signers`, a new tag, and a notice with the new fingerprint.
+
 ## What to build next, in order
 
-1. **Sign the checksum file with a key kept offline**, and have `install.sh`
-   check the signature when it can. The choice of scheme is a cryptographic
-   decision, so it needs an ADR beside ADR-0006 (Q32). A hash-based signature
-   (SLH-DSA, FIPS 205) is the cautious choice for a rarely made signature that
-   must hold up against a future quantum computer, because its size does not
-   matter when we sign one small file. Do not write the scheme: use an audited
-   implementation.
-2. **A provenance record** from the build (GitHub's artifact attestation), which
-   says which workflow and commit made a file. It needs one more action, pinned
-   to a full commit hash like the others. Add it in a change that also pins it.
-3. **Two machines, one tag, the same bytes.**
+1. **Two machines, one tag, the same bytes.** Build the tag on a Linux laptop with
+   `scripts/package.sh --target x86_64-unknown-linux-musl --version <tag version>`
+   and compare the checksum with the release's.
+2. **Turn an unsigned published release back into a draft** (G-169).
+3. **The command checks its own updates** with Ed25519 and ML-DSA-65 together
+   (ADR-0025 point 6), so no outside tool and a post-quantum signature.
 4. **Android 32-bit and Windows**, only when a device in the lab needs them.
-5. **A signed browser bundle**, once the release key's home is decided.
+5. **A signed browser bundle**, once the release key's home is decided. The key
+   above is for the command. The web bundle has its own key (`docs/HOSTING.md`).
 
 ## Rules
 

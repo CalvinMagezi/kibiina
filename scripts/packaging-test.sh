@@ -18,11 +18,11 @@ target="${KIBIINA_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
 version="0.0.0-packaging-test"
 
 echo "== shell scripts parse and lint"
-for f in scripts/install.sh scripts/device-smoke.sh scripts/package.sh scripts/packaging-test.sh; do
+for f in scripts/install.sh scripts/bootstrap.sh scripts/device-smoke.sh scripts/package.sh scripts/packaging-test.sh; do
   sh -n "$f" 2>/dev/null || bash -n "$f"
 done
 if command -v shellcheck >/dev/null 2>&1; then
-  shellcheck scripts/install.sh scripts/device-smoke.sh scripts/package.sh scripts/packaging-test.sh
+  shellcheck scripts/install.sh scripts/bootstrap.sh scripts/device-smoke.sh scripts/package.sh scripts/packaging-test.sh
 else
   echo "shellcheck is not installed: skipped"
 fi
@@ -64,9 +64,40 @@ if sh scripts/install.sh --file "$work/damaged.tar.gz" --sha256 "$want" --dir "$
   exit 1
 fi
 
+echo "== a 32-bit Android phone is told to build from source"
+mkdir "$work/fake-uname"
+cat > "$work/fake-uname/uname" <<'FAKE'
+#!/bin/sh
+case "$1" in
+  -s) echo Linux ;;
+  -m) echo armv8l ;;
+  -o) echo Android ;;
+  *) echo Linux ;;
+esac
+FAKE
+chmod 755 "$work/fake-uname/uname"
+if PATH="$work/fake-uname:$PATH" sh scripts/install.sh --file "$tarball" --dir "$work/bin5" 2>"$work/err"; then
+  echo "FAIL: a 32-bit phone was given a 64-bit file" >&2
+  exit 1
+fi
+grep -q "docs/ANDROID.md" "$work/err"
+test ! -e "$work/bin5/kibiina"
+
 echo "== an installer that does not know its repository says so"
 if sh scripts/install.sh --dir "$work/bin4" 2>"$work/err"; then
   echo "FAIL: installed with no source" >&2
+  exit 1
+fi
+grep -q "KIBIINA_REPO" "$work/err"
+
+echo "== the bootstrap plans its steps without changing anything"
+HOME="$work/boot-home" sh scripts/bootstrap.sh --dry-run --from-source >"$work/boot.out" </dev/null
+grep -q "dry run" "$work/boot.out"
+grep -q "would run: cargo install --locked" "$work/boot.out"
+test ! -e "$work/boot-home/.local/bin/kibiina"
+echo "== the bootstrap piped in with no repository says what to set"
+if (cd "$work" && HOME="$work/boot-home" sh <"$root/scripts/bootstrap.sh" 2>"$work/err"); then
+  echo "FAIL: the bootstrap ran with no idea where to fetch from" >&2
   exit 1
 fi
 grep -q "KIBIINA_REPO" "$work/err"

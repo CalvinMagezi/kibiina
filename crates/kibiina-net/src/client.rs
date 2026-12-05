@@ -1,0 +1,717 @@
+//! The client: a [`BlindStore`] that lives on a hub. Made for a poor road:
+//!
+//! * One connection is kept for a whole sync, so a round does not pay a new
+//!   handshake for every name.
+//! * A listing that has not changed costs a few hundred bytes (`ETag`).
+//! * A download that breaks is continued from the byte where it stopped.
+//! * A large upload goes in pieces, and after a break the hub is asked how
+//!   much arrived. Nothing already sent is sent twice.
+//! * Every write and read carries its SHA-256, so a flipped bit is caught
+//!   before it becomes a name that can never be written again.
+//! * Retries wait longer each time and give up only after several tries in a
+//!   row that moved nothing. A failed round costs nothing but time.
+//! * It counts the bytes it used, so a person on paid data can be told.
+
+use std::collections::HashMap;
+use std::io::BufReader;
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use kibiina_crypto::mac::sha256;
+use kibiina_sync::{BlindStore, StoreError, validate_name};
+
+use crate::auth::{self, Covered};
+use crate::http::{Head, HeadError, hex, read_body, read_head, write_message};
+use crate::roster::{self, Level};
+use crate::url::HubUrl;
+use crate::wire::{self, Link, Tap, Wire};
+
+/// How patient the client is.
+#[derive(Debug, Clone)]
+pub struct Retry {
+    /// Tries in a row that move nothing before giving up.
+    pub attempts: u32,
+    /// First wait; doubles each time.
+    pub base: Duration,
+    pub max: Duration,
+    pub connect_timeout: Duration,
+    /// How long one read or write may wait.
+    pub io_timeout: Duration,
+    /// Objects larger than this go in pieces of this size.
+    pub piece: usize,
+}
+
+impl Default for Retry {
+    fn default() -> Self {
+        Self {
+            attempts: 6,
+            base: Duration::from_secs(1),
+            max: Duration::from_secs(20),
+            connect_timeout: Duration::from_secs(10),
+            io_timeout: Duration::from_secs(30),
+            piece: 256 * 1024,
+        }
+    }
+}
+
+impl Retry {
+    /// No waiting, for tests.
+    pub fn instant() -> Self {
+        Self {
+            base: Duration::from_millis(1),
+            max: Duration::from_millis(5),
+            connect_timeout: Duration::from_secs(2),
+            io_timeout: Duration::from_secs(5),
+            ..Self::default()
+        }
+    }
+}
+
+/// What the client used, in bytes on the wire (heads included).
+#[derive(Debug, Default)]
+pub struct Stats {
+    pub(crate) sent: AtomicU64,
+    pub(crate) received: AtomicU64,
+    requests: AtomicU64,
+    retries: AtomicU64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StatsSnapshot {
+    pub sent: u64,
+    pub received: u64,
+    pub requests: u64,
+    pub retries: u64,
+}
+
+impl Stats {
+    pub fn snapshot(&self) -> StatsSnapshot {
+        StatsSnapshot {
+            sent: self.sent.load(Ordering::Relaxed),
+            received: self.received.load(Ordering::Relaxed),
+            requests: self.requests.load(Ordering::Relaxed),
+            retries: self.retries.load(Ordering::Relaxed),
+        }
+    }
+}
+
+/// Why one exchange did not finish.
+struct Fail {
+    /// Worth trying again.
+    transient: bool,
+    msg: String,
+    /// Body bytes that arrived before it broke, and the status they came with.
+    partial: Vec<u8>,
+    code: Option<u16>,
+    wait: Option<Duration>,
+}
+
+impl Fail {
+    fn transient(msg: impl Into<String>) -> Self {
+        Fail {
+            transient: true,
+            msg: msg.into(),
+            partial: Vec::new(),
+            code: None,
+            wait: None,
+        }
+    }
+    fn fatal(msg: impl Into<String>) -> Self {
+        Fail {
+            transient: false,
+            ..Fail::transient(msg)
+        }
+    }
+}
+
+struct Req {
+    method: &'static str,
+    target: String,
+    cov: Covered,
+    if_none_match: Option<String>,
+    range_from: Option<u64>,
+    body: Vec<u8>,
+}
+
+impl Req {
+    fn get(target: String) -> Req {
+        Req {
+            method: "GET",
+            target,
+            cov: Covered::default(),
+            if_none_match: None,
+            range_from: None,
+            body: Vec::new(),
+        }
+    }
+}
+
+struct Reply {
+    code: u16,
+    head: Head,
+    body: Vec<u8>,
+}
+
+/// The most a response body may hold. Segments are at most 8 MiB open.
+const MAX_REPLY: u64 = 17 << 20;
+const MAX_LIST_BYTES: u64 = 8 << 20;
+
+pub struct HttpStore {
+    url: HubUrl,
+    key: [u8; 32],
+    /// The secure road, when the link line has the hub's key (ADR-0023).
+    link: Option<Link>,
+    retry: Retry,
+    conn: Mutex<Option<BufReader<Wire>>>,
+    lists: Mutex<HashMap<String, (String, Vec<String>)>>,
+    stats: Arc<Stats>,
+}
+
+impl HttpStore {
+    /// `token` is the hub's shared secret. It is not kept in the address.
+    pub fn new(url: HubUrl, token: &str) -> Self {
+        Self::with_retry(url, token, Retry::default())
+    }
+
+    pub fn with_retry(url: HubUrl, token: &str, retry: Retry) -> Self {
+        Self {
+            url,
+            key: auth::derive_key(token),
+            link: None,
+            retry,
+            conn: Mutex::new(None),
+            lists: Mutex::new(HashMap::new()),
+            stats: Arc::new(Stats::default()),
+        }
+    }
+
+    /// A client for the secure road: the device's own key, the hub's pinned
+    /// key and the secret from the link line. No token is sent, because the
+    /// handshake already says who is calling.
+    pub fn secure(url: HubUrl, link: Link) -> Self {
+        Self::secure_with_retry(url, link, Retry::default())
+    }
+
+    pub fn secure_with_retry(url: HubUrl, link: Link, retry: Retry) -> Self {
+        let mut s = Self::with_retry(url, "unused-on-the-secure-road", retry);
+        s.link = Some(link);
+        s
+    }
+
+    /// Send the roster of devices the hub talks to (an admin device only).
+    /// `Ok(false)` means the hub holds one this new or newer.
+    pub fn send_roster(
+        &self,
+        version: u64,
+        devices: &[([u8; 32], Level)],
+    ) -> Result<bool, StoreError> {
+        let body = roster::render_devices(devices).into_bytes();
+        let target = format!("/?roster={version}");
+        let reply = self.run_raw(|_| {
+            let mut r = Req::get(target.clone());
+            r.method = "PUT";
+            r.cov.content_length = Some(body.len() as u64);
+            r.body = body.clone();
+            r
+        })?;
+        match reply.code {
+            200 => Ok(true),
+            409 => Ok(false),
+            403 => Err(io_err(
+                "this device is not an admin of the hub, so it cannot change who may use it",
+            )),
+            c => Err(io_err(&format!("the hub answered {c} to the roster"))),
+        }
+    }
+
+    pub fn stats(&self) -> Arc<Stats> {
+        self.stats.clone()
+    }
+
+    pub fn address(&self) -> String {
+        self.url.without_token()
+    }
+
+    /// Ask the hub how full it is: `(bytes used, limit or 0)`.
+    pub fn status(&self) -> Result<(u64, u64), StoreError> {
+        let reply = self.run(|_| Req::get("/?status".into()))?;
+        let text = String::from_utf8_lossy(&reply.body).into_owned();
+        let num = |key: &str| -> Option<u64> {
+            let at = text.find(&format!("\"{key}\":"))? + key.len() + 3;
+            let digits: String = text[at..]
+                .chars()
+                .take_while(char::is_ascii_digit)
+                .collect();
+            digits.parse().ok()
+        };
+        match (num("used"), num("max")) {
+            (Some(u), Some(m)) => Ok((u, m)),
+            _ => Err(io_err("the hub's answer was not what a Kibiina hub says")),
+        }
+    }
+
+    fn connect(&self) -> Result<BufReader<Wire>, Fail> {
+        let addrs: Vec<_> = self
+            .url
+            .authority()
+            .to_socket_addrs()
+            .map_err(|e| Fail::transient(format!("cannot find {} ({e})", self.url.host)))?
+            .collect();
+        let mut last = String::from("no address");
+        for a in addrs {
+            match TcpStream::connect_timeout(&a, self.retry.connect_timeout) {
+                Ok(s) => {
+                    let _ = s.set_nodelay(true);
+                    let _ = s.set_write_timeout(Some(self.retry.io_timeout));
+                    let _ = s.set_read_timeout(Some(self.retry.io_timeout));
+                    let wire = match &self.link {
+                        None => Wire::plain(s, Some(self.stats.clone())),
+                        Some(l) => wire::connect(Tap::new(s, Some(self.stats.clone())), l)
+                            .map_err(|e| {
+                                Fail::transient(format!(
+                                    "the secure hello to the hub failed ({e}). The hub may be \
+                                     off, may not have this device on its list, or the link line \
+                                     may be wrong"
+                                ))
+                            })?,
+                    };
+                    return Ok(BufReader::with_capacity(32 * 1024, wire));
+                }
+                Err(e) => last = e.to_string(),
+            }
+        }
+        Err(Fail::transient(format!(
+            "cannot reach the hub at {} ({last})",
+            self.url.authority()
+        )))
+    }
+
+    /// One request and its answer, on the kept connection. A kept connection
+    /// that the hub closed while we were idle is replaced once, silently.
+    fn exchange(&self, req: &Req) -> Result<Reply, Fail> {
+        let mut guard = self.conn.lock().unwrap();
+        let mut reused = guard.is_some();
+        loop {
+            let mut conn = match guard.take() {
+                Some(c) => c,
+                None => self.connect()?,
+            };
+            match self.exchange_on(&mut conn, req) {
+                Ok((reply, keep)) => {
+                    if keep {
+                        *guard = Some(conn);
+                    }
+                    return Ok(reply);
+                }
+                // A big body is not sent twice on a guess: the caller asks the hub first.
+                Err(f)
+                    if reused
+                        && f.transient
+                        && f.partial.is_empty()
+                        && f.code.is_none()
+                        && req.body.len() < 4096 =>
+                {
+                    reused = false; // try once on a fresh connection
+                }
+                Err(f) => return Err(f),
+            }
+        }
+    }
+
+    fn exchange_on(&self, c: &mut BufReader<Wire>, req: &Req) -> Result<(Reply, bool), Fail> {
+        self.stats.requests.fetch_add(1, Ordering::Relaxed);
+        let mut h: Vec<(&str, String)> = vec![
+            ("host", self.url.authority()),
+            (
+                "user-agent",
+                format!("kibiina/{}", env!("CARGO_PKG_VERSION")),
+            ),
+        ];
+        // The secure road proves the caller in the handshake. Spending 90
+        // bytes on every request to say it again would cost a person on
+        // paid data for nothing.
+        if self.link.is_none() {
+            h.push((
+                "authorization",
+                auth::header_value(&self.key, req.method, &req.target, &req.cov),
+            ));
+        }
+        if let Some(n) = req.cov.content_length {
+            h.push(("content-length", n.to_string()));
+        }
+        if let Some(s) = &req.cov.sha256 {
+            h.push(("x-kibiina-sha256", s.clone()));
+        }
+        if let Some(n) = req.cov.total {
+            h.push(("x-kibiina-total", n.to_string()));
+        }
+        if let Some(n) = req.cov.offset {
+            h.push(("x-kibiina-offset", n.to_string()));
+        }
+        if let Some(e) = &req.if_none_match {
+            h.push(("if-none-match", e.clone()));
+        }
+        if let Some(n) = req.range_from {
+            h.push(("range", format!("bytes={n}-")));
+        }
+        let first = format!("{} {} HTTP/1.1", req.method, req.target);
+        write_message(c.get_mut(), &first, &h, &req.body)
+            .map_err(|e| Fail::transient(format!("the connection broke while sending ({e})")))?;
+        let head = read_head(c, self.retry.io_timeout).map_err(|e| match e {
+            HeadError::Closed => Fail::transient("the hub closed the connection"),
+            HeadError::TimedOut => Fail::transient("the hub did not answer in time"),
+            HeadError::Bad(why) => {
+                Fail::fatal(format!("the hub's answer was not understood ({why})"))
+            }
+            HeadError::Io(e) => Fail::transient(format!("the connection broke ({e})")),
+        })?;
+        let code: u16 = head
+            .first
+            .strip_prefix("HTTP/1.1 ")
+            .and_then(|r| r.get(..3))
+            .and_then(|c| c.parse().ok())
+            .ok_or_else(|| Fail::fatal("the hub's answer was not understood"))?;
+        if head.header("transfer-encoding").is_some() {
+            return Err(Fail::fatal(
+                "the hub's answer used chunked encoding, which this build does not read",
+            ));
+        }
+        let len = head
+            .content_length()
+            .map_err(|_| Fail::fatal("the hub's answer had a bad length"))?
+            .unwrap_or(0);
+        let cap = if req.target.starts_with("/?list") {
+            MAX_LIST_BYTES
+        } else {
+            MAX_REPLY
+        };
+        if len > cap {
+            return Err(Fail::fatal(
+                "the hub's answer is larger than any a hub should send",
+            ));
+        }
+        let mut body = Vec::with_capacity(len.min(1 << 20) as usize);
+        let res = read_body(
+            c,
+            len,
+            self.retry.io_timeout,
+            Duration::from_secs(15 * 60),
+            |chunk| {
+                body.extend_from_slice(chunk);
+                Ok(())
+            },
+        );
+        if let Err(e) = res {
+            let mut f = Fail::transient(format!("the connection broke while receiving ({e})"));
+            f.partial = body;
+            f.code = Some(code);
+            return Err(f);
+        }
+        let keep = !head
+            .header("connection")
+            .is_some_and(|v| v.eq_ignore_ascii_case("close"));
+        let wait = head
+            .header("retry-after")
+            .and_then(|v| v.parse::<u64>().ok())
+            .map(|s| Duration::from_secs(s.min(60)));
+        let reply = Reply { code, head, body };
+        // Statuses that mean "not now" are failures the caller may retry; the
+        // others are answers.
+        if matches!(code, 429 | 500 | 502 | 503 | 504) {
+            let mut f = Fail::transient(format!("the hub said {code}"));
+            f.wait = wait;
+            f.code = Some(code);
+            return Err(f);
+        }
+        Ok((reply, keep))
+    }
+
+    /// Run a request until it gets an answer, waiting longer each time. `build`
+    /// makes the request for each try.
+    fn run(&self, build: impl FnMut(u32) -> Req) -> Result<Reply, StoreError> {
+        let r = self.run_raw(build)?;
+        self.definite(r)
+    }
+
+    /// Like [`Self::run`], but the refusals come back as replies.
+    fn run_raw(&self, mut build: impl FnMut(u32) -> Req) -> Result<Reply, StoreError> {
+        let mut stuck = 0u32;
+        let mut n = 0u32;
+        loop {
+            let req = build(n);
+            match self.exchange(&req) {
+                Ok(r) => return Ok(r),
+                Err(f) if f.transient => {
+                    stuck += 1;
+                    self.pause(stuck, &f)?;
+                }
+                Err(f) => return Err(io_err(&f.msg)),
+            }
+            n += 1;
+        }
+    }
+
+    /// Sleep before the next try, or give up when too many tries moved nothing.
+    fn pause(&self, stuck: u32, f: &Fail) -> Result<(), StoreError> {
+        if stuck >= self.retry.attempts {
+            return Err(io_err(&format!(
+                "{}. Gave up after {stuck} tries. Nothing is lost: this device keeps its records and tries again next time",
+                f.msg
+            )));
+        }
+        self.stats.retries.fetch_add(1, Ordering::Relaxed);
+        let backoff = self
+            .retry
+            .base
+            .saturating_mul(1u32 << (stuck - 1).min(10))
+            .min(self.retry.max);
+        std::thread::sleep(f.wait.unwrap_or(backoff));
+        Ok(())
+    }
+
+    /// Turn the statuses that mean "you may not" into plain words.
+    fn definite(&self, r: Reply) -> Result<Reply, StoreError> {
+        match r.code {
+            401 => Err(io_err(
+                "the hub did not accept this device's token. Link this device to the hub again",
+            )),
+            403 if self.link.is_some() => Err(io_err(
+                "the hub no longer has this device on its list. If it was removed from the circle that is right. If not, ask someone who looks after the circle",
+            )),
+            403 => Err(io_err("the hub refused this request")),
+            507 => Err(io_err(
+                "the hub is full. Ask whoever looks after it to make room or raise its limit",
+            )),
+            413 => Err(io_err("the hub refused a file as too big")),
+            _ => Ok(r),
+        }
+    }
+
+    fn list_target(prefix: &str) -> String {
+        // Names use only a-z 0-9 . _ - and /, which need no escaping.
+        format!("/?list={prefix}")
+    }
+}
+
+fn io_err(msg: &str) -> StoreError {
+    StoreError::Io(msg.to_string())
+}
+
+/// A listing: a JSON array of names, each checked against the naming rules, so
+/// a hub (or something pretending to be one) cannot put a path in our hands.
+fn parse_names(body: &[u8]) -> Result<Vec<String>, StoreError> {
+    let bad = || io_err("the hub's listing was not what a Kibiina hub sends");
+    let text = std::str::from_utf8(body).map_err(|_| bad())?.trim();
+    let inner = text
+        .strip_prefix('[')
+        .and_then(|t| t.strip_suffix(']'))
+        .ok_or_else(bad)?
+        .trim();
+    let mut names = Vec::new();
+    if inner.is_empty() {
+        return Ok(names);
+    }
+    for item in inner.split(',') {
+        let n = item
+            .trim()
+            .strip_prefix('"')
+            .and_then(|t| t.strip_suffix('"'))
+            .ok_or_else(bad)?;
+        validate_name(n).map_err(|_| bad())?;
+        names.push(n.to_string());
+    }
+    Ok(names)
+}
+
+impl BlindStore for HttpStore {
+    fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        // A prefix we would not send is a prefix with nothing under it.
+        if prefix.len() > 200
+            || !prefix.bytes().all(|b| {
+                b.is_ascii_lowercase()
+                    || b.is_ascii_digit()
+                    || matches!(b, b'.' | b'_' | b'-' | b'/')
+            })
+        {
+            return Err(StoreError::BadName(prefix.to_string()));
+        }
+        let cached = self.lists.lock().unwrap().get(prefix).cloned();
+        let reply = self.run(|_| {
+            let mut r = Req::get(Self::list_target(prefix));
+            r.if_none_match = cached.as_ref().map(|(e, _)| e.clone());
+            r
+        })?;
+        match reply.code {
+            304 => cached
+                .map(|(_, names)| names)
+                .ok_or_else(|| io_err("the hub said nothing changed, but nothing was asked")),
+            200 => {
+                let names = parse_names(&reply.body)?;
+                if let Some(etag) = reply.head.header("etag") {
+                    self.lists
+                        .lock()
+                        .unwrap()
+                        .insert(prefix.to_string(), (etag.to_string(), names.clone()));
+                }
+                Ok(names)
+            }
+            c => Err(io_err(&format!("the hub answered {c} to a listing"))),
+        }
+    }
+
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        validate_name(name)?;
+        let target = format!("/{name}");
+        let mut have: Vec<u8> = Vec::new();
+        let mut want_sha: Option<String> = None;
+        let mut stuck = 0u32;
+        let mut total_tries = 0u32;
+        loop {
+            total_tries += 1;
+            if total_tries > 400 {
+                return Err(io_err("the download kept breaking"));
+            }
+            let mut req = Req::get(target.clone());
+            req.range_from = (!have.is_empty()).then_some(have.len() as u64);
+            let outcome = self.exchange(&req);
+            match outcome {
+                Ok(r) => {
+                    let r = self.definite(r)?;
+                    match r.code {
+                        404 if have.is_empty() => return Ok(None),
+                        200 => {
+                            // The whole thing, whatever we held before.
+                            have = r.body;
+                        }
+                        206 => {
+                            let from = r
+                                .head
+                                .header("content-range")
+                                .and_then(|v| v.strip_prefix("bytes "))
+                                .and_then(|v| v.split('-').next())
+                                .and_then(|v| v.parse::<usize>().ok());
+                            if from != Some(have.len()) {
+                                have.clear();
+                                continue; // ask for all of it again
+                            }
+                            have.extend_from_slice(&r.body);
+                        }
+                        c => return Err(io_err(&format!("the hub answered {c} to a read"))),
+                    }
+                    want_sha = r
+                        .head
+                        .header("x-kibiina-sha256")
+                        .map(str::to_string)
+                        .or(want_sha);
+                    // A hub that sends a digest lets us catch a bad copy here.
+                    if let Some(w) = &want_sha
+                        && *w != hex(&sha256(&have))
+                    {
+                        have.clear();
+                        want_sha = None;
+                        stuck += 1;
+                        self.pause(stuck, &Fail::transient("a download arrived damaged"))?;
+                        continue;
+                    }
+                    return Ok(Some(have));
+                }
+                Err(f) if f.transient => {
+                    let before = have.len();
+                    match f.code {
+                        Some(200) => have = f.partial.clone(),
+                        Some(206) => have.extend_from_slice(&f.partial),
+                        _ => {}
+                    }
+                    if have.len() > before {
+                        stuck = 0; // it moved: keep going
+                    }
+                    stuck += 1;
+                    self.pause(stuck, &f)?;
+                }
+                Err(f) => return Err(io_err(&f.msg)),
+            }
+        }
+    }
+
+    fn put_if_absent(&self, name: &str, bytes: &[u8]) -> Result<bool, StoreError> {
+        validate_name(name)?;
+        let total = bytes.len() as u64;
+        let sha = hex(&sha256(bytes));
+        let target = format!("/{name}");
+        let mut offset = 0u64;
+        let mut stuck = 0u32;
+        let mut tries = 0u32;
+        // After a break in a large upload, ask how much arrived before sending
+        // more: a question of a few hundred bytes, not a piece sent twice.
+        let mut probe = false;
+        loop {
+            tries += 1;
+            if tries > 2000 {
+                return Err(io_err("the upload kept breaking"));
+            }
+            let end = (offset + self.retry.piece as u64).min(total);
+            let whole = offset == 0 && end == total;
+            let (end, whole) = if probe { (offset, false) } else { (end, whole) };
+            let req = Req {
+                method: "PUT",
+                target: target.clone(),
+                cov: Covered {
+                    content_length: Some(end - offset),
+                    sha256: Some(sha.clone()),
+                    total: (!whole).then_some(total),
+                    offset: (!whole).then_some(offset),
+                },
+                if_none_match: Some("*".into()),
+                range_from: None,
+                body: bytes[offset as usize..end as usize].to_vec(),
+            };
+            let have_header = |r: &Reply| {
+                r.head
+                    .header("x-kibiina-have")
+                    .and_then(|v| v.parse::<u64>().ok())
+            };
+            match self.exchange(&req) {
+                Ok(r) => {
+                    let r = self.definite(r)?;
+                    match r.code {
+                        201 => return Ok(true),
+                        412 => return Ok(false),
+                        202 | 409 => {
+                            probe = false;
+                            let Some(have) = have_header(&r).filter(|h| *h <= total) else {
+                                return Err(io_err(
+                                    "the hub's answer to an upload was not understood",
+                                ));
+                            };
+                            if have > offset {
+                                stuck = 0;
+                            } else {
+                                stuck += 1;
+                                self.pause(stuck, &Fail::transient("the upload did not move"))?;
+                            }
+                            offset = have;
+                        }
+                        422 => {
+                            // Damaged on the way. The hub dropped what it held.
+                            offset = 0;
+                            stuck += 1;
+                            self.pause(stuck, &Fail::transient("an upload arrived damaged"))?;
+                        }
+                        c => return Err(io_err(&format!("the hub answered {c} to an upload"))),
+                    }
+                }
+                Err(f) if f.transient => {
+                    stuck += 1;
+                    self.pause(stuck, &f)?;
+                    // A piece may have landed, or half of it, even though the
+                    // answer did not arrive. A small object has no half to keep.
+                    probe = total > self.retry.piece as u64;
+                }
+                Err(f) => return Err(io_err(&f.msg)),
+            }
+        }
+    }
+}

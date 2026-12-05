@@ -5,7 +5,7 @@
 //! `init`, `recovery.secret`. The circle in memory is rebuilt from the entries
 //! on every open, since the log is the truth (ADR-0008).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "native")]
 use std::fs;
 #[cfg(feature = "native")]
@@ -32,6 +32,9 @@ use kibiina_sync::{BlindStore, DirBlindStore, Keys, MemBlindStore, SyncReport};
 
 use crate::bundle::{Files, decode_bundle, encode_bundle};
 use crate::code::{Invite, JoinRequest};
+use crate::snapshot::{
+    self, Mark, NoteVerifier, OpenReport, SNAPSHOT_KEY, Snapshot, chain_start, chain_step,
+};
 
 /// A device's secrets. Never leave the profile folder.
 pub(crate) struct Device {
@@ -68,6 +71,12 @@ pub(crate) fn io(e: std::io::Error) -> Error {
     Error::Storage(e.to_string())
 }
 
+/// A directory with at least this many segments we have dealt with is long enough
+/// that asking each author for what is new beats listing it whole.
+const DELTA_MIN_FILES: usize = 64;
+/// How often a long directory is listed whole.
+const FULL_LISTING_EVERY_MS: u64 = 86_400_000;
+
 static CLOCK: std::sync::OnceLock<fn() -> u64> = std::sync::OnceLock::new();
 
 /// Tell this library where time comes from, once. A browser build has no system
@@ -90,6 +99,66 @@ pub(crate) fn random32() -> [u8; 32] {
     let mut b = [0u8; 32];
     OsEntropy.fill(&mut b);
     b
+}
+
+/// Write a file only its owner can read, replacing one that is there. For the
+/// recovery card and anything else that holds the words (G-133).
+#[cfg(feature = "native")]
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(io)?;
+        // A file that was already there keeps its old mode: tighten it.
+        f.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(io)?;
+        f.write_all(bytes).map_err(io)?;
+        f.sync_all().map_err(io)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(path, bytes).map_err(io)
+    }
+}
+
+/// Keep the profile folder and its database away from other people on a shared
+/// machine. The database holds the circle's keys (G-133).
+#[cfg(feature = "native")]
+fn make_private(dir: &Path, made: bool, db: &Path) -> Result<(), Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        if made {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(io)?;
+        }
+        // Make the file before SQLite does, so it is never open to others, even briefly.
+        fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(db)
+            .map_err(io)?;
+        for suffix in ["", "-wal", "-shm"] {
+            let mut name = db.as_os_str().to_owned();
+            name.push(suffix);
+            let p = PathBuf::from(name);
+            if p.exists() {
+                fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).map_err(io)?;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (dir, made, db);
+    }
+    Ok(())
 }
 
 /// Write a secret file that only the owner can read.
@@ -122,6 +191,14 @@ pub struct Created {
     pub words: Vec<String>,
 }
 
+/// The devices a hub should serve, from the circle log (`Profile::hub_roster`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubRoster {
+    pub version: u64,
+    /// `(channel public key, is an admin)`.
+    pub devices: Vec<([u8; 32], bool)>,
+}
+
 /// One row of `list`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -139,18 +216,31 @@ pub struct Profile {
     pub(crate) circle: Option<Circle>,
     pub(crate) keys: Keys,
     pub(crate) folder: Option<PathBuf>,
+    /// The address of a hub (no token in it), when this device uses one.
+    pub(crate) hub: Option<String>,
     /// Argon2 settings for the recovery phrase. Production unless a test says otherwise.
     pub(crate) argon: kibiina_crypto::recovery::Argon,
     /// How old a restore claim must be to count as abandoned.
     pub(crate) claim_stale_ms: u64,
+    /// How far this device's own checks have got, per author (ADR-0022).
+    pub(crate) marks: BTreeMap<DeviceId, Mark>,
+    pub(crate) note_full_ms: u64,
+    pub(crate) note_cursor: u64,
+    /// What the last open did.
+    pub(crate) opened: OpenReport,
+    /// Pieces of pictures on this device and in no store (told by the app).
+    pub(crate) waiting: kibiina_backup::Waiting,
 }
 
 impl Profile {
     /// Open a profile folder, making it and a new device key on first use.
     #[cfg(feature = "native")]
     pub fn open(dir: &Path, label: &str) -> Result<Self, Error> {
+        let made = !dir.exists();
         fs::create_dir_all(dir).map_err(io)?;
         let key_path = dir.join("device.key");
+        let db_path = dir.join("state.db");
+        make_private(dir, made, &db_path)?;
         let (seed, secret) = if key_path.exists() {
             let text = fs::read_to_string(&key_path).map_err(io)?;
             let (a, b) = text
@@ -166,7 +256,9 @@ impl Profile {
             )?;
             (seed, secret)
         };
-        let store = SqliteStore::open(&dir.join("state.db"))?;
+        let store = SqliteStore::open(&db_path)?;
+        // SQLite may have made the -wal and -shm files just now.
+        make_private(dir, false, &db_path)?;
         Self::from_parts(seed, secret, Box::new(store), dir.to_path_buf(), label)
     }
 
@@ -192,8 +284,14 @@ impl Profile {
             circle: None,
             keys: Keys::new(),
             folder: None,
+            hub: None,
             argon: kibiina_crypto::recovery::PRODUCTION,
             claim_stale_ms: 15 * 60 * 1000,
+            marks: BTreeMap::new(),
+            note_full_ms: 0,
+            note_cursor: 0,
+            opened: OpenReport::none(),
+            waiting: kibiina_backup::Waiting::default(),
         };
         p.load()?;
         Ok(p)
@@ -205,6 +303,9 @@ impl Profile {
             self.label = String::from_utf8_lossy(&l).into_owned();
         } else {
             self.store.kv_set("label", self.label.as_bytes())?;
+        }
+        if let Some(h) = self.store.kv_get("hub")? {
+            self.hub = Some(String::from_utf8_lossy(&h).into_owned());
         }
         if let Some(f) = self.store.kv_get("folder")? {
             self.folder = Some(PathBuf::from(String::from_utf8_lossy(&f).into_owned()));
@@ -219,6 +320,22 @@ impl Profile {
                     .map_err(|_| Error::BadEncoding("stored key length"))?,
             );
         }
+        self.load_circle(true)
+    }
+
+    /// The key that seals this device's note of what it has checked.
+    fn note_key(&self) -> [u8; 32] {
+        snapshot::note_key(
+            &Suite::default().hasher,
+            &self.device.seed,
+            &self.device.secret,
+        )
+    }
+
+    /// Build the circle from the stored entries. With `trust`, signatures the
+    /// device's own sealed note vouches for are not checked again (ADR-0022).
+    /// Without it, every one is.
+    fn load_circle(&mut self, trust: bool) -> Result<(), Error> {
         let Some(id) = self.store.kv_get("circle")? else {
             return Ok(());
         };
@@ -232,10 +349,27 @@ impl Profile {
             c.add_epoch_key(&suite.aead, *e, *k);
         }
         let all = self.store.all_entries()?;
+        let now = now_ms();
+        let prior = if trust {
+            self.store
+                .kv_get(SNAPSHOT_KEY)?
+                .and_then(|b| Snapshot::open(&suite.aead, &self.note_key(), &id, &b))
+        } else {
+            None
+        };
+        let plan = snapshot::plan(&suite.hasher, prior.as_ref(), &id, &all, now);
+        let entries = all.len() as u64;
+        let verifier = NoteVerifier::new(&suite.verifier, plan.trusted);
+        let crypto = kibiina_core::log::Crypto {
+            hasher: &suite.hasher,
+            verifier: &verifier,
+            aead: &suite.aead,
+        };
         // Stored entries went through every check once. They go again, so a
         // damaged file is noticed rather than trusted. Control entries go first
-        // and entries ahead of their chain are retried.
-        let report = kibiina_sync::ingest_batch(&mut c, &suite.crypto(), now_ms(), all);
+        // and entries ahead of their chain are retried. The checks run in full
+        // except for signatures the device's own note covers.
+        let report = kibiina_sync::ingest_batch(&mut c, &crypto, now, all);
         if report.held > 0 || report.rejected_total() > 0 {
             return Err(Error::Storage(format!(
                 "the stored log is damaged: {} entries refused, {} cannot be placed",
@@ -243,8 +377,83 @@ impl Profile {
                 report.held
             )));
         }
+        self.opened = OpenReport {
+            entries,
+            trusted: verifier.skipped(),
+            checked: verifier.checked(),
+            how: plan.how,
+            changed_authors: plan.changed_authors,
+            last_full_ms: plan.full_ms,
+        };
+        self.note_full_ms = plan.full_ms;
+        self.note_cursor = plan.next_cursor;
+        self.marks.clear();
         self.circle = Some(c);
-        Ok(())
+        self.refresh_note()
+    }
+
+    /// What the last open did: how many signatures it checked, how many it took
+    /// from the note, and why it checked everything if it did.
+    pub fn opened(&self) -> OpenReport {
+        self.opened
+    }
+
+    /// Check every signature of every stored entry now, ignoring the note, and
+    /// write a fresh note. For a person who wants to be sure (`kibiina check`),
+    /// and the cure if anything looks wrong. Fails, and leaves the circle as it
+    /// was, if the stored log does not pass.
+    pub fn check_everything(&mut self) -> Result<OpenReport, Error> {
+        let keep = self.circle.take();
+        self.load_circle(false).inspect_err(|_| {
+            self.circle = keep;
+        })?;
+        Ok(self.opened)
+    }
+
+    /// Bring the note up to date with the entries held, and keep it. Cheap: it
+    /// hashes only what is newer than the note.
+    fn refresh_note(&mut self) -> Result<(), Error> {
+        let Some(c) = self.circle.as_ref() else {
+            return Ok(());
+        };
+        let h = Suite::default().hasher;
+        for author in c.log().authors() {
+            let chain = c.log().chain(author);
+            let (from, mut digest) = match self.marks.get(author) {
+                Some(m) if (m.seq as usize) <= chain.len() => (m.seq as usize, m.digest),
+                _ => (0, chain_start(&h, author)),
+            };
+            if from == chain.len() && from > 0 {
+                continue;
+            }
+            for e in &chain[from..] {
+                digest = chain_step(&h, &digest, e);
+            }
+            if let Some(last) = chain.last() {
+                self.marks.insert(
+                    *author,
+                    Mark {
+                        seq: chain.len() as u64,
+                        head: last.id,
+                        digest,
+                    },
+                );
+            }
+        }
+        if self.note_full_ms == 0 {
+            // A circle made or joined here: everything in it was checked as it came in.
+            self.note_full_ms = now_ms();
+        }
+        let note = Snapshot {
+            rules: snapshot::RULES,
+            circle: c.id(),
+            written_ms: now_ms(),
+            full_ms: self.note_full_ms,
+            cursor: self.note_cursor,
+            marks: self.marks.clone(),
+        };
+        let sealed = note.seal(&Suite::default().aead, &OsEntropy, &self.note_key());
+        self.store.kv_set(SNAPSHOT_KEY, &sealed)
     }
 
     /// How old a restore claim must be to count as abandoned. A setting for tests.
@@ -273,9 +482,35 @@ impl Profile {
         self.folder.as_deref()
     }
 
+    /// The hub this device syncs with, as `http://host:port` (never the token).
+    pub fn hub(&self) -> Option<&str> {
+        self.hub.as_deref()
+    }
+
+    pub fn set_hub(&mut self, address: &str) -> Result<(), Error> {
+        self.store.kv_set("hub", address.as_bytes())?;
+        self.hub = Some(address.to_string());
+        Ok(())
+    }
+
+    /// Change this device's name, but only while it is in no circle. Once it has
+    /// joined, its name is part of the circle's history and does not change here.
+    /// Returns whether the name was changed.
+    pub fn rename_before_joining(&mut self, label: &str) -> Result<bool, Error> {
+        if self.circle.is_some() || label == self.label {
+            return Ok(false);
+        }
+        self.store.kv_set("label", label.as_bytes())?;
+        self.label = label.to_string();
+        Ok(true)
+    }
+
     pub fn set_folder(&mut self, folder: &Path) -> Result<(), Error> {
         self.store
             .kv_set("folder", folder.to_string_lossy().as_bytes())?;
+        // A different place holds different files: look at all of it next time.
+        self.store.kv_set("last_full_listing", &[])?;
+        self.store.kv_set("pushed_through", &[])?;
         self.folder = Some(folder.to_path_buf());
         Ok(())
     }
@@ -301,11 +536,16 @@ impl Profile {
             return Ok(());
         };
         let heads = self.store.heads();
+        let mut wrote = false;
         for author in c.log().authors() {
             let held = heads.get(author).map_or(0, |(seq, _)| seq) as usize;
             for e in c.log().chain(author).iter().skip(held) {
                 self.store.append(e.clone())?;
+                wrote = true;
             }
+        }
+        if wrote {
+            self.refresh_note()?;
         }
         Ok(())
     }
@@ -482,6 +722,10 @@ impl Profile {
     pub fn sync_with(&mut self, store: &dyn BlindStore) -> Result<SyncReport, Error> {
         let suite = Suite::default();
         let mut report = SyncReport::default();
+        let me = self.device_id();
+        // A long directory is listed whole only now and then; in between each
+        // author's directory is asked for what comes after what we hold (G-151).
+        let delta = self.use_delta_listing()?;
         // A key change learned from one pull opens the next epoch's directory,
         // so pull again until nothing new is learned.
         for _ in 0..8 {
@@ -489,20 +733,29 @@ impl Profile {
             let mut seen: BTreeSet<String> = self.store.seen_all()?.into_iter().collect();
             let before = seen.clone();
             let c = self.circle_mut()?;
-            let r = kibiina_sync::pull(c, store, &keys, &suite.crypto(), now_ms(), &mut seen)
-                .map_err(|e| Error::Storage(e.to_string()))?;
-            report.absorb(r);
+            let crypto = suite.crypto();
+            let pulled = if delta {
+                kibiina_sync::pull_delta(c, store, &keys, &crypto, now_ms(), &mut seen, &me)
+            } else {
+                kibiina_sync::pull(c, store, &keys, &crypto, now_ms(), &mut seen)
+            };
+            // Keep what arrived even when the link broke part way (G-150): a
+            // catch-up on a poor link must move forward on every try.
             let new_seen: Vec<String> = seen.difference(&before).cloned().collect();
-            self.store.seen_add(&new_seen)?;
+            // Entries first, then the names. If this device stops in between, the
+            // segments are fetched again. The other way round they would be marked
+            // as dealt with and never fetched again (G-131).
             self.persist_new()?;
+            self.store.seen_add(&new_seen)?;
+            report.absorb(pulled.map_err(|e| Error::Storage(e.to_string()))?);
             if !self.refresh_keys()? {
                 break;
             }
         }
         self.note_heads_seen()?;
         self.maybe_heartbeat()?;
-        let me = self.device_id();
         let keys = self.keys.clone();
+        let through = if delta { self.pushed_through()? } else { 0 };
         let c = self.need_circle()?;
         // Our own log, and the recovery member's: a device restored from the
         // words writes as the recovery member once, and must carry that entry.
@@ -514,15 +767,66 @@ impl Profile {
                 .filter(|(d, m)| m.recovery && **d != me && c.log().head_seq(d) > 0)
                 .map(|(d, _)| *d),
         );
+        let mut now_in_store = 0;
         for author in authors {
-            let pushed = kibiina_sync::push(c, &author, store, &keys, &suite.crypto(), &OsEntropy)
-                .map_err(|e| Error::Storage(e.to_string()))?;
+            let known = if author == me { through } else { 0 };
+            let pushed = kibiina_sync::push_after(
+                c,
+                &author,
+                store,
+                &keys,
+                &suite.crypto(),
+                &OsEntropy,
+                known,
+            )
+            .map_err(|e| Error::Storage(e.to_string()))?;
+            if author == me {
+                now_in_store = c.log().head_seq(&me);
+            }
+            // We wrote these: no need to fetch them back on the next pull.
+            self.store.seen_add(&pushed.uploaded)?;
             report.uploaded.extend(pushed.uploaded);
             report.store_forks.extend(pushed.store_forks);
+        }
+        self.store
+            .kv_set("pushed_through", &now_in_store.to_be_bytes())?;
+        if !delta {
+            self.store
+                .kv_set("last_full_listing", &now_ms().to_be_bytes())?;
         }
         self.publish_pointer(store)?;
         self.store.kv_set("last_sync", &now_ms().to_be_bytes())?;
         Ok(report)
+    }
+
+    /// Whether this sync may ask for names after what we hold, and not list
+    /// whole directories. Only when a directory is long enough for that to pay,
+    /// when we know how much of our own log the store holds, and when a whole
+    /// listing was done within the last day (it finds a segment the store lost,
+    /// and one that starts before what we hold). Anything that changes the store
+    /// clears the two notes this reads.
+    fn use_delta_listing(&self) -> Result<bool, Error> {
+        let be = |v: Vec<u8>| {
+            v.get(..8)
+                .and_then(|b| b.try_into().ok())
+                .map(u64::from_be_bytes)
+        };
+        let last_full = self.store.kv_get("last_full_listing")?.and_then(be);
+        let through = self.pushed_through()?;
+        let long = self.store.seen_all()?.len() >= DELTA_MIN_FILES;
+        Ok(long
+            && through > 0
+            && last_full.is_some_and(|t| now_ms().saturating_sub(t) < FULL_LISTING_EVERY_MS))
+    }
+
+    /// How much of our own log the store held after the last whole listing or
+    /// push. Zero when unknown.
+    fn pushed_through(&self) -> Result<u64, Error> {
+        Ok(self
+            .store
+            .kv_get("pushed_through")?
+            .and_then(|v| v.get(..8).and_then(|b| b.try_into().ok()))
+            .map_or(0, u64::from_be_bytes))
     }
 
     /// Write a bundle of everything this device holds, for sending by hand.
@@ -586,6 +890,43 @@ impl Profile {
                 ),
             })
             .collect())
+    }
+
+    /// This device's key on the hub road: the X25519 secret inside its
+    /// agreement key, for the suite the circle records (ADR-0023). It stays on
+    /// the device.
+    pub fn channel_secret(&self) -> [u8; 32] {
+        let suite = self.device.agreement.first().copied().unwrap_or(0);
+        kibiina_crypto::hubkey::secret_for_suite(&self.device.secret, suite)
+            .unwrap_or(self.device.secret)
+    }
+
+    /// The public half, which is the key inside the one the circle log lists.
+    pub fn channel_public(&self) -> [u8; 32] {
+        kibiina_crypto::hubkey::public_of(&self.channel_secret())
+    }
+
+    /// Who a hub should talk to, worked out from the control log: every member
+    /// that has not been removed, with whether it is an admin. The recovery
+    /// member is included as an ordinary member, so a blank device holding the
+    /// eight words can still reach the hub to restore. The version is the number
+    /// of control entries held, which only grows, so a hub can tell a newer
+    /// roster from an old one without a clock.
+    pub fn hub_roster(&self) -> Result<HubRoster, Error> {
+        let state = self.need_circle()?.state();
+        let devices = state
+            .members
+            .values()
+            .filter(|m| !m.is_removed())
+            .filter_map(|m| {
+                let key = kibiina_crypto::hubkey::public_in_agreement(&m.agreement)?;
+                Some((key, !m.recovery && m.current_role() == Role::Admin))
+            })
+            .collect();
+        Ok(HubRoster {
+            version: state.status.len() as u64,
+            devices,
+        })
     }
 
     /// Members as `(device, label, role words)`.

@@ -55,7 +55,10 @@ impl SegmentName {
         }
         let stem = file.strip_suffix(".seg").ok_or_else(bad)?;
         let (first, last) = stem.split_once('-').ok_or_else(bad)?;
-        if first.len() != 16 || last.len() != 16 {
+        // Sixteen lowercase hex digits, exactly as `format` writes them. Without this
+        // `from_str_radix` also takes capitals and a leading plus, which would give one
+        // segment several names.
+        if !is_tag(first) || !is_tag(last) {
             return Err(bad());
         }
         let first_seq = u64::from_str_radix(first, 16).map_err(|_| bad())?;
@@ -280,6 +283,28 @@ mod tests {
         );
         assert_eq!(SegmentName::parse(&s).unwrap(), n);
         assert!(crate::blind::validate_name(&s).is_ok());
+    }
+
+    /// G-171: capitals and a plus sign are read by `from_str_radix`, so one
+    /// segment had several spellings. Found by the segment_name fuzz target.
+    #[test]
+    fn a_segment_has_one_spelling() {
+        let name = |first: &str, last: &str| {
+            format!("0123456789abcdef/fedcba9876543210/{first}-{last}.seg")
+        };
+        let (one, hi) = ("0000000000000001", "00000000000a0001");
+        assert!(SegmentName::parse(&name(one, hi)).is_ok());
+        let signed = one.replacen('0', "+", 1);
+        let spaced = one.replacen('0', " ", 1);
+        for (first, last) in [
+            (one, hi.to_uppercase().as_str()),
+            (signed.as_str(), one),
+            (one, signed.as_str()),
+            (spaced.as_str(), one),
+        ] {
+            let n = name(first, last);
+            assert!(SegmentName::parse(&n).is_err(), "{n}");
+        }
     }
 
     #[test]

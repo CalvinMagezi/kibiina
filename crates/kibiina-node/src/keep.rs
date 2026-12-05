@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use kibiina_backup::Waiting;
 use kibiina_core::entry::EntryClass;
 use kibiina_core::error::Error;
 use kibiina_core::hex;
@@ -226,9 +227,29 @@ fn walk(root: &Path) -> Result<Walked, Error> {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    // A hidden sibling, so a cut write is never mistaken for a kept file.
-    let tmp = path.with_file_name(format!(".kibiina-tmp-{}", std::process::id()));
-    fs::write(&tmp, bytes).map_err(io)?;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    // A name nobody can have planted: made fresh, and never through a link (G-133).
+    let (tmp, mut file) = loop {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".kibiina-tmp-{}-{n}", std::process::id()));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(io(e)),
+        }
+    };
+    let done = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = done {
+        let _ = fs::remove_file(&tmp);
+        return Err(io(e));
+    }
     fs::rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         io(e)
@@ -400,6 +421,51 @@ impl Profile {
             }
         }
         Ok(sent)
+    }
+
+    /// How many pieces of kept files are on this device and not in the store,
+    /// for `status` (G-044). Reads names and sizes, not the pieces.
+    pub fn keep_waiting(&self, store: &dyn BlindStore) -> Result<Waiting, Error> {
+        let mut w = Waiting::default();
+        let root = self.dir.join("chunks");
+        let Ok(epochs) = fs::read_dir(&root) else {
+            return Ok(w);
+        };
+        for e in epochs {
+            let e = e.map_err(io)?;
+            let Some(n) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+                continue;
+            };
+            let dir = self.blob_dir(Epoch(n))?;
+            let have: BTreeSet<String> = store
+                .list(&dir)
+                .map_err(|x| Error::Storage(x.to_string()))?
+                .into_iter()
+                .collect();
+            for f in fs::read_dir(e.path()).map_err(io)? {
+                let f = f.map_err(io)?;
+                let name = f.file_name().to_string_lossy().into_owned();
+                if name.len() != 64
+                    || !name.bytes().all(|b| b.is_ascii_hexdigit())
+                    || have.contains(&format!("{dir}{name}"))
+                {
+                    continue;
+                }
+                let meta = f.metadata().map_err(io)?;
+                w.pieces += 1;
+                w.bytes += meta.len();
+                let made = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64);
+                w.oldest_ms = match (w.oldest_ms, made) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            }
+        }
+        Ok(w)
     }
 
     /// The pieces of one file, from this device or else from the store. `None`

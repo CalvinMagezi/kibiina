@@ -9,7 +9,13 @@
 //! * Signatures: Ed25519, checked with the strict verifier.
 //! * Sealing: XChaCha20-Poly1305 with a 24-byte nonce.
 
+#[cfg(feature = "channel")]
+pub mod channel;
+pub mod hubkey;
 pub mod hybrid;
+pub mod mac;
+#[cfg(feature = "mldsa")]
+pub mod pq_sign;
 pub mod recovery;
 
 use chacha20poly1305::aead::{Aead as _, KeyInit, Payload};

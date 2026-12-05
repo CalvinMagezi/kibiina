@@ -1,6 +1,6 @@
 # 03. Entry format
 
-Status: proposed. Conformance vectors (V001 to V009, V011 to V027) are
+Status: proposed. Conformance vectors (V001 to V009, V011 to V028) are
 committed in `conformance/vectors/`, so the layout below is now pinned for
 format version 1. A change is a new vector set and an ADR. Format version 0 had
 no suite ids (ADR-0019). It was retired before any data that matters existed
@@ -36,7 +36,7 @@ stop at a version it does not know.
 An entry on the wire is a CBOR array of three items: the header, the sealed
 payload (24-byte nonce, then the ciphertext and 16-byte tag) and the 64-byte
 signature. **The id is not sent.** It is derived from the header and ciphertext,
-so it can never disagree with them. Payloads are capped at 1 MiB on the wire.
+so it can never disagree with them. A sealed payload is capped at 1 MiB on the wire, so a payload is at most 1,048,536 bytes. The writer refuses a bigger one (G-132).
 
 ## Sealing
 
@@ -68,6 +68,19 @@ A replica MUST run all of these. Checks 1 to 5 and 7 stop the entry being stored
 5. Check the chain: `seq` is next, `prev` equals the id of the stored entry at `seq - 1`. An entry at a known seq with a different id is a **fork**: keep the evidence, quarantine the author, tell the user (S27).
 6. Judge membership and role (02): a verdict of valid, pending or invalid by author and seq, including the pin. This check never stops an entry being stored (ADR-0012). It decides whether the entry counts.
 7. Open the payload under the epoch key. If the key is missing, hold as pending (S14).
+
+### What a replica keeps of entries that do not count
+
+Check 6 never refuses, so on its own a removed, demoted or read-only member
+could fill a replica with evidence (G-022). A replica therefore MAY, before
+the checks, turn away a new entry whose author has used up a local allowance
+for entries that would not count: those the author may not write, and
+heartbeats from a role that may write nothing else. It does not apply to
+entries the author may write. It is a local limit, not a verdict: two replicas
+may keep different amounts of evidence, and the state hash covers only
+entries that count, so they still agree on history. The reference limits are
+4,096 entries or 2 MiB per author, and 20,000 entries or 16 MiB together for
+authors no `member.add` has named yet (ADR-0022).
 
 ## Ordering and clocks
 

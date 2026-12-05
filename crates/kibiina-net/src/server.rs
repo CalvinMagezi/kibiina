@@ -1,0 +1,1219 @@
+//! The hub: a blind store served over HTTP. It keeps named byte strings in a
+//! folder and knows nothing about circles, keys or what the bytes mean
+//! (ADR-0010, ADR-0021). The wire contract is in `docs/HUB.md`.
+//!
+//! Safe by default, because a hub on a spare phone or an old laptop is a thing
+//! people forget is running:
+//!
+//! * Every request needs the token's proof (see [`crate::auth`]) or, on the
+//!   secure road, a device on the roster (see [`crate::roster`], ADR-0023).
+//!   There is no open mode.
+//! * It binds to the address it is given, and the CLI gives loopback unless
+//!   the person asks for the network.
+//! * A quota (`max_bytes`), a size cap per object, a cap on connections,
+//!   timeouts on every read, and a lock-out of an address after repeated bad
+//!   proofs.
+//! * It never deletes, never overwrites, and never follows a link out of its
+//!   folder.
+
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufReader, Read, Write};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant, SystemTime};
+
+use kibiina_crypto::mac::{Sha256Stream, sha256};
+use kibiina_sync::validate_name;
+
+use crate::auth::{self, Covered, MIN_TOKEN, Verdict};
+use crate::http::{Head, HeadError, hex, read_body, read_head, skip_body, write_message};
+use crate::roster::{self, Level, Roster, RosterError};
+use crate::wire::{self, Tap, Wire};
+
+/// The largest object, in bytes. A segment is at most 8 MiB open (spec 05).
+pub const MAX_OBJECT: u64 = 16 << 20;
+/// Bad proofs from one address before it is shut out for a minute (the default).
+const MAX_FAILS: u32 = 10;
+const FAIL_WINDOW: Duration = Duration::from_secs(60);
+/// A half-sent upload is kept this long, then dropped.
+const PART_TTL: Duration = Duration::from_secs(3600);
+/// A body this small is read and thrown away after an early answer, so the
+/// connection can carry on. A larger one closes the connection.
+const SKIP_LIMIT: u64 = 64 * 1024;
+
+/// The secure road of ADR-0023: a Noise channel, and a roster of devices.
+pub struct SecureConfig {
+    /// The hub's own agreement secret. Its public half is in the link line.
+    pub hub_secret: [u8; 32],
+    /// The secret in the link line, mixed into every key.
+    pub psk: [u8; 32],
+    /// Who may call. The hub keeps it, and admins and the runner replace it.
+    pub roster: Arc<Roster>,
+    /// A hub with an empty roster belongs to the first device that gets
+    /// through the handshake. False refuses everyone until the roster is set.
+    pub claim_open: bool,
+}
+
+pub struct HubConfig {
+    /// The folder that holds everything.
+    pub dir: PathBuf,
+    /// The shared secret. At least [`MIN_TOKEN`] characters.
+    pub token: String,
+    /// Stop taking writes past this many bytes (the answer is 507). 0 means no limit.
+    pub max_bytes: u64,
+    /// Accept the browser's `Authorization: Bearer`. Always on for loopback.
+    pub allow_bearer: bool,
+    /// The secure road. With it set, a connection that opens with the secure
+    /// hello is served on it.
+    pub secure: Option<SecureConfig>,
+    /// Serve the plain road with the shared token as well. Turn it off to speak
+    /// only the secure road.
+    pub allow_plain: bool,
+    /// Extra `Host` names to accept on loopback (a tunnel's name).
+    pub allowed_hosts: Vec<String>,
+    pub max_connections: usize,
+    /// Wrong proofs, failed hellos or unknown devices from one address before
+    /// it is shut out for a minute.
+    pub max_fails: u32,
+    /// How long a request head may take to arrive.
+    pub head_timeout: Duration,
+    /// How long a quiet connection is kept for the next request.
+    pub idle_timeout: Duration,
+    /// How long one read of a body may wait.
+    pub read_timeout: Duration,
+    /// How long a whole body may take. A farm link is poor.
+    pub body_timeout: Duration,
+    /// Where one-line notices go.
+    pub log: Arc<dyn Fn(&str) + Send + Sync>,
+}
+
+impl HubConfig {
+    pub fn new(dir: impl Into<PathBuf>, token: impl Into<String>) -> Self {
+        Self {
+            dir: dir.into(),
+            token: token.into(),
+            max_bytes: 1 << 30,
+            allow_bearer: false,
+            secure: None,
+            allow_plain: true,
+            allowed_hosts: Vec::new(),
+            max_connections: 64,
+            max_fails: MAX_FAILS,
+            head_timeout: Duration::from_secs(15),
+            idle_timeout: Duration::from_secs(30),
+            read_timeout: Duration::from_secs(30),
+            body_timeout: Duration::from_secs(15 * 60),
+            log: Arc::new(|m| eprintln!("kibiina hub: {m}")),
+        }
+    }
+}
+
+struct Fail {
+    count: u32,
+    since: Instant,
+    blocked_until: Option<Instant>,
+}
+
+struct Shared {
+    cfg: HubConfig,
+    key: [u8; 32],
+    loopback: bool,
+    bearer: bool,
+    used: Mutex<u64>,
+    busy: Mutex<HashSet<String>>,
+    fails: Mutex<HashMap<IpAddr, Fail>>,
+    connections: AtomicUsize,
+    tmp_n: AtomicU64,
+    stop: AtomicBool,
+}
+
+impl Shared {
+    fn log(&self, m: &str) {
+        (self.cfg.log)(m);
+    }
+
+    /// Hold `n` bytes of the quota. False when that would pass the limit.
+    fn reserve(&self, n: u64) -> bool {
+        let mut used = self.used.lock().unwrap();
+        if self.cfg.max_bytes > 0 && used.saturating_add(n) > self.cfg.max_bytes {
+            return false;
+        }
+        *used += n;
+        true
+    }
+
+    fn release(&self, n: u64) {
+        let mut used = self.used.lock().unwrap();
+        *used = used.saturating_sub(n);
+    }
+
+    fn blocked(&self, ip: IpAddr) -> bool {
+        let mut f = self.fails.lock().unwrap();
+        match f.get(&ip).and_then(|x| x.blocked_until) {
+            Some(t) if t > Instant::now() => true,
+            Some(_) => {
+                f.remove(&ip);
+                false
+            }
+            None => false,
+        }
+    }
+
+    fn note_fail(&self, ip: IpAddr) {
+        let now = Instant::now();
+        let mut f = self.fails.lock().unwrap();
+        if f.len() > 4096 {
+            f.retain(|_, x| x.blocked_until.is_some_and(|t| t > now));
+            if f.len() > 4096 {
+                f.clear();
+            }
+        }
+        let e = f.entry(ip).or_insert(Fail {
+            count: 0,
+            since: now,
+            blocked_until: None,
+        });
+        if now.duration_since(e.since) > FAIL_WINDOW {
+            e.count = 0;
+            e.since = now;
+        }
+        e.count += 1;
+        if e.count >= self.cfg.max_fails && e.blocked_until.is_none() {
+            e.blocked_until = Some(now + FAIL_WINDOW);
+            drop(f);
+            self.log(&format!(
+                "{ip} failed to get in {} times: shut out for a minute",
+                self.cfg.max_fails
+            ));
+        }
+    }
+}
+
+pub struct Hub {
+    listener: TcpListener,
+    shared: Arc<Shared>,
+}
+
+/// A running hub in a background thread, for tests and for a device that does
+/// other work too.
+pub struct HubHandle {
+    addr: SocketAddr,
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl HubHandle {
+    pub fn addr(&self) -> SocketAddr {
+        self.addr
+    }
+
+    /// Bytes held now, for tests.
+    pub fn used(&self) -> u64 {
+        *self.shared.used.lock().unwrap()
+    }
+
+    /// The roster of the secure road, for the device that runs the hub.
+    pub fn roster(&self) -> Option<Arc<Roster>> {
+        self.shared.cfg.secure.as_ref().map(|s| s.roster.clone())
+    }
+
+    pub fn stop(mut self) {
+        self.shut();
+    }
+
+    fn shut(&mut self) {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        // Wake the accept call.
+        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1));
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for HubHandle {
+    fn drop(&mut self) {
+        self.shut();
+    }
+}
+
+impl Hub {
+    pub fn bind(addr: SocketAddr, cfg: HubConfig) -> io::Result<Hub> {
+        if !cfg.allow_plain && cfg.secure.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a hub with no plain road needs the secure road",
+            ));
+        }
+        if cfg.token.len() < MIN_TOKEN {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("the token must be at least {MIN_TOKEN} characters"),
+            ));
+        }
+        fs::create_dir_all(&cfg.dir)?;
+        let listener = TcpListener::bind(addr)?;
+        let loopback = listener.local_addr()?.ip().is_loopback();
+        let shared = Arc::new(Shared {
+            key: auth::derive_key(&cfg.token),
+            bearer: cfg.allow_bearer || loopback,
+            loopback,
+            used: Mutex::new(0),
+            busy: Mutex::new(HashSet::new()),
+            fails: Mutex::new(HashMap::new()),
+            connections: AtomicUsize::new(0),
+            tmp_n: AtomicU64::new(0),
+            stop: AtomicBool::new(false),
+            cfg,
+        });
+        sweep_parts(&shared);
+        let total = size_of(&shared.cfg.dir);
+        *shared.used.lock().unwrap() = total;
+        Ok(Hub { listener, shared })
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.listener
+            .local_addr()
+            .expect("a bound listener has an address")
+    }
+
+    /// Serve until the process ends.
+    pub fn serve(self) {
+        accept_loop(&self.listener, &self.shared);
+    }
+
+    /// Serve in a background thread.
+    pub fn spawn(self) -> HubHandle {
+        let addr = self.local_addr();
+        let shared = self.shared.clone();
+        let listener = self.listener;
+        let s2 = shared.clone();
+        let thread = std::thread::Builder::new()
+            .name("kibiina-hub".into())
+            .spawn(move || accept_loop(&listener, &s2))
+            .expect("a thread can be started");
+        HubHandle {
+            addr,
+            shared,
+            thread: Some(thread),
+        }
+    }
+}
+
+fn accept_loop(listener: &TcpListener, sh: &Arc<Shared>) {
+    for conn in listener.incoming() {
+        if sh.stop.load(Ordering::SeqCst) {
+            return;
+        }
+        let Ok(mut stream) = conn else { continue };
+        let _ = stream.set_nodelay(true);
+        if sh.connections.fetch_add(1, Ordering::SeqCst) >= sh.cfg.max_connections {
+            sh.connections.fetch_sub(1, Ordering::SeqCst);
+            let _ = write_message(
+                &mut stream,
+                "HTTP/1.1 503 Service Unavailable",
+                &[
+                    ("retry-after", "5".into()),
+                    ("content-length", "0".into()),
+                    ("connection", "close".into()),
+                ],
+                b"",
+            );
+            continue;
+        }
+        let sh = sh.clone();
+        let spawned = std::thread::Builder::new()
+            .name("kibiina-hub-conn".into())
+            .stack_size(512 * 1024)
+            .spawn({
+                let sh = sh.clone();
+                move || {
+                    handle(&sh, stream);
+                    sh.connections.fetch_sub(1, Ordering::SeqCst);
+                }
+            });
+        if spawned.is_err() {
+            sh.connections.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
+struct Out<'a> {
+    w: &'a mut Wire,
+}
+
+impl Out<'_> {
+    fn send(
+        &mut self,
+        code: u16,
+        extra: &[(&str, String)],
+        body: &[u8],
+        close: bool,
+    ) -> io::Result<()> {
+        let reason = match code {
+            200 => "OK",
+            201 => "Created",
+            202 => "Accepted",
+            204 => "No Content",
+            206 => "Partial Content",
+            304 => "Not Modified",
+            400 => "Bad Request",
+            401 => "Unauthorized",
+            403 => "Forbidden",
+            404 => "Not Found",
+            405 => "Method Not Allowed",
+            409 => "Conflict",
+            411 => "Length Required",
+            412 => "Precondition Failed",
+            413 => "Payload Too Large",
+            416 => "Range Not Satisfiable",
+            426 => "Upgrade Required",
+            422 => "Unprocessable Content",
+            429 => "Too Many Requests",
+            503 => "Service Unavailable",
+            507 => "Insufficient Storage",
+            _ => "Error",
+        };
+        let mut headers: Vec<(&str, String)> = vec![
+            ("content-length", body.len().to_string()),
+            ("cache-control", "no-store".into()),
+            ("x-content-type-options", "nosniff".into()),
+            (
+                "connection",
+                if close { "close" } else { "keep-alive" }.into(),
+            ),
+        ];
+        headers.extend(extra.iter().map(|(k, v)| (*k, v.clone())));
+        write_message(self.w, &format!("HTTP/1.1 {code} {reason}"), &headers, body)
+    }
+
+    fn text(&mut self, code: u16, msg: &str, close: bool) -> io::Result<()> {
+        self.send(
+            code,
+            &[("content-type", "text/plain".into())],
+            msg.as_bytes(),
+            close,
+        )
+    }
+}
+
+fn handle(sh: &Arc<Shared>, stream: TcpStream) {
+    let Ok(peer) = stream.peer_addr() else { return };
+    let ip = peer.ip();
+    let secure_hello = match &sh.cfg.secure {
+        Some(_) => match wire::peek_is_secure(&stream, sh.cfg.head_timeout) {
+            Ok(b) => b,
+            Err(_) => return,
+        },
+        None => false,
+    };
+    let (mut wire, who) = if secure_hello {
+        match meet(sh, stream, ip) {
+            Some((w, d)) => (w, Some(d)),
+            None => return,
+        }
+    } else {
+        (Wire::plain(stream, None), None)
+    };
+    let Ok(mut writer) = wire.take_writer() else {
+        return;
+    };
+    let _ = writer.set_write_timeout(Some(sh.cfg.read_timeout));
+    let mut reader = BufReader::with_capacity(32 * 1024, wire);
+    if who.is_none() && !sh.cfg.allow_plain {
+        let _ = Out { w: &mut writer }.text(
+            426,
+            "this hub speaks only the secure road: link with the khub:// line it printed",
+            true,
+        );
+        let _ = writer.shutdown();
+        return;
+    }
+    for n in 0..1000 {
+        if sh.stop.load(Ordering::SeqCst) {
+            break;
+        }
+        let within = if n == 0 {
+            sh.cfg.head_timeout
+        } else {
+            sh.cfg.idle_timeout
+        };
+        let head = match read_head(&mut reader, within) {
+            Ok(h) => h,
+            Err(HeadError::Bad(why)) => {
+                let _ = Out { w: &mut writer }.text(400, why, true);
+                break;
+            }
+            Err(_) => break,
+        };
+        match one_request(sh, &mut reader, &mut writer, &head, ip, who.as_ref()) {
+            Ok(true) => {}
+            Ok(false) | Err(_) => break,
+        }
+    }
+    let _ = writer.shutdown();
+}
+
+/// The secure hello. A device that cannot get through the handshake, or is not
+/// on the roster, gets no answer: the hub says nothing a scanner could use.
+fn meet(sh: &Arc<Shared>, stream: TcpStream, ip: IpAddr) -> Option<(Wire, [u8; 32])> {
+    let sc = sh.cfg.secure.as_ref()?;
+    if sh.blocked(ip) {
+        return None;
+    }
+    let _ = stream.set_write_timeout(Some(sh.cfg.read_timeout));
+    let hello = match wire::hear(Tap::new(stream, None), &sc.hub_secret, &sc.psk) {
+        Ok(h) => h,
+        Err(_) => {
+            sh.note_fail(ip);
+            return None;
+        }
+    };
+    let device = hello.device();
+    if sc.roster.level(&device).is_none() {
+        let claimed = sc.claim_open && sc.roster.claim(device).unwrap_or(false);
+        if claimed {
+            sh.log(&format!(
+                "the first device to link is now the owner of this hub: {}",
+                hex(&device[..6])
+            ));
+        } else {
+            sh.note_fail(ip);
+            return None;
+        }
+    }
+    match hello.accept() {
+        Ok(w) => Some((w, device)),
+        Err(_) => None,
+    }
+}
+
+/// Answer one request. `Ok(true)` keeps the connection for the next one.
+fn one_request(
+    sh: &Arc<Shared>,
+    r: &mut BufReader<Wire>,
+    w: &mut Wire,
+    head: &Head,
+    ip: IpAddr,
+    who: Option<&[u8; 32]>,
+) -> io::Result<bool> {
+    let mut out = Out { w };
+    let mut parts = head.first.split(' ');
+    let (Some(method), Some(target), Some("HTTP/1.1"), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        out.text(400, "bad request line", true)?;
+        return Ok(false);
+    };
+    if !matches!(method, "GET" | "PUT") {
+        out.text(405, "no", true)?;
+        return Ok(false);
+    }
+    if !target.starts_with('/') || target.bytes().any(|b| b <= 0x20 || b == 0x7f || b == b'#') {
+        out.text(400, "bad target", true)?;
+        return Ok(false);
+    }
+    // A page in a browser always sends Origin. Native clients never do, so a
+    // request with one is somebody's web page, and gets nothing.
+    if head.header("origin").is_some() {
+        out.text(403, "not for web pages", true)?;
+        return Ok(false);
+    }
+    if sh.blocked(ip) {
+        out.send(429, &[("retry-after", "60".into())], b"", true)?;
+        return Ok(false);
+    }
+    // On loopback the Host must name this machine, or a web page could reach
+    // the hub by DNS rebinding. The proof would stop it anyway; this is the
+    // second lock.
+    if sh.loopback && who.is_none() {
+        let host = head.header("host").unwrap_or("").to_ascii_lowercase();
+        let name = host
+            .rsplit_once(':')
+            .filter(|(h, p)| !h.ends_with(']') || p.parse::<u16>().is_ok());
+        let name = name.map_or(host.as_str(), |(h, _)| h);
+        let ok = matches!(name, "127.0.0.1" | "localhost" | "[::1]")
+            || sh
+                .cfg
+                .allowed_hosts
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case(name));
+        if !ok {
+            out.text(403, "unknown host", true)?;
+            return Ok(false);
+        }
+    }
+    // On the secure road the handshake already proved who is calling. The
+    // roster is looked at on every request, so a device removed from it loses
+    // a connection that is already open.
+    let level = match (who, sh.cfg.secure.as_ref()) {
+        (Some(d), Some(sc)) => match sc.roster.level(d) {
+            Some(l) => Some(l),
+            None => {
+                out.text(403, "this device is not on the hub's list", true)?;
+                return Ok(false);
+            }
+        },
+        _ => None,
+    };
+    let verdict = if level.is_some() {
+        Verdict::Channel
+    } else {
+        auth::check(&sh.key, &sh.cfg.token, sh.bearer, method, target, head)
+    };
+    if verdict == Verdict::No {
+        sh.note_fail(ip);
+        out.send(
+            401,
+            &[("www-authenticate", auth::SCHEME.into())],
+            b"token needed",
+            true,
+        )?;
+        return Ok(false);
+    }
+    let cov = match Covered::from_head(head) {
+        Ok(c) => c,
+        Err(_) => {
+            out.text(400, "bad length", true)?;
+            return Ok(false);
+        }
+    };
+    if head.header("transfer-encoding").is_some() {
+        out.text(411, "send a Content-Length", true)?;
+        return Ok(false);
+    }
+    let (raw_path, query) = target.split_once('?').unwrap_or((target, ""));
+    let Some(path) = pct_decode(&raw_path[1..]) else {
+        out.text(400, "bad name", true)?;
+        return Ok(false);
+    };
+    match (method, path.as_str(), query) {
+        // A GET has no body we read. A client that sent one is wrong.
+        ("GET", _, _) if cov.content_length.unwrap_or(0) > 0 => {
+            out.text(400, "a GET has no body", true)?;
+            Ok(false)
+        }
+        ("GET", "", q) if q.starts_with("list=") => {
+            let Some(prefix) = pct_decode(&q[5..]) else {
+                out.text(400, "bad prefix", true)?;
+                return Ok(false);
+            };
+            list(sh, &mut out, head, &prefix)
+        }
+        ("GET", "", "status") => {
+            let used = *sh.used.lock().unwrap();
+            let body = format!(
+                "{{\"hub\":\"kibiina\",\"version\":\"{}\",\"used\":{used},\"max\":{}}}",
+                env!("CARGO_PKG_VERSION"),
+                sh.cfg.max_bytes
+            );
+            out.send(
+                200,
+                &[("content-type", "application/json".into())],
+                body.as_bytes(),
+                false,
+            )?;
+            Ok(true)
+        }
+        ("GET", "", "roster") => roster_get(sh, &mut out, level),
+        ("PUT", "", q) if q.starts_with("roster=") => {
+            roster_put(sh, r, &mut out, who, level, &cov, &q[7..])
+        }
+        ("GET", name, "") => get(sh, &mut out, head, name),
+        ("PUT", name, "") => put(
+            sh,
+            r,
+            &mut out,
+            head,
+            &cov,
+            name,
+            verdict != Verdict::Bearer,
+        ),
+        _ => {
+            out.text(400, "unknown request", true)?;
+            Ok(false)
+        }
+    }
+}
+
+/// `GET /?roster`: an admin reads the roster.
+fn roster_get(sh: &Shared, out: &mut Out, level: Option<Level>) -> io::Result<bool> {
+    let (Some(Level::Admin), Some(sc)) = (level, sh.cfg.secure.as_ref()) else {
+        out.text(403, "only an admin device can read the roster", true)?;
+        return Ok(false);
+    };
+    out.send(
+        200,
+        &[("content-type", "text/plain".into())],
+        sc.roster.text().as_bytes(),
+        false,
+    )?;
+    Ok(true)
+}
+
+/// `PUT /?roster=<version>`: an admin replaces the roster (docs/HUB.md).
+fn roster_put(
+    sh: &Shared,
+    r: &mut BufReader<Wire>,
+    out: &mut Out,
+    who: Option<&[u8; 32]>,
+    level: Option<Level>,
+    cov: &Covered,
+    version: &str,
+) -> io::Result<bool> {
+    let (Some(who), Some(Level::Admin), Some(sc)) = (who, level, sh.cfg.secure.as_ref()) else {
+        out.text(403, "only an admin device can change the roster", true)?;
+        return Ok(false);
+    };
+    let (Ok(version), Some(len)) = (version.parse::<u64>(), cov.content_length) else {
+        out.text(400, "send a version and a Content-Length", true)?;
+        return Ok(false);
+    };
+    if len > roster::MAX_BODY {
+        out.text(413, "too big", true)?;
+        return Ok(false);
+    }
+    let mut body = Vec::with_capacity(len as usize);
+    read_body(r, len, sh.cfg.read_timeout, sh.cfg.read_timeout * 4, |c| {
+        body.extend_from_slice(c);
+        Ok(())
+    })?;
+    let devices = std::str::from_utf8(&body)
+        .map_err(|_| RosterError::Bad("not text"))
+        .and_then(roster::parse_devices);
+    let result = devices.and_then(|d| sc.roster.replace(Some(who), version, d));
+    match result {
+        Ok(()) => {
+            sh.log(&format!(
+                "the roster is now version {version} ({} devices)",
+                sc.roster.len()
+            ));
+            out.send(
+                200,
+                &[("x-kibiina-roster-version", version.to_string())],
+                b"",
+                false,
+            )?;
+            Ok(true)
+        }
+        Err(RosterError::Stale { held }) => {
+            out.send(
+                409,
+                &[("x-kibiina-roster-version", held.to_string())],
+                b"a roster this new or newer is already held",
+                false,
+            )?;
+            Ok(true)
+        }
+        Err(RosterError::Refused(why)) => {
+            out.text(403, why, false)?;
+            Ok(true)
+        }
+        Err(RosterError::Bad(why)) => {
+            out.text(400, why, false)?;
+            Ok(true)
+        }
+    }
+}
+
+fn pct_decode(s: &str) -> Option<String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let h = std::str::from_utf8(b.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(h, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// A listing prefix: whole segments, then maybe the start of one.
+fn prefix_ok(p: &str) -> bool {
+    if p.len() > 200 {
+        return false;
+    }
+    let mut segs = p.split('/').peekable();
+    while let Some(seg) = segs.next() {
+        let last = segs.peek().is_none();
+        if seg.is_empty() {
+            if last {
+                break;
+            }
+            return false;
+        }
+        if seg.starts_with('.')
+            || !seg.bytes().all(|b| {
+                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
+            })
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn path_of(root: &Path, name: &str) -> PathBuf {
+    let mut p = root.to_path_buf();
+    p.extend(name.split('/'));
+    p
+}
+
+/// Every well-named regular file under `dir`, as names relative to `root`.
+fn walk(dir: &Path, base: &str, out: &mut Vec<String>, depth: usize) {
+    if depth > 8 {
+        return;
+    }
+    let Ok(items) = fs::read_dir(dir) else { return };
+    for it in items.flatten() {
+        let Ok(name) = it.file_name().into_string() else {
+            continue;
+        };
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(kind) = it.file_type() else { continue };
+        let full = format!("{base}{name}");
+        if kind.is_dir() {
+            walk(&it.path(), &format!("{full}/"), out, depth + 1);
+        } else if kind.is_file() && validate_name(&full).is_ok() {
+            out.push(full);
+        }
+    }
+}
+
+fn size_of(dir: &Path) -> u64 {
+    let mut total = 0;
+    let Ok(items) = fs::read_dir(dir) else {
+        return 0;
+    };
+    for it in items.flatten() {
+        let Ok(kind) = it.file_type() else { continue };
+        if kind.is_dir() {
+            total += size_of(&it.path());
+        } else if kind.is_file() {
+            total += it.metadata().map_or(0, |m| m.len());
+        }
+    }
+    total
+}
+
+/// Drop half-sent uploads older than [`PART_TTL`].
+fn sweep_parts(sh: &Shared) {
+    let Ok(items) = fs::read_dir(&sh.cfg.dir) else {
+        return;
+    };
+    for it in items.flatten() {
+        let name = it.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with(".part-") && !name.starts_with(".tmp-") {
+            continue;
+        }
+        let Ok(m) = it.metadata() else { continue };
+        let age = m
+            .modified()
+            .ok()
+            .and_then(|t| SystemTime::now().duration_since(t).ok())
+            .unwrap_or_default();
+        if age > PART_TTL && fs::remove_file(it.path()).is_ok() {
+            sh.release(m.len());
+        }
+    }
+}
+
+fn list(sh: &Shared, out: &mut Out, head: &Head, prefix: &str) -> io::Result<bool> {
+    if !prefix_ok(prefix) {
+        out.text(400, "bad prefix", true)?;
+        return Ok(false);
+    }
+    let dir_part = prefix.rsplit_once('/').map_or("", |(d, _)| d);
+    let base = if dir_part.is_empty() {
+        String::new()
+    } else {
+        format!("{dir_part}/")
+    };
+    let start = if dir_part.is_empty() {
+        sh.cfg.dir.clone()
+    } else {
+        path_of(&sh.cfg.dir, dir_part)
+    };
+    let mut names = Vec::new();
+    walk(&start, &base, &mut names, 0);
+    names.retain(|n| n.starts_with(prefix));
+    names.sort();
+    // Names hold only a-z 0-9 . _ - and /, so no escaping is ever needed.
+    let mut json = String::from("[");
+    for (i, n) in names.iter().enumerate() {
+        if i > 0 {
+            json.push(',');
+        }
+        json.push('"');
+        json.push_str(n);
+        json.push('"');
+    }
+    json.push(']');
+    let etag = format!("\"{}\"", hex(&sha256(json.as_bytes())));
+    // A poll that finds nothing new costs a few hundred bytes, not the list.
+    if head.header("if-none-match") == Some(etag.as_str()) {
+        out.send(304, &[("etag", etag)], b"", false)?;
+        return Ok(true);
+    }
+    out.send(
+        200,
+        &[("content-type", "application/json".into()), ("etag", etag)],
+        json.as_bytes(),
+        false,
+    )?;
+    Ok(true)
+}
+
+fn get(sh: &Shared, out: &mut Out, head: &Head, name: &str) -> io::Result<bool> {
+    if validate_name(name).is_err() {
+        out.text(400, "bad name", true)?;
+        return Ok(false);
+    }
+    let path = path_of(&sh.cfg.dir, name);
+    let bytes = match fs::symlink_metadata(&path) {
+        Ok(m) if m.is_file() && m.len() <= MAX_OBJECT => fs::read(&path),
+        Ok(_) | Err(_) => {
+            out.text(404, "none", false)?;
+            return Ok(true);
+        }
+    };
+    let Ok(bytes) = bytes else {
+        out.text(404, "none", false)?;
+        return Ok(true);
+    };
+    let total = bytes.len() as u64;
+    let digest = hex(&sha256(&bytes));
+    // A client that lost the link part-way asks for the rest: `bytes=N-`.
+    let from = head
+        .header("range")
+        .and_then(|r| r.strip_prefix("bytes="))
+        .and_then(|r| r.strip_suffix('-'))
+        .and_then(|n| n.parse::<u64>().ok());
+    let common = |extra: &mut Vec<(&str, String)>| {
+        extra.push(("content-type", "application/octet-stream".into()));
+        extra.push(("accept-ranges", "bytes".into()));
+        extra.push(("x-kibiina-sha256", digest.clone()));
+    };
+    match from {
+        Some(n) if n >= total => {
+            out.send(
+                416,
+                &[("content-range", format!("bytes */{total}"))],
+                b"",
+                false,
+            )?;
+        }
+        Some(n) if n > 0 => {
+            let mut h = vec![("content-range", format!("bytes {n}-{}/{total}", total - 1))];
+            common(&mut h);
+            out.send(206, &h, &bytes[n as usize..], false)?;
+        }
+        _ => {
+            let mut h = Vec::new();
+            common(&mut h);
+            out.send(200, &h, &bytes, false)?;
+        }
+    }
+    Ok(true)
+}
+
+fn exists(sh: &Shared, name: &str) -> bool {
+    fs::symlink_metadata(path_of(&sh.cfg.dir, name)).is_ok()
+}
+
+fn full_error(e: &io::Error) -> bool {
+    e.kind() == io::ErrorKind::StorageFull
+}
+
+/// A write that has to stop early says so, and drops the body if it is small
+/// enough to read through, so the connection can go on.
+fn early(
+    r: &mut BufReader<Wire>,
+    out: &mut Out,
+    code: u16,
+    extra: &[(&str, String)],
+    msg: &str,
+    body_len: u64,
+    sh: &Shared,
+) -> io::Result<bool> {
+    let keep = body_len <= SKIP_LIMIT && skip_body(r, body_len, sh.cfg.read_timeout).is_ok();
+    let mut h = vec![("content-type", "text/plain".to_string())];
+    h.extend(extra.iter().map(|(k, v)| (*k, v.clone())));
+    out.send(code, &h, msg.as_bytes(), !keep)?;
+    Ok(keep)
+}
+
+fn put(
+    sh: &Shared,
+    r: &mut BufReader<Wire>,
+    out: &mut Out,
+    head: &Head,
+    cov: &Covered,
+    name: &str,
+    proved: bool,
+) -> io::Result<bool> {
+    if validate_name(name).is_err() {
+        out.text(400, "bad name", true)?;
+        return Ok(false);
+    }
+    if head.header("if-none-match") != Some("*") {
+        out.text(400, "put-if-absent only: send If-None-Match: *", true)?;
+        return Ok(false);
+    }
+    let Some(len) = cov.content_length else {
+        out.text(411, "send a Content-Length", true)?;
+        return Ok(false);
+    };
+    let total = cov.total.unwrap_or(len);
+    let offset = cov.offset.unwrap_or(0);
+    let whole = offset == 0 && total == len;
+    let digest_ok =
+        |d: &str| d.len() == 64 && d.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    if total == 0 || total > MAX_OBJECT {
+        out.text(413, "too big", true)?;
+        return Ok(false);
+    }
+    if offset > total || len > total - offset {
+        out.text(400, "the piece does not fit", true)?;
+        return Ok(false);
+    }
+    // A proved client always names what it is sending, so a flipped bit on a
+    // bad link can never become a stored name that nobody may write again.
+    let sha = cov.sha256.as_deref();
+    if sha.is_some_and(|d| !digest_ok(d)) || (sha.is_none() && (proved || !whole)) {
+        out.text(400, "send X-Kibiina-Sha256", true)?;
+        return Ok(false);
+    }
+    if exists(sh, name) {
+        return early(r, out, 412, &[], "taken", len, sh);
+    }
+    if whole {
+        put_whole(sh, r, out, name, len, sha)
+    } else {
+        put_piece(
+            sh,
+            r,
+            out,
+            name,
+            len,
+            total,
+            offset,
+            sha.unwrap_or_default(),
+        )
+    }
+}
+
+fn link_into_place(sh: &Shared, tmp: &Path, name: &str) -> io::Result<bool> {
+    let target = path_of(&sh.cfg.dir, name);
+    if let Some(dir) = target.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    match fs::hard_link(tmp, &target) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
+fn put_whole(
+    sh: &Shared,
+    r: &mut BufReader<Wire>,
+    out: &mut Out,
+    name: &str,
+    len: u64,
+    sha: Option<&str>,
+) -> io::Result<bool> {
+    if !sh.reserve(len) {
+        return early(r, out, 507, &[], "the hub is full", len, sh);
+    }
+    let tmp = sh.cfg.dir.join(format!(
+        ".tmp-{}-{}",
+        std::process::id(),
+        sh.tmp_n.fetch_add(1, Ordering::Relaxed)
+    ));
+    let result = (|| -> io::Result<Option<[u8; 32]>> {
+        let mut f = File::create(&tmp)?;
+        let mut h = Sha256Stream::new();
+        read_body(r, len, sh.cfg.read_timeout, sh.cfg.body_timeout, |c| {
+            h.update(c);
+            f.write_all(c)
+        })?;
+        f.sync_all()?;
+        Ok(Some(h.finish()))
+    })();
+    let digest = match result {
+        Ok(d) => d,
+        Err(e) => {
+            // The link broke or the disk is full. Nothing was named, so
+            // nothing is half-written: the client sends it again.
+            let _ = fs::remove_file(&tmp);
+            sh.release(len);
+            if full_error(&e) {
+                out.text(507, "the hub has no room", true)?;
+            }
+            return Ok(false);
+        }
+    };
+    if let (Some(want), Some(got)) = (sha, digest)
+        && want != hex(&got)
+    {
+        let _ = fs::remove_file(&tmp);
+        sh.release(len);
+        out.text(422, "the bytes do not match their digest", true)?;
+        return Ok(false);
+    }
+    let linked = link_into_place(sh, &tmp, name);
+    let _ = fs::remove_file(&tmp);
+    match linked {
+        Ok(true) => {
+            out.text(201, "written", false)?;
+        }
+        Ok(false) => {
+            sh.release(len);
+            out.text(412, "taken", false)?;
+        }
+        Err(e) => {
+            sh.release(len);
+            let code = if full_error(&e) { 507 } else { 500 };
+            out.text(code, "the hub could not keep that", true)?;
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// A large object arrives in pieces, each added to a hidden file named by the
+/// object's own digest. A cut link loses at most one piece, and the client asks
+/// how much arrived and sends the rest.
+#[allow(clippy::too_many_arguments)]
+fn put_piece(
+    sh: &Shared,
+    r: &mut BufReader<Wire>,
+    out: &mut Out,
+    name: &str,
+    len: u64,
+    total: u64,
+    offset: u64,
+    sha: &str,
+) -> io::Result<bool> {
+    let key = hex(&sha256(format!("part\n{name}\n{total}\n{sha}").as_bytes()));
+    if !sh.busy.lock().unwrap().insert(key.clone()) {
+        // The same upload is already running on another connection.
+        return early(r, out, 503, &[("retry-after", "1".into())], "busy", len, sh);
+    }
+    let result = piece_locked(sh, r, out, name, len, total, offset, sha, &key);
+    sh.busy.lock().unwrap().remove(&key);
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn piece_locked(
+    sh: &Shared,
+    r: &mut BufReader<Wire>,
+    out: &mut Out,
+    name: &str,
+    len: u64,
+    total: u64,
+    offset: u64,
+    sha: &str,
+    key: &str,
+) -> io::Result<bool> {
+    let part = sh.cfg.dir.join(format!(".part-{key}"));
+    let have = fs::metadata(&part).map_or(0, |m| m.len());
+    if have == 0 && len > 0 {
+        sweep_parts(sh);
+    }
+    if offset != have {
+        return early(
+            r,
+            out,
+            409,
+            &[("x-kibiina-have", have.to_string())],
+            "send from where it stopped",
+            len,
+            sh,
+        );
+    }
+    let mut written = 0u64;
+    if len > 0 {
+        if !sh.reserve(len) {
+            return early(r, out, 507, &[], "the hub is full", len, sh);
+        }
+        let outcome = (|| -> io::Result<()> {
+            let mut f = OpenOptions::new().create(true).append(true).open(&part)?;
+            let res = read_body(r, len, sh.cfg.read_timeout, sh.cfg.body_timeout, |c| {
+                f.write_all(c)?;
+                written += c.len() as u64;
+                Ok(())
+            });
+            // Keep what did arrive, so the next try can start after it.
+            let _ = f.sync_data();
+            res
+        })();
+        if let Err(e) = outcome {
+            sh.release(len - written);
+            if full_error(&e) {
+                out.text(507, "the hub has no room", true)?;
+            }
+            return Ok(false);
+        }
+    }
+    let now_have = have + written;
+    if now_have < total {
+        out.send(202, &[("x-kibiina-have", now_have.to_string())], b"", false)?;
+        return Ok(true);
+    }
+    // Complete. Check the whole against the digest the client promised.
+    let ok = (|| -> io::Result<bool> {
+        let mut f = File::open(&part)?;
+        let mut h = Sha256Stream::new();
+        let mut buf = vec![0u8; 64 * 1024];
+        loop {
+            let n = f.read(&mut buf)?;
+            if n == 0 {
+                break;
+            }
+            h.update(&buf[..n]);
+        }
+        Ok(hex(&h.finish()) == sha)
+    })();
+    match ok {
+        Ok(true) => match link_into_place(sh, &part, name) {
+            Ok(linked) => {
+                let _ = fs::remove_file(&part);
+                if linked {
+                    out.text(201, "written", false)?;
+                } else {
+                    sh.release(total);
+                    out.text(412, "taken", false)?;
+                }
+                Ok(true)
+            }
+            Err(e) => {
+                // Keep the staged bytes: the next try only has to link.
+                let code = if full_error(&e) { 507 } else { 500 };
+                out.text(code, "the hub could not keep that", true)?;
+                Ok(false)
+            }
+        },
+        Ok(false) | Err(_) => {
+            let _ = fs::remove_file(&part);
+            sh.release(total);
+            out.text(422, "the bytes do not match their digest", true)?;
+            Ok(false)
+        }
+    }
+}

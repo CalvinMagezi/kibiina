@@ -23,14 +23,48 @@ export interface HealthRow {
   place: string;
   lastSeenMs: number | null;
   isMe: boolean;
+  /** A reader. Counted as a copy when seen. */
+  readOnly: boolean;
+}
+
+/** What one device's entries take up here (G-022). */
+export interface StorageRow {
+  device: string;
+  label: string;
+  entries: number;
+  bytes: number;
+  /** The part that does not count: not allowed to write, or only heartbeats. */
+  uncountedBytes: number;
+  /** Entries turned away because the limit was used up. */
+  refused: number;
+}
+
+/** How the last open went (ADR-0022). */
+export interface OpenedInfo {
+  entries: number;
+  /** Signatures taken from this device's own sealed note. */
+  trusted: number;
+  /** Signatures checked during the open. */
+  checked: number;
+  /** "snapshot", "empty", or "full: <why>". */
+  how: string;
+  changedAuthors: number;
+  lastFullMs: number;
 }
 
 export interface Health {
   level: "green" | "amber" | "red";
   freshCopies: number;
+  /** How many of the fresh copies are read-only devices. */
+  readOnlyCopies: number;
   places: number;
+  /** Pieces of pictures on this device and in no store yet, and their bytes. */
+  waitingPieces: number;
+  waitingBytes: number;
   reasons: string[];
   rows: HealthRow[];
+  storage: StorageRow[];
+  opened: OpenedInfo;
   lastRestoreMs: number | null;
   nowMs: number;
 }

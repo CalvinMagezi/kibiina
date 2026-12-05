@@ -19,7 +19,7 @@ It needs two admins acting offline from each other, so a farm with one admin is 
 |----------|-----|------------------------------------|-----------|
 | High | 3 | 2 (G-130, G-132) | 1 (G-134) |
 | Medium | 7 | 3 (G-131, G-133, G-135) | 4 (G-136, G-137, G-138, G-139) |
-| Low | 4 | 0 | 4 (G-140 to G-143) |
+| Low | 4 | 0 | 4 (G-175 to G-178) |
 
 Plus one known gap that this review rates again: a removed member or a stolen device can fill every device's storage (G-022, the fix is in pull request 27). Nothing here is critical in the sense of a stranger reading a circle's records. That part held up: every segment is sealed under an epoch key, a store sees tags and sizes, and an invite is sealed to one device.
 
@@ -70,7 +70,7 @@ Replay order is the hybrid clock. An entry whose clock is over 24 hours ahead is
 **G-137 A new device is added by a code that shows the admin nothing to check. Open (design).**
 `kibiina invite <code>` adds the device at once, with the role asked for, and prints no label, no device id and no check string. The request code travels by chat. How it is used: anyone who can swap or forge the message in transit (a hijacked chat account, a mistyped paste into a wrong chat) gets an admin or writer seat in the farm's circle. The admin has nothing to compare. Fix: show a short check phrase (three or four words made from the device id) on the new device when it makes its request and on the admin's screen when the invite is made, and have the admin read it back by voice. It adds one spoken sentence to joining, so it is a product decision for the maintainers. Until then, document that the invite should go to a role no higher than writer and that `kibiina members` is read after every invite.
 
-**G-138 The hub (pull request 20), read before it merges. Open, for that pull request.**
+**G-138 The hub (pull request 20), read before it merged. Open. ADR-0023 (merged after this was written) adds per-device keys and an encrypted road, which answers point 3. The per-address lock-out stays (its G-143).**
 The design is careful. Three things to settle before it is used beyond loopback:
 1. The lock-out is per source address ("ten wrong proofs shut that address out for a minute"). Behind a tunnel, a VPN or one mobile carrier address, every device shares an address, so a stranger who sends ten bad requests locks the whole circle out, and can repeat it each minute. The documented way to reach the hub from the internet is exactly a tunnel. Fix: do not close the door by address. Slow a wrong proof down with a fixed delay and a cap on connections instead, which costs a stranger time and costs the circle nothing.
 2. A captured proof can be replayed for ever (no clock, no nonce, by design). A replay can only read ciphertext or repeat a write that is already there, so this is accepted, but a captured `GET /?list=` proof lets an eavesdropper keep reading the list of sealed names. Names are keyed hashes, so it leaks activity, not content.
@@ -81,13 +81,13 @@ The denylist job gets `PERSONAL_DENYLIST` on `push` events and runs the branch's
 
 ### Low
 
-**G-140 The installer carries on without a checksum, and releases have no provenance.** `install.sh --file X` with no `--sha256` prints that it did not check and installs anyway. The checksum fetched from the same release stops a broken download, not someone who controls the release (G-067). Fix: refuse unchecked installs unless `--no-check` is given, add `--proto '=https'` to `curl`, and publish a build attestation from the release workflow (`actions/attest-build-provenance`) so `gh attestation verify` is a real trust anchor.
+**G-175 The installer carries on without a checksum, and releases have no provenance.** `install.sh --file X` with no `--sha256` prints that it did not check and installs anyway. The checksum fetched from the same release stops a broken download, not someone who controls the release (G-067). Fix: refuse unchecked installs unless `--no-check` is given, add `--proto '=https'` to `curl`, and publish a build attestation from the release workflow (`actions/attest-build-provenance`) so `gh attestation verify` is a real trust anchor.
 
-**G-141 Secrets in memory and on disk are plain.** There is no zeroing of seeds and epoch keys, `device.key` is hex in a file, and the browser keeps the seed in IndexedDB (G-001). Accepted for the pilot: the defences are removal and the owner-only modes of G-133. Revisit when a passphrase or the OS key store is chosen.
+**G-176 Secrets in memory and on disk are plain.** There is no zeroing of seeds and epoch keys, `device.key` is hex in a file, and the browser keeps the seed in IndexedDB (G-001). Accepted for the pilot: the defences are removal and the owner-only modes of G-133. Revisit when a passphrase or the OS key store is chosen.
 
-**G-142 The browser store client trusts the store's answers.** `HttpStore.list` casts the JSON to `string[]` without checking, and `get` reads any size into memory. A hostile or broken store can crash the page or run a cheap phone out of memory. Fix: check that every listed name is a string within the length rule, and cap a response at the size a segment can have.
+**G-177 The browser store client trusts the store's answers.** `HttpStore.list` casts the JSON to `string[]` without checking, and `get` reads any size into memory. A hostile or broken store can crash the page or run a cheap phone out of memory. Fix: check that every listed name is a string within the length rule, and cap a response at the size a segment can have.
 
-**G-143 Small things.** (a) `Log::ingest` makes an empty chain for an author before the membership verdict, so an unknown author shows in `authors()` with nothing in it. (b) The ledger service worker looks for a file in every cache, so a file that exists only in a waiting, not yet verified version can be served to the old version if the old page asks for that name. Neither is reachable without a removed member or a hostile host. (c) `keep` and `blind` paths do not reject Windows device names (`CON`, `NUL`). Fix when Windows is a target.
+**G-178 Small things.** (a) `Log::ingest` makes an empty chain for an author before the membership verdict, so an unknown author shows in `authors()` with nothing in it. (b) The ledger service worker looks for a file in every cache, so a file that exists only in a waiting, not yet verified version can be served to the old version if the old page asks for that name. Neither is reachable without a removed member or a hostile host. (c) `keep` and `blind` paths do not reject Windows device names (`CON`, `NUL`). Fix when Windows is a target.
 
 ### Known gap, rated again
 
