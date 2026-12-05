@@ -70,7 +70,12 @@ pub struct Circle {
     refused: BTreeMap<DeviceId, u64>,
     quota: Quota,
     /// The control state changed since `uncounted` was worked out.
+    usage_stale: bool,
+    /// Greater than zero inside [`Circle::batch`]: control entries are counted
+    /// but the state is rebuilt once at the end.
+    batching: u32,
     stale: bool,
+    rebuilds: u64,
 }
 
 impl Circle {
@@ -84,7 +89,10 @@ impl Circle {
             unknown: (0, 0),
             refused: BTreeMap::new(),
             quota: Quota::default(),
+            usage_stale: false,
+            batching: 0,
             stale: false,
+            rebuilds: 0,
         }
     }
 
@@ -92,6 +100,46 @@ impl Circle {
     /// it to hit the limits quickly.
     pub fn set_quota(&mut self, quota: Quota) {
         self.quota = quota;
+    }
+
+    /// How many times the membership state was rebuilt. For tests and
+    /// measurements: a batch should cost one.
+    pub fn rebuilds(&self) -> u64 {
+        self.rebuilds
+    }
+
+    /// Ingest many entries and rebuild the state once at the end, not after
+    /// every control entry. Rebuilding is not cheap (it replays the whole
+    /// control log), so a flood of control entries from throwaway keys made
+    /// every sync and every start cost more than the last (G-173). The state
+    /// must not be read inside `f`. The per-author limit is not applied inside
+    /// a batch (the state it needs is out of date); the counts are worked out
+    /// again from the log afterwards.
+    pub fn batch<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.batching += 1;
+        let out = f(self);
+        self.batching -= 1;
+        if self.batching == 0 && self.stale {
+            self.rebuild();
+            self.stale = false;
+            self.usage_stale = true;
+        }
+        out
+    }
+
+    /// Rebuild the state now, or note that it is due when a batch ends.
+    fn rejudge(&mut self) {
+        self.usage_stale = true;
+        if self.batching > 0 {
+            self.stale = true;
+        } else {
+            self.rebuild();
+        }
+    }
+
+    fn rebuild(&mut self) {
+        self.state = evaluate_control(&self.log);
+        self.rebuilds += 1;
     }
 
     pub fn id(&self) -> CircleId {
@@ -135,9 +183,10 @@ impl Circle {
         let outcome = self.log.ingest(crypto, &AllowAll, now_ms, entry)?;
         if outcome != Ingested::Duplicate {
             if control {
-                self.state = evaluate_control(&self.log);
-                self.stale = true;
-            } else if !self.stale {
+                self.rejudge();
+            } else if self.batching > 0 {
+                self.usage_stale = true;
+            } else if !self.usage_stale {
                 self.add_weight(weight, author, bytes);
             }
         }
@@ -172,7 +221,7 @@ impl Circle {
                 slot.1 += weight_bytes(e);
             }
         }
-        self.stale = false;
+        self.usage_stale = false;
     }
 
     /// Refuse a new entry whose author has used up what this replica keeps of
@@ -184,7 +233,10 @@ impl Circle {
         if h.seq <= self.log.head_seq(&h.author) {
             return Ok(());
         }
-        if self.stale {
+        if self.batching > 0 {
+            return Ok(());
+        }
+        if self.usage_stale {
             self.recount();
         }
         let (used, max_entries, max_bytes) = match self.state.weight(h) {
@@ -233,8 +285,7 @@ impl Circle {
     pub fn add_epoch_key(&mut self, aead: &dyn Aead, epoch: Epoch, key: [u8; 32]) -> Vec<EntryId> {
         let opened = self.log.add_epoch_key(aead, epoch, key);
         if !opened.is_empty() {
-            self.state = evaluate_control(&self.log);
-            self.stale = true;
+            self.rejudge();
         }
         opened
     }

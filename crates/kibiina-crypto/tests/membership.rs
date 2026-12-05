@@ -854,6 +854,51 @@ fn g170_a_data_head_that_arrives_late_still_settles_the_verdict() {
     assert_eq!(first.state_hash(&h), second.state_hash(&h));
 }
 
+/// G-173: any holder of an epoch key can sign control entries with new keys,
+/// and each one used to rebuild the whole membership state. A batch rebuilds once.
+#[test]
+fn g173_a_batch_of_control_entries_rebuilds_the_state_once() {
+    let fm = farm();
+    let flood: Vec<Entry> = (0..60u8)
+        .map(|i| {
+            let mut stranger = Dev::new(100 + i);
+            stranger.control(
+                fm.f.circle,
+                &Control::Pin {
+                    device: stranger.id(),
+                    pin: 0,
+                    reason: "spam".into(),
+                },
+                0,
+                None,
+            )
+        })
+        .collect();
+    let all: Vec<&Entry> = std::iter::once(&fm.f.genesis).chain(flood.iter()).collect();
+
+    let mut one_by_one = fm.f.replica();
+    feed(&mut one_by_one, &all);
+    let mut batched = fm.f.replica();
+    let suite = Suite::default();
+    batched.batch(|c| {
+        for e in &all {
+            c.ingest(&suite.crypto(), NOW, (*e).clone()).unwrap();
+        }
+    });
+
+    assert!(one_by_one.rebuilds() >= 61, "{}", one_by_one.rebuilds());
+    assert_eq!(batched.rebuilds(), 1);
+    assert_eq!(one_by_one.state(), batched.state());
+    assert_eq!(
+        one_by_one.state_hash(&suite.hasher),
+        batched.state_hash(&suite.hasher)
+    );
+    // Nothing a stranger wrote counts.
+    for e in &flood {
+        assert!(!matches!(batched.status(&e.id), Some(Status::Valid)));
+    }
+}
+
 #[test]
 fn g034_the_recovery_member_can_be_replaced_by_an_admin_and_the_old_one_is_closed_at_its_pin() {
     let mut f = fixture();
@@ -1057,6 +1102,34 @@ fn unknown_authors_share_one_allowance_and_it_frees_up_when_they_are_added() {
     assert_eq!(held, 3);
     // Once the author is added, what was held counts and is no longer "unknown".
     feed(&mut c, &[&add]);
+    assert_eq!(c.status(&early[0].id), Some(Status::Valid));
+    assert_eq!(c.storage_report()[&newcomer.id()].uncounted_entries, 0);
+}
+
+#[test]
+fn a_batch_does_not_turn_away_entries_that_arrive_before_their_author_is_added() {
+    let mut f = fixture();
+    let mut newcomer = Dev::new(9);
+    let add = f.add(&newcomer, Role::Writer, &[]);
+    let early: Vec<Entry> = (0..5)
+        .map(|_| newcomer.data(f.circle, "farm.milk_sale", 0, Some(add.id)))
+        .collect();
+    let mut c = f.replica();
+    small_quota(&mut c);
+    feed(&mut c, &[&f.genesis]);
+    // Inside a batch the membership state is out of date, so an honest
+    // author who is added later in the same load must not hit the limit.
+    let results: Vec<_> = c.batch(|c| {
+        let mut r: Vec<_> = early.iter().map(|e| ingest(c, e)).collect();
+        r.push(ingest(c, &add));
+        r
+    });
+    assert!(results.iter().all(|r| r.is_ok()), "{results:?}");
+    assert_eq!(
+        c.rebuilds(),
+        2,
+        "genesis, then one rebuild for the whole batch"
+    );
     assert_eq!(c.status(&early[0].id), Some(Status::Valid));
     assert_eq!(c.storage_report()[&newcomer.id()].uncounted_entries, 0);
 }

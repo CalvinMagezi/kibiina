@@ -669,8 +669,11 @@ impl Profile {
             // Keep what arrived even when the link broke part way (G-150): a
             // catch-up on a poor link must move forward on every try.
             let new_seen: Vec<String> = seen.difference(&before).cloned().collect();
-            self.store.seen_add(&new_seen)?;
+            // Entries first, then the names. If this device stops in between, the
+            // segments are fetched again. The other way round they would be marked
+            // as dealt with and never fetched again (G-131).
             self.persist_new()?;
+            self.store.seen_add(&new_seen)?;
             report.absorb(pulled.map_err(|e| Error::Storage(e.to_string()))?);
             if !self.refresh_keys()? {
                 break;
