@@ -2,13 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Kibiina: records that outlive the phone</title>
+<title>Kibiina: apps that keep working without signal, phone or server</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Kibiina lets a small group of devices keep one private history together. It works with no signal, and there is no server to rent. Experimental, open source.">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#231F20">
 <meta name="kibiina-repo" content="">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-5n+7oYFuC1hCTEnM8j+ZTGA1pXAXUiDf4NZQ58YIlXo='; style-src 'sha256-TImj8WJGyNOIgxTx0rjPRXctdT9NFrBkHrvHOR4rO/o='; font-src data:; img-src data:; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-MM3Vv+4EUiwosEajOSarTSSgLJ5qug4jHJkTATzb0Rg='; style-src 'sha256-vsB/tRjDf2yWLfS6LPBxbnAvH89Lc1pe44O8DQ+FfOk='; font-src data:; img-src 'self' data:; worker-src 'self'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cg fill='%2300ADEE'%3E%3Ccircle cx='50' cy='19' r='12'/%3E%3Ccircle cx='79.5' cy='40.4' r='12'/%3E%3Ccircle cx='20.5' cy='40.4' r='12'/%3E%3C/g%3E%3Cg fill='%2322FF37'%3E%3Ccircle cx='68.2' cy='75.1' r='12'/%3E%3Ccircle cx='31.8' cy='75.1' r='12'/%3E%3C/g%3E%3Ccircle cx='50' cy='50' r='7' fill='%23fff'/%3E%3C/svg%3E">
 <style>:root{--canvas:#231F20;--surface:#2c2829;--surface2:#352f30;--ink:#F3F1EF;--soft:#C8C3C2;--hair:#4a4647;--edge:#7a7576;--accent:#00ADEE;--accent-ink:#06202b;--ok:#22FF37;--bad:#FF8484;--rail:18rem;--pad:clamp(1.25rem,5vw,4.5rem);--display:"Clear Sans",system-ui,-apple-system,"Segoe UI",sans-serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace}
 *,*::before,*::after{box-sizing:border-box}
@@ -79,33 +79,28 @@ code{font-family:var(--mono);font-size:.9em;color:var(--ink)}
 .hero{min-height:100svh;display:flex;flex-direction:column;justify-content:center;position:relative;overflow:hidden;padding-top:6rem}
 .hero>*{margin-top:0}
 .chip{align-self:flex-start;font-size:.8rem;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border:1px solid var(--accent);color:var(--accent);padding:.25rem .65rem;border-radius:2rem;margin-bottom:1.6rem}
-h1{font-size:clamp(2.05rem,8.6vw,5.6rem);line-height:.98;letter-spacing:-.04em;max-width:13ch;position:relative;z-index:1}
+h1{font-size:clamp(2.05rem,6vw,4.2rem);line-height:1.02;letter-spacing:-.035em;max-width:16ch;position:relative;z-index:1}
 .lead{font-size:clamp(1.15rem,2.2vw,1.45rem);line-height:1.45;max-width:34rem;margin:1.6rem 0 1rem;position:relative;z-index:1}
 .gloss{color:var(--soft);font-size:.95rem;margin:0;position:relative;z-index:1}
-.hero-mark{position:absolute;right:var(--pad);bottom:5vh;width:min(28vw,20rem)}
+.hero-mark{position:absolute;right:var(--pad);bottom:5vh;width:min(20vw,16rem)}
 @media (max-width:63.99rem){.hero-mark{position:static;width:8rem;margin-top:2.4rem}}
 
-/* years */
-.years{margin-left:0}
-.yr{display:grid;grid-template-columns:repeat(12,1fr);gap:clamp(3px,1vw,10px);height:clamp(7rem,22vw,13rem);align-items:end}
-.yr i{display:block;height:100%;background:var(--accent);border:2px solid var(--accent);border-radius:3px 3px 0 0}
-.yr i:nth-child(odd){height:78%}.yr i:nth-child(3n){height:90%}
-.yr i.gone{background:transparent;border:2px dashed var(--edge)}
-@supports (animation-timeline:view()){
- @media (prefers-reduced-motion:no-preference){
-  .yr i.gone{animation:drain linear both;animation-timeline:view();animation-range:entry 20% cover 62%}
-  .yr i.gone:nth-child(7){animation-range:entry 20% cover 38%}
-  .yr i.gone:nth-child(8){animation-range:entry 24% cover 42%}
-  .yr i.gone:nth-child(9){animation-range:entry 28% cover 46%}
-  .yr i.gone:nth-child(10){animation-range:entry 32% cover 50%}
-  .yr i.gone:nth-child(11){animation-range:entry 36% cover 54%}
-  .yr i.gone:nth-child(12){animation-range:entry 40% cover 58%}
- }
-}
-@keyframes drain{from{background:var(--accent);border:2px solid var(--accent)}to{background:transparent;border:2px dashed var(--edge)}}
-.years figcaption{display:grid;grid-template-columns:5fr 7fr;gap:.5rem;margin-top:.8rem;font-size:.9rem;font-weight:600}
-.years figcaption span:last-child{color:var(--soft)}
-.years .fine{margin:.6rem 0 0}
+/* pictures, steps, uses */
+.pic{margin-inline:0;margin-bottom:0;max-width:48rem}
+.uses .pic{margin-top:0}
+.pic img{display:block;width:100%;height:auto;border-radius:.6rem;border:1px solid var(--hair)}
+.pic figcaption{font-size:.875rem;color:var(--soft);margin-top:.6rem}
+.steps{list-style:none;padding:0;margin-bottom:0;counter-reset:s}
+.steps li{display:grid;grid-template-columns:3.5rem 1fr;gap:1.2rem;padding:1.3rem 0;border-top:1px solid var(--hair);counter-increment:s}
+.steps svg{width:100%;height:auto;fill:none;stroke:var(--accent);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
+.steps h3{margin-bottom:.3rem}
+.steps h3::before{content:counter(s) ". "}
+.steps p{margin:0;max-width:40rem}
+.uses{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(18rem,100%),1fr));gap:2.4rem 2rem}
+.uses .chip{display:inline-block;margin:.8rem 0 .5rem}
+.uses h3{margin-bottom:.3rem}
+.uses h3+p{margin:0}
+pre{overflow-x:auto;background:var(--surface);border:1px solid var(--hair);border-radius:.4rem;padding:.9rem 1rem;font-size:.85rem}
 
 /* forms */
 .wf label{display:block;font-weight:600;margin-bottom:.5rem;font-size:.95rem}
@@ -244,25 +239,30 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--edge
 
   <section id="hero" class="sec hero" data-beat="Opened the page">
     <p class="chip">Experimental. Not yet reviewed.</p>
-    <h1>Records that outlive the phone.</h1>
-    <p class="lead">Kibiina lets a small group of devices keep one private history together. It works with no signal, and there is no server to rent.</p>
+    <h1>Apps that keep working when the signal, the phone or the server doesn't.</h1>
+    <p class="lead">Kibiina is an open source layer for people who build apps. It lets a small group of devices keep one private history together, with no server to rent.</p>
     <p class="gloss">Kibiina is the Luganda word for a group.</p>
     <svg class="hero-mark" viewBox="0 0 100 100" aria-hidden="true"><use href="#mark"/></svg>
   </section>
 
-  <section id="gap" class="sec" data-beat="Read: the missing years">
+  <section id="gap" class="sec" data-beat="Read: the problem">
     <div class="col">
-      <h2>Seven years went missing.</h2>
-      <p>A dairy farm has years of milk, herd and money records, then a gap of seven years. Nobody can say why the herd shrank, and without those years the farm cannot prove its numbers to a partner.</p>
+      <h2>The record lives on one phone.</h2>
+      <p>A shop's notes, a group's list, a farm's daily figures. The phone drops in water or is stolen, and the history goes with it.</p>
     </div>
-    <figure class="years wide" aria-label="Twelve columns, one per year. The first five are filled. The last seven drain to empty outlines as you scroll.">
-      <div class="yr" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i><i class="gone"></i></div>
-      <figcaption><span>Years with records</span><span>Seven years nobody wrote down</span></figcaption>
-      <p class="fine">A schematic. Not the farm's real chart.</p>
-    </figure>
+    <figure class="pic"><img src="media/lost-phone.webp" alt="A phone falls into a basin of water while its owner looks on, worried." width="800" height="447" loading="lazy" decoding="async"><figcaption>Illustrations on this page are AI generated. They show situations, not real people or running apps.</figcaption></figure>
     <div class="col">
-      <p>The usual fixes cost something too. A hosted app needs a server, a monthly bill and a company that stays alive and online. A shared spreadsheet keeps no history, names no author for a change, and stops when the signal does.</p>
+      <p>The usual fixes cost something too. A hosted app needs a server, a monthly bill and a company that stays alive and online. A shared spreadsheet is hard to trust once the signal drops and several people have changed it.</p>
+      <p>Kibiina started with a small dairy farm whose records stop for seven years. It is built for that farm first.</p>
     </div>
+  </section>
+
+  <section id="how" class="sec" data-beat="Read: how it works">
+    <div class="col">
+      <h2>How it works, in five steps.</h2>
+      <p>Your app asks Kibiina to keep entries. Kibiina does the rest of this.</p>
+    </div>
+    <ol class="steps wide"><li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M13 5h22v38H13zM18 14h12M18 21h12M18 28h8"/></svg><div><h3>Each device writes its own log</h3><p>A new record goes on your own device first, at the end of a list only your device writes. Two people never edit the same line, and nobody waits for the network.</p></div></li><li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M11 22h26v20H11zM16 22v-8a8 8 0 0 1 16 0v8M24 29v6"/></svg><div><h3>Signed and sealed</h3><p>Each entry is signed, so the others know who wrote it. It is sealed, so only your group can read it. It points at the entry before it, so an old line cannot be quietly changed.</p></div></li><li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 13h14l4 5h20v23H5zM17 30h14M26 25l5 5-5 5"/></svg><div><h3>The sealed files travel</h3><p>A shared folder, a small store on an old laptop, a file sent in a chat or a USB disk. Whatever carries them sees names, sizes and times, not your records.</p></div></li><li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M20 8a12 12 0 1 1 0 24 12 12 0 1 1 0-24M29 29l13 13M14 20l4 4 8-8"/></svg><div><h3>Each device checks, then merges</h3><p>Every incoming entry is checked before it is accepted. Then each device puts the logs together into the same picture. Your app decides what that picture means.</p></div></li><li><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M5 11h38v26H5zM11 19h10M11 25h10M11 31h10M27 19h10M27 25h10M27 31h10"/></svg><div><h3>Eight words bring it back</h3><p>Setup gives eight words to write on a card. A blank phone with the words and a copy of the shared folder gets the history back.</p></div></li></ol>
   </section>
 
   <section id="write" class="sec" data-beat="Read: write and seal">
@@ -305,7 +305,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--edge
       <dl class="receipt">
         <div><dt>One year of farm records</dt><dd>20,001 entries, 4.67 MB sealed, 41 files</dd></div>
         <div><dt>At about 20 KB a second</dt><dd>about 4 minutes, and a cut transfer resumes</dd></div>
-        <div><dt>This page, as it reached you</dt><dd id="pageBytes">about 40 KB</dd></div>
+        <div><dt>This page's words, without pictures</dt><dd id="pageBytes">about 40 KB</dd></div>
       </dl>
       <p class="fine">The first two lines are measured in tests on a laptop. The four minutes is arithmetic, not yet timed on a phone.</p>
       <h3>The app is a file too</h3>
@@ -353,24 +353,49 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--edge
     </div>
   </section>
 
+  <section id="build" class="sec" data-beat="Read: what it could unlock">
+    <div class="col">
+      <h2>What it could unlock in Uganda.</h2>
+      <p>Many apps people need here have the same shape: a few people, small records, a poor connection and no money for a server. <strong>None of these four is built.</strong> They are ideas for builders.</p>
+    </div>
+    <div class="uses wide"><article><figure class="pic"><img src="media/shop.webp" alt="A shopkeeper writes in a phone while a customer waits at the counter." width="800" height="447" loading="lazy" decoding="async"></figure><p class="chip">Possible, not built</p><h3>A trader's credit book</h3><p>Who owes what, kept on the trader's own phones.</p></article><article><figure class="pic"><img src="media/savings.webp" alt="People sit in a circle outdoors while one records on a phone." width="800" height="447" loading="lazy" decoding="async"></figure><p class="chip">Possible, not built</p><h3>A savings group ledger</h3><p>Contributions recorded at the meeting, with a copy on more than one phone.</p></article><article><figure class="pic"><img src="media/delivery.webp" alt="A motorcycle brings produce to a store while a clerk takes notes on a phone." width="800" height="447" loading="lazy" decoding="async"></figure><p class="chip">Possible, not built</p><h3>Cooperative deliveries</h3><p>What arrived, from whom and when, written at the gate.</p></article><article><figure class="pic"><img src="media/field.webp" alt="A person walks a hill path writing on a phone, far from any mast." width="800" height="447" loading="lazy" decoding="async"></figure><p class="chip">Possible, not built</p><h3>Field and outreach notes</h3><p>Visits written where there is no signal, shared on the way back.</p></article></div>
+    <p class="col">Kibiina is <strong>not ready for money, health or customer records</strong>. Nobody outside the project has reviewed it, and how to erase a person's data under data protection law is still an open question.</p>
+  </section>
+
+  <section id="devs" class="sec" data-beat="Read: for builders">
+    <div class="col"><h2>If you build apps.</h2></div>
+    <div class="stands wide">
+      <div><h3>The layer does</h3><ul><li>The log, signing and sealing.</li><li>Joining, roles and removing a lost device.</li><li>Sync through a folder, a small store or a file.</li><li>Recovery by words and a restore test.</li></ul></div>
+      <div><h3>You build</h3><ul><li>The screens, in the language your users speak.</li><li>What each kind of record means.</li><li>The rules for drafts, corrections and conflicts.</li></ul></div>
+    </div>
+    <div class="col">
+      <p>The core is written in Rust, with a WebAssembly build and a TypeScript library for the browser. To try it, clone the source and run:</p>
+      <pre><code>./scripts/setup-dev.sh
+./scripts/check.sh
+cargo run -p kibiina-cli -- help</code></pre>
+    </div>
+  </section>
+
   <section id="stands" class="sec" data-beat="Read: where it stands">
     <div class="col"><h2>Where it stands.</h2><p>We would rather you know now than find out later.</p></div>
     <div class="stands wide">
       <div><h3>Built and tested</h3><ul>
         <li>The log: signing, sealing, seven checks on every entry, roles, removing a lost device.</li>
-        <li>Two devices converge through a shared folder or a <code>.circle</code> file.</li>
+        <li>Two devices converge through a shared folder or a <code>.circle</code> file, and <code>kibiina keep</code> can sync a notes folder.</li>
+        <li>An install script and a one minute device check. No release is published yet, so build from source.</li>
         <li>A blank device restored from eight words, with a restore test that writes nothing.</li>
         <li>The browser engine is 515 KB (202 KB sent). Eighteen scenarios pass in desktop Chromium.</li></ul></div>
       <div><h3>Not done</h3><ul>
         <li>No run on Safari, an iPad or a real cheap phone yet.</li>
         <li>The farm's chosen store, and a week of daily use.</li>
         <li>A person who was not at setup restoring from the card.</li>
-        <li>Any review by someone outside the project.</li></ul></div>
+        <li>Any review by someone outside the project.</li>
+        <li>Ready for money, health or customer records.</li></ul></div>
       <div><h3>Limits we state</h3><ul>
         <li>A stolen, unlocked phone shows everything it holds until an admin removes it.</li>
         <li>The first load of a web app trusts whoever hosts it. Install from a link a person you trust gave you.</li>
         <li>Replacing stolen words protects what is written next, not what was already read.</li>
-        <li>Signatures and key delivery use elliptic curves that a large future quantum computer could break. The sealed history uses 256-bit symmetric keys. A plan for that is not written yet.</li></ul></div>
+        <li>Signatures and key delivery use elliptic curves that a large future quantum computer could break. The sealed history uses 256-bit symmetric keys. A plan is proposed and not built.</li></ul></div>
       <div><h3>Proposed, not decided</h3><ul>
         <li>One group that also holds a project's code history, its releases and its front end, so an app can be built, versioned and delivered with no rented service. Written as a brief. Waiting for a yes.</li></ul></div>
     </div>
@@ -384,7 +409,7 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--edge
         <label for="note">Your line</label>
         <div class="row"><input id="note" name="note" maxlength="80" spellcheck="false" placeholder="Water pump serviced, Tuesday"><button type="submit">Add to the log</button></div>
       </form>
-      <p class="done" id="doneMsg" aria-live="polite">The chain is yours to keep. Save this page and it still works with no signal. It is one file.</p>
+      <p class="done" id="doneMsg" aria-live="polite">The chain is yours to keep. Save this page and it still works with no signal. It is one file, without the pictures.</p>
       <div class="row end"><a class="cta" data-repo href="#close">Read the source</a><button type="button" id="save" class="ghost">Save this page</button></div>
       <p class="fine">MIT or Apache-2.0. Experimental: do not store anything you cannot afford to lose or leak.</p>
     </div>
@@ -588,7 +613,7 @@ $('cf').addEventListener('submit',function(ev){
   ev.preventDefault();
   var v=$('note').value.trim().slice(0,80);if(!v)return;
   append('Your line: '+v,'#close').then(function(e){
-    $('doneMsg').textContent='Entry '+e.n+' added. The chain holds '+log.length+' entries and the newest is '+e.id.slice(0,8)+'. Save this page and it still works with no signal. It is one file.';
+    $('doneMsg').textContent='Entry '+e.n+' added. The chain holds '+log.length+' entries and the newest is '+e.id.slice(0,8)+'. Save this page and it still works with no signal. It is one file, without the pictures.';
     $('note').value='';
   });
 });
