@@ -38,7 +38,18 @@ pub(crate) struct Device {
     pub(crate) signer: Ed25519Signer,
     pub(crate) seed: [u8; 32],
     pub(crate) secret: [u8; 32],
-    pub(crate) agreement: [u8; 32],
+    pub(crate) agreement: Vec<u8>,
+}
+
+/// Seal `plain` to a member's public agreement key, in the suite the key names.
+/// Fails if the key is not one we can seal to.
+pub(crate) fn seal_to(recipient: &[u8], plain: &[u8]) -> Result<Vec<u8>, Error> {
+    Suite::default()
+        .boxes
+        .seal_to(recipient, plain, &OsEntropy)
+        .ok_or(Error::BadEncoding(
+            "a member's agreement key is not one we can seal to",
+        ))
 }
 
 impl Device {
@@ -374,7 +385,7 @@ impl Profile {
     pub fn join_request(&self) -> JoinRequest {
         JoinRequest {
             device: self.device_id(),
-            agreement: self.device.agreement,
+            agreement: self.device.agreement.clone(),
             label: self.label.clone(),
         }
     }
@@ -397,11 +408,11 @@ impl Profile {
         let sealed: Vec<(Epoch, Vec<u8>)> = self
             .keys
             .iter()
-            .map(|(e, k)| (*e, suite.boxes.seal_to(&req.agreement, k, &OsEntropy)))
-            .collect();
+            .map(|(e, k)| Ok((*e, seal_to(&req.agreement, k)?)))
+            .collect::<Result<_, Error>>()?;
         let add = Control::Add {
             device: req.device,
-            agreement: req.agreement,
+            agreement: req.agreement.clone(),
             role,
             label: req.label.clone(),
             allowed_kinds: kinds.to_vec(),

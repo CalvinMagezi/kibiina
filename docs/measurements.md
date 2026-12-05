@@ -72,6 +72,21 @@ raw (18 KB gzipped), `libcrux-ml-kem` adds 88 KB raw (26 KB gzipped), against
 515 KB (202 KB gzipped) today. Decapsulation is under 1 ms on a server core in
 Node for both. The two libraries give identical bytes.
 
+## The hybrid wrap in the browser build (2026-12-05)
+
+Suite 2 (X-Wing, ADR-0019), `--profile wasm`, after wasm-bindgen, against the
+same build of `main` just before it.
+
+| What | Before | After |
+|------|--------|-------|
+| WebAssembly | 533,652 bytes | 640,278 bytes (+106,626, +20%) |
+| Gzip level 9 | 208,438 bytes | 235,096 bytes (+26,658, +13%) |
+| Public agreement key | 33 bytes | 1,217 bytes |
+| One sealed epoch key | 81 bytes | 1,193 bytes |
+| Request code | about 120 characters | about 2,400 characters |
+| Bytes added per entry in a segment (S47, 100 byte payload) | 132 | 132 |
+| The circle's start (genesis and keys, once) | about 0.4 KB | about 5.2 KB |
+
 ## Not yet measured
 
 | What | Needed for | Where |
