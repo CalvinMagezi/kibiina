@@ -128,6 +128,14 @@ pub struct Created {
     pub words: Vec<String>,
 }
 
+/// The devices a hub should serve, from the circle log (`Profile::hub_roster`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubRoster {
+    pub version: u64,
+    /// `(channel public key, is an admin)`.
+    pub devices: Vec<([u8; 32], bool)>,
+}
+
 /// One row of `list`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -688,6 +696,43 @@ impl Profile {
                 ),
             })
             .collect())
+    }
+
+    /// This device's key on the hub road: the X25519 secret inside its
+    /// agreement key, for the suite the circle records (ADR-0023). It stays on
+    /// the device.
+    pub fn channel_secret(&self) -> [u8; 32] {
+        let suite = self.device.agreement.first().copied().unwrap_or(0);
+        kibiina_crypto::hubkey::secret_for_suite(&self.device.secret, suite)
+            .unwrap_or(self.device.secret)
+    }
+
+    /// The public half, which is the key inside the one the circle log lists.
+    pub fn channel_public(&self) -> [u8; 32] {
+        kibiina_crypto::hubkey::public_of(&self.channel_secret())
+    }
+
+    /// Who a hub should talk to, worked out from the control log: every member
+    /// that has not been removed, with whether it is an admin. The recovery
+    /// member is included as an ordinary member, so a blank device holding the
+    /// eight words can still reach the hub to restore. The version is the number
+    /// of control entries held, which only grows, so a hub can tell a newer
+    /// roster from an old one without a clock.
+    pub fn hub_roster(&self) -> Result<HubRoster, Error> {
+        let state = self.need_circle()?.state();
+        let devices = state
+            .members
+            .values()
+            .filter(|m| !m.is_removed())
+            .filter_map(|m| {
+                let key = kibiina_crypto::hubkey::public_in_agreement(&m.agreement)?;
+                Some((key, !m.recovery && m.current_role() == Role::Admin))
+            })
+            .collect();
+        Ok(HubRoster {
+            version: state.status.len() as u64,
+            devices,
+        })
     }
 
     /// Members as `(device, label, role words)`.

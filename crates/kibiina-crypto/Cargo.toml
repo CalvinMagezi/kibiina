@@ -29,6 +29,8 @@ libcrux-sha3 = { version = "=0.0.12", default-features = false }
 # about 100 KB to a WebAssembly build, so the browser build leaves it out for now.
 libcrux-ml-dsa = { version = "=0.0.12", default-features = false, features = ["mldsa65"], optional = true }
 kibiina-backup = { path = "../kibiina-backup" }
+# The hub road's secure channel (ADR-0023). Off in the browser build.
+snow = { version = "=0.10.3", default-features = false, features = ["std", "default-resolver", "use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"], optional = true }
 
 # In a browser the operating system's random source is the Web Crypto API.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -44,6 +46,8 @@ ml-dsa = "=0.1.2"
 default = []
 # A second, post-quantum signature for checkpoints (ADR-0019 point 3).
 mldsa = ["dep:libcrux-ml-dsa"]
+# Noise IKpsk0 channel for the hub road: `kibiina_crypto::channel` (ADR-0023).
+channel = ["dep:snow"]
 
 [lints]
 workspace = true

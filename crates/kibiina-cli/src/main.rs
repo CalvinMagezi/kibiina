@@ -54,7 +54,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "hub",
-        "serve sealed files to your other devices: hub [--lan] [--dir D] [--max-bytes N] [--every SECONDS]",
+        "serve sealed files to your other devices: hub [--lan] [--plain] [--owner KEY] [--dir D] [--max-bytes N] [--every SECONDS]",
         "",
     ),
     (
@@ -218,6 +218,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--listen" => a.hub_opts.listen = Some(value()?),
             "--dir" => a.hub_opts.dir = Some(value()?.into()),
             "--allow-bearer" => a.hub_opts.allow_bearer = true,
+            "--plain" => a.hub_opts.plain = true,
+            "--owner" => a.hub_opts.owner = Some(value()?),
             "--allow-host" => a.hub_opts.allow_hosts.push(value()?),
             "--max-bytes" => {
                 a.hub_opts.max_bytes = Some(value()?.parse().map_err(|_| {
@@ -354,7 +356,11 @@ fn sync_road(p: &mut Profile, road: &hub::Road, say_where: bool) -> Result<(), S
 /// reached is said and skipped, as long as one of them worked.
 fn sync_once(p: &mut Profile, home: &Path) -> Result<(), String> {
     let roads = hub::roads(p, home)?;
-    sync_roads(p, &roads)
+    sync_roads(p, &roads)?;
+    if let Some(m) = hub::push_roster(p, home) {
+        println!("{m}");
+    }
+    Ok(())
 }
 
 fn sync_roads(p: &mut Profile, roads: &[hub::Road]) -> Result<(), String> {
@@ -445,7 +451,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     friendly::make_home_private(&home)?;
     if cmd == "hub" && a.every.is_none() {
         // A hub that only serves needs no circle and no device key.
-        return hub::serve(&home, &a.hub_opts, None, || {});
+        return hub::serve(&home, &a.hub_opts, None, |_| {});
     }
     let mut p = Profile::open(&home, &a.label).map_err(e)?;
     // The name is fixed when a home is first opened, and any command opens it.
@@ -514,6 +520,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 "Removed {}. A new key was made for everyone else. Run `kibiina sync`.",
                 short(&gone)
             );
+            if let Some(m) = hub::push_roster(&p, &home) {
+                println!("{m}");
+            }
             println!("It keeps what it already read. Removal stops what it can read from now on.");
         }
         "place" => {
@@ -563,12 +572,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             friendly::next(&steps);
         }
         "restore" => {
-            let roads = hub::roads(&p, &home).map_err(
-                |_| "restore needs --folder <the shared folder> or --hub <the hub's line>",
-            )?;
-            let r = p
-                .restore(&read_words()?, roads[0].store.as_ref())
-                .map_err(e)?;
+            let r = hub::restore(&mut p, &home, &read_words()?)?;
             println!("Got it back: {} entries.", r.entries);
             if let Some(ms) = r.newest_ms {
                 let now = std::time::SystemTime::now()
@@ -715,6 +719,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 short(&who)
             );
             let code = p.invite(&request, role, &a.kinds).map_err(e)?;
+            // The hub must know the new device before it first calls.
+            if let Some(m) = hub::push_roster(&p, &home) {
+                println!("{m}");
+            }
             if let Some(path) = &a.out {
                 friendly::write_code_file(path, &code)?;
                 println!("Invite made. Wrote it to {}", path.display());
@@ -760,8 +768,13 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let roads = hub::roads(&p, &home)?;
             println!("Syncing every {secs} seconds. Press Ctrl-C to stop.");
             loop {
-                if let Err(m) = sync_roads(&mut p, &roads) {
-                    eprintln!("kibiina: this round failed, trying again later: {m}");
+                match sync_roads(&mut p, &roads) {
+                    Ok(()) => {
+                        if let Some(m) = hub::push_roster(&p, &home) {
+                            println!("{m}");
+                        }
+                    }
+                    Err(m) => eprintln!("kibiina: this round failed, trying again later: {m}"),
                 }
                 std::thread::sleep(std::time::Duration::from_secs(secs));
             }
@@ -775,10 +788,13 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 store: Box::new(kibiina_sync::DirBlindStore::new(dir)),
                 stats: None,
             }];
-            hub::serve(&home, &a.hub_opts, a.every, || {
+            hub::serve(&home, &a.hub_opts, a.every, |roster| {
                 if let Err(m) = sync_roads(&mut p, &own) {
                     eprintln!("kibiina: this round failed, trying again later: {m}");
                 }
+                // The circle decides who may use this hub. A device removed
+                // from it is cut off here at the next round.
+                hub::follow_circle(&p, roster);
             })?;
         }
         "link" => {
@@ -792,6 +808,12 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                     ),
                 },
                 _ => {}
+            }
+            if u.hub_public.is_some() {
+                println!(
+                    "This device's key on the hub (for `kibiina hub --owner`): {}",
+                    kibiina_core::hex::encode(&p.channel_public())
+                );
             }
             println!("Run `kibiina sync` to send and fetch.");
         }

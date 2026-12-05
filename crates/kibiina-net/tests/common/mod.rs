@@ -217,6 +217,9 @@ pub fn put_cov(body: &[u8]) -> Covered {
 pub struct Flaky {
     pub addr: SocketAddr,
     pub connections: Arc<AtomicU32>,
+    /// Every byte that crossed the proxy, both ways: what a watcher on the
+    /// Wi-Fi would see.
+    pub seen: Arc<Mutex<Vec<u8>>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -226,7 +229,8 @@ impl Flaky {
         let addr = listener.local_addr().unwrap();
         let connections = Arc::new(AtomicU32::new(0));
         let stop = Arc::new(AtomicBool::new(false));
-        let (c2, s2) = (connections.clone(), stop.clone());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (c2, s2, seen2) = (connections.clone(), stop.clone(), seen.clone());
         let plan = Arc::new(Mutex::new((cut_up, cut_down)));
         std::thread::spawn(move || {
             for conn in listener.incoming() {
@@ -244,13 +248,15 @@ impl Flaky {
                 };
                 let (c_r, s_w) = (client.try_clone().unwrap(), server.try_clone().unwrap());
                 let (s_r, c_w) = (server, client);
-                std::thread::spawn(move || pipe(c_r, s_w, up));
-                std::thread::spawn(move || pipe(s_r, c_w, down));
+                let (a, b) = (seen2.clone(), seen2.clone());
+                std::thread::spawn(move || pipe(c_r, s_w, up, a));
+                std::thread::spawn(move || pipe(s_r, c_w, down, b));
             }
         });
         Flaky {
             addr,
             connections,
+            seen,
             stop,
         }
     }
@@ -263,7 +269,7 @@ impl Drop for Flaky {
     }
 }
 
-fn pipe(mut from: TcpStream, mut to: TcpStream, cut: Option<usize>) {
+fn pipe(mut from: TcpStream, mut to: TcpStream, cut: Option<usize>, seen: Arc<Mutex<Vec<u8>>>) {
     let mut left = cut.unwrap_or(usize::MAX);
     let mut buf = [0u8; 2048];
     while let Ok(n) = from.read(&mut buf) {
@@ -271,6 +277,7 @@ fn pipe(mut from: TcpStream, mut to: TcpStream, cut: Option<usize>) {
             break;
         }
         let send = n.min(left);
+        seen.lock().unwrap().extend_from_slice(&buf[..send]);
         if to.write_all(&buf[..send]).is_err() {
             break;
         }
@@ -281,4 +288,61 @@ fn pipe(mut from: TcpStream, mut to: TcpStream, cut: Option<usize>) {
     }
     let _ = to.shutdown(std::net::Shutdown::Both);
     let _ = from.shutdown(std::net::Shutdown::Both);
+}
+
+/// The secure road: a hub that speaks only it, and the keys a device needs.
+pub struct Secure {
+    pub hub_secret: [u8; 32],
+    pub psk: [u8; 32],
+    pub roster: Arc<kibiina_net::Roster>,
+}
+
+impl Secure {
+    pub fn new() -> Self {
+        Secure {
+            hub_secret: [41; 32],
+            psk: [42; 32],
+            roster: Arc::new(kibiina_net::Roster::in_memory()),
+        }
+    }
+
+    pub fn hub_public(&self) -> [u8; 32] {
+        kibiina_crypto::channel::public_of(&self.hub_secret)
+    }
+
+    pub fn config(&self, claim_open: bool) -> kibiina_net::SecureConfig {
+        kibiina_net::SecureConfig {
+            hub_secret: self.hub_secret,
+            psk: self.psk,
+            roster: self.roster.clone(),
+            claim_open,
+        }
+    }
+
+    /// The khub:// address a device is given (secret left out, as it is stored).
+    pub fn url(&self, addr: SocketAddr) -> HubUrl {
+        HubUrl::parse(&format!(
+            "khub://{}@{addr}",
+            kibiina_core::hex::encode(&self.hub_public())
+        ))
+        .unwrap()
+    }
+
+    pub fn link(&self, device_secret: [u8; 32]) -> kibiina_net::Link {
+        kibiina_net::Link {
+            device_secret,
+            hub_public: self.hub_public(),
+            psk: self.psk,
+        }
+    }
+
+    pub fn client(&self, addr: SocketAddr, device_secret: [u8; 32]) -> HttpStore {
+        HttpStore::secure_with_retry(self.url(addr), self.link(device_secret), Retry::instant())
+    }
+}
+
+/// A device secret for tests, and its public key.
+pub fn device(n: u8) -> ([u8; 32], [u8; 32]) {
+    let s = [n; 32];
+    (s, kibiina_crypto::channel::public_of(&s))
 }
