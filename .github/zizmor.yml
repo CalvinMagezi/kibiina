@@ -1,0 +1,5 @@
+# This workflow publishes nothing, so a poisoned cache has no artifact to reach.
+rules:
+  cache-poisoning:
+    ignore:
+      - check.yml

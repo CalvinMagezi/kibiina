@@ -73,5 +73,69 @@ git add old.md && git commit -qm leak
 git rm -q old.md && git commit -qm remove
 expect_clean "$deny"
 LEAK="Zebra Farm" expect_hit --history "$deny"
-rm -f "$deny"
+# Commit metadata and messages count as history.
+mkdir meta && cd meta
+git init -q .
+git config user.email "test@example.com"
+git config user.name "test"
+cp -R ../scripts .
+git add scripts && git commit -qm base
+expect_clean --history
+git commit -q --allow-empty -m "met the Zebra Farm owner"
+LEAK="Zebra Farm" expect_hit --history "$deny"
+git reset -q --hard HEAD~1
+GIT_AUTHOR_EMAIL="someone.real""@gmail.com" git commit -q --allow-empty -m id
+LEAK="someone.real""@gmail.com" expect_hit --history
+printf 'about Zebra Farm\n' > msg
+LEAK="Zebra Farm" expect_hit --message msg "$deny"
+printf 'fine\n# Zebra Farm in a comment\n' > msg
+expect_clean --message msg "$deny"
+
+# Files the scan cannot read are refused.
+printf 'x' > photo.jpg
+git add photo.jpg
+LEAK="no-text" expect_hit --staged
+git commit -qm photo
+git rm -q photo.jpg && git commit -qm gone
+expect_clean
+LEAK="no-text" expect_hit --history
+# Bypasses found in review. Each stays closed.
+base_commit=$(git rev-parse HEAD)
+rewind() { git reset -q --hard "$base_commit"; }
+for name in "$(printf 'caf\303\251.jpg')" UPPER.JPG brand/png/rows.db; do
+    mkdir -p "$(dirname "$name")"
+    printf x > "$name"; git add -A; git commit -qm add
+    LEAK="no-text" expect_hit
+    LEAK="no-text" expect_hit --history
+    rewind
+done
+printf '+25''6 700 123 456\n' > plus; git add plus; git commit -qm add; git rm -q plus; git commit -qm gone
+LEAK="700 123" expect_hit --history
+rewind
+printf 'jerome''@corp.io\n' > mail; git add mail
+LEAK="jerome" expect_hit --staged
+git rm -qf mail
+main_branch=$(git symbolic-ref --short HEAD)
+git checkout -qb side; git commit -q --allow-empty -m side; git checkout -q "$main_branch"
+git merge -q --no-ff --no-commit side; printf 'Zebra Farm\n' > merged; git add merged; git commit -qm merge
+git rm -q merged; git commit -qm gone
+LEAK="Zebra Farm" expect_hit --history "$deny"
+rewind; git branch -qD side
+git tag -a v0 -m "for Zebra Farm"
+LEAK="Zebra Farm" expect_hit --history "$deny"
+git tag -d v0 >/dev/null
+printf '# Zebra Farm heading\n' > text
+LEAK="Zebra Farm" expect_hit --text text "$deny"
+rm -f text "$deny"
+
+python3 -I - "$root/scripts/claude-guard.py" <<'PY'
+import runpy, sys
+refused = runpy.run_path(sys.argv[1])["refused"]
+for bad in ["git commit -m x --no-verify", "git commit -m wip -n", "git commit -nm x", "git push --no-verif",
+            "git push origin +main", "git push --force-with-lease", "git -c core.hooksPath=/dev/null commit"]:
+    assert refused(bad), bad
+for ok in ["grep -- --no-verify scripts/", "git commit -m 'add -n flag'", "git push origin x", "git log -n 3",
+           "git commit -m x && head -n 1 f"]:
+    assert not refused(ok), ok
+PY
 echo "personal-data-scan-test: ok"
