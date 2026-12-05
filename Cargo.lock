@@ -383,6 +383,8 @@ version = "0.0.0"
 dependencies = [
  "kibiina-backup",
  "kibiina-core",
+ "kibiina-crypto",
+ "kibiina-net",
  "kibiina-node",
  "kibiina-sync",
 ]
@@ -401,10 +403,22 @@ dependencies = [
  "ed25519-dalek",
  "getrandom",
  "hkdf",
+ "hmac",
  "kibiina-backup",
  "kibiina-core",
  "rand_core",
  "sha2",
+ "subtle",
+]
+
+[[package]]
+name = "kibiina-net"
+version = "0.0.0"
+dependencies = [
+ "kibiina-core",
+ "kibiina-crypto",
+ "kibiina-node",
+ "kibiina-sync",
 ]
 
 [[package]]

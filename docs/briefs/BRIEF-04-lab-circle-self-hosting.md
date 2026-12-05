@@ -188,3 +188,4 @@ On 2026-12-05, in a cloud session, which cannot run Lab 0 or touch our devices
 - `kibiina sync --every <seconds>` is the hub loop. A failed round is reported and the loop goes on.
 - `sh scripts/lab/dogfood-smoke.sh` runs the whole path on one device in under a minute. Run it first on each device in the lab.
 - Open for the maintainer: the yes to this brief, Phase A on real devices, and the post-quantum decision (G-059, Q31) before phase D signs releases.
+- `kibiina hub` serves a folder of sealed files over HTTP, and `kibiina link` points a device at it, so a phone with no shared folder can join a circle and sync (`docs/HUB.md`, ADR-0020, G-070 to G-077). It uses a proof per request, never sends the key, has quotas and limits, and resumes cut uploads and downloads. This closes the hub question of phase A in code. It does not close it in fact: the hub has not run on a phone or for 14 days (G-071). Phases C to F are still not approved.

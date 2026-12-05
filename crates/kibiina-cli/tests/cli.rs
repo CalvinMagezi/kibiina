@@ -212,3 +212,148 @@ fn the_words_on_the_card_bring_everything_back_through_the_command_line() {
     assert!(out.contains("Good."), "{out}");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// A hub started by the command, three devices that share no folder, a
+/// restore from the hub, and the refusals a stranger gets.
+#[test]
+fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    struct Stop(std::process::Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let base = std::env::temp_dir().join(format!("kibiina-cli-hub-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (hub_home, home_a, home_b, blank) = (p("hubhome"), p("a"), p("b"), p("blank"));
+
+    // On loopback and a free port by default: no open port on the network.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+        .args(["hub", "--home", &hub_home, "--listen", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let hub = Stop(child);
+    let mut link = String::new();
+    let mut said = String::new();
+    while let Some(Ok(l)) = lines.next() {
+        said.push_str(&l);
+        said.push('\n');
+        if let Some(rest) = l.trim().strip_prefix("kibiina link ") {
+            link = rest.to_string();
+            break;
+        }
+    }
+    assert!(link.starts_with("http://"), "{said}");
+    assert!(said.contains("Only this device can reach it"), "{said}");
+    let token = link
+        .trim_start_matches("http://")
+        .split('@')
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(token.len() >= 32 && !said.contains("0.0.0.0"), "{said}");
+    // The key is in a file only its owner can read.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(base.join("hubhome/hub.token"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o077,
+            0,
+            "the token file is open to others: {mode:o}"
+        );
+    }
+
+    let (code, out, err) = kibiina(&["init", "farm", "--home", &home_a, "--hub", &link]);
+    assert_eq!(code, Some(0), "{err}");
+    let words: Vec<String> = out
+        .lines()
+        .filter_map(|l| {
+            let (n, w) = l.trim().split_once(". ")?;
+            (n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) && !w.contains(' '))
+                .then(|| w.to_string())
+        })
+        .collect();
+    assert_eq!(words.len(), 8, "{out}");
+    kibiina(&["add", "farm.note", "bought", "feed", "--home", &home_a]);
+    let (code, out, err) = kibiina(&["sync", "--home", &home_a]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("This used about"), "{out}");
+    // The address is kept without the key.
+    let (_, status, _) = kibiina(&["status", "--home", &home_a]);
+    assert!(!status.contains(&token));
+    assert!(
+        !std::fs::read(base.join("a/state.db"))
+            .unwrap()
+            .windows(token.len())
+            .any(|w| w == token.as_bytes())
+    );
+
+    // The second device is linked with the one pasted line, then joins.
+    let (_, out, _) = kibiina(&["request", "--home", &home_b, "--label", "farm phone"]);
+    let request = out.lines().last().unwrap().to_string();
+    let (_, out, _) = kibiina(&["invite", &request, "--home", &home_a]);
+    let invite = out.lines().last().unwrap().to_string();
+    let (code, out, err) = kibiina(&["link", &link, "--home", &home_b]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Reached the hub"), "{out}");
+    assert_eq!(kibiina(&["join", &invite, "--home", &home_b]).0, Some(0));
+    kibiina(&["sync", "--home", &home_a]);
+    assert_eq!(kibiina(&["sync", "--home", &home_b]).0, Some(0));
+    let (_, list, _) = kibiina(&["list", "--home", &home_b]);
+    assert!(list.contains("bought feed"), "{list}");
+
+    // Kept files travel the same road.
+    let src = p("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(base.join("src/notes.txt"), b"herd list").unwrap();
+    assert_eq!(kibiina(&["keep", &src, "--home", &home_a]).0, Some(0));
+    kibiina(&["sync", "--home", &home_a]);
+    kibiina(&["sync", "--home", &home_b]);
+    let out_dir = p("fetched");
+    let (code, _, err) = kibiina(&["fetch", &out_dir, "--home", &home_b]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(
+        std::fs::read(base.join("fetched/notes.txt")).unwrap(),
+        b"herd list"
+    );
+
+    // A stranger with the wrong key is refused in plain words.
+    let wrong = link.replace(&token, "0000000000000000000000000000000000000000");
+    let (code, out, _) = kibiina(&["link", &wrong, "--home", &p("stranger")]);
+    assert_eq!(code, Some(0));
+    assert!(out.contains("did not accept this device's token"), "{out}");
+
+    // The words restore a blank device from the hub alone, and the restore test passes.
+    let phrase = words.join(" ");
+    let (code, out, err) = kibiina_in(&["restore-test", "--home", &home_a], &phrase);
+    assert_eq!(code, Some(0), "{out} {err}");
+    assert!(out.contains("PASSED"), "{out}");
+    let (code, out, err) = kibiina_in(&["restore", "--home", &blank, "--hub", &link], &phrase);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Got it back"), "{out}");
+    let (_, list, _) = kibiina(&["list", "--home", &blank]);
+    assert!(list.contains("bought feed"), "{list}");
+
+    drop(hub);
+    // With the hub gone, a sync says so and does not lose anything.
+    let (code, _, err) = kibiina(&["sync", "--home", &home_a]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("cannot reach the hub"), "{err}");
+    let (_, list, _) = kibiina(&["list", "--home", &home_a]);
+    assert!(list.contains("bought feed"), "{list}");
+    let _ = std::fs::remove_dir_all(&base);
+}

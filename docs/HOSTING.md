@@ -25,6 +25,14 @@ contract it speaks is in `packages/kibiina-web/src/http-store.ts`:
 | get | `GET /<name>` returns the bytes or 404 |
 | put-if-absent | `PUT /<name>` with `If-None-Match: *`: 201 written, 412 taken |
 
+### The hub speaks the same calls, from the command
+
+For devices that run the command (laptops, Termux phones), `kibiina hub` serves
+the same three calls, with proofs instead of a plain token, quotas, resumable
+pieces and cheap listings (`docs/HUB.md`, ADR-0020). It is the store of choice
+for the native road. A browser page cannot use it yet (G-073), so the Node
+reference store below stays the browser's stand-in.
+
 ### Running the reference store safely (G-060)
 
 `tools/blind-server.mjs` is a stand-in, but people will leave it running on a
