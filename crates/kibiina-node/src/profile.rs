@@ -618,12 +618,13 @@ impl Profile {
             let mut seen: BTreeSet<String> = self.store.seen_all()?.into_iter().collect();
             let before = seen.clone();
             let c = self.circle_mut()?;
-            let r = kibiina_sync::pull(c, store, &keys, &suite.crypto(), now_ms(), &mut seen)
-                .map_err(|e| Error::Storage(e.to_string()))?;
-            report.absorb(r);
+            let pulled = kibiina_sync::pull(c, store, &keys, &suite.crypto(), now_ms(), &mut seen);
+            // Keep what arrived even when the link broke part way (G-150): a
+            // catch-up on a poor link must move forward on every try.
             let new_seen: Vec<String> = seen.difference(&before).cloned().collect();
             self.store.seen_add(&new_seen)?;
             self.persist_new()?;
+            report.absorb(pulled.map_err(|e| Error::Storage(e.to_string()))?);
             if !self.refresh_keys()? {
                 break;
             }
