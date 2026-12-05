@@ -25,6 +25,7 @@ Pick the line that sounds like you.
 | `TEST_PLAN.md` | every scenario, with an id |
 | `LAB.md` | the device lab: tests that need real devices and people |
 | `INSTALL.md` | getting the command onto a device, checking it, running the tests |
+| `ANDROID.md` | the command in Termux and the browser app on an Android phone, step by step, with what to record |
 | `RELEASING.md` | how a release is made and what it does not yet promise |
 | `HOSTING.md` | where the static page and the blind store can live |
 | `THREAT_MODEL.md` | what Kibiina does and does not protect |
