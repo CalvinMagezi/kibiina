@@ -22,7 +22,11 @@ node site/check.mjs --stamp    # after editing the script or style: refresh the 
 
 `./scripts/check.sh` runs the check too.
 
-## Before it is hosted
+## Hosting
+
+GitHub Pages publishes this folder from `main` (`.github/workflows/pages.yml`). It does not read `_headers`.
+
+## Before another host
 
 - Set the source link: put the repository address in `<meta name="kibiina-repo" content="...">`, or host it on a `github.io` address and the link works itself out. The address is left out of the file on purpose (CLAUDE.md rule 5). With neither, the top link hides and the closing link points at `../README.md`.
 - `_headers` holds the response headers for hosts that read that file. The Content-Security-Policy that matters sits inside the page, with hashes of the script and the style. A header policy that is stricter about inline code would break the page, so `_headers` only forbids framing.
