@@ -8,7 +8,7 @@ Pick the line that sounds like you.
 | A maintainer deciding what to do next | `NEXT.md`, `OPEN_QUESTIONS.md`, `GAPS.md` |
 | A new contributor | `../CONTRIBUTING.md`, `PRODUCT.md`, `ARCHITECTURE.md`, then the brief for your milestone in `briefs/` |
 | A coding session (human or AI) picking this up cold | `../CLAUDE.md`, `HANDOVER.md`, `NEXT.md` |
-| Reviewing the security | `THREAT_MODEL.md`, `../SECURITY.md`, `adr/0006-*`, `../spec/` |
+| Reviewing the security | `THREAT_MODEL.md`, `RED-TEAM-2026-12.md`, `../SECURITY.md`, `adr/0006-*`, `../spec/` |
 | Building an app on top | `CONSUMERS.md`, `IDEAS.md`, `ESTATE.md`, `../spec/README.md`, `../packages/kibiina-web` |
 | Choosing where the app page and backups live | `HOSTING.md` |
 | Cutting a release | `RELEASING.md` |
@@ -28,6 +28,7 @@ Pick the line that sounds like you.
 | `RELEASING.md` | how a release is made and what it does not yet promise |
 | `HOSTING.md` | where the static page and the blind store can live |
 | `THREAT_MODEL.md` | what Kibiina does and does not protect |
+| `RED-TEAM-2026-12.md` | an adversarial read of the code, ranked, with what was fixed and what is open |
 | `GAPS.md` | everything surprising we found, numbered, with its status |
 | `OPEN_QUESTIONS.md` | decisions waiting on the maintainers, with defaults |
 | `NEXT.md` | the ordered checklist of what to do next |
