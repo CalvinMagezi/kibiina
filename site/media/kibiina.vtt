@@ -1,0 +1,201 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:04.800
+My aunt keeps her shop's credit book on
+one phone. What happens the day it falls
+
+00:00:04.800 --> 00:00:05.760
+in water?
+
+00:00:05.760 --> 00:00:10.700
+Then the history goes with it. Who owes,
+who paid, all of it. The same happens with
+
+00:00:10.700 --> 00:00:12.940
+one notebook, or one person's memory.
+
+00:00:12.940 --> 00:00:16.480
+So put it in an online app. Done, no?
+
+00:00:16.480 --> 00:00:20.460
+Sometimes. But then you need a server, a
+monthly bill, and a company that stays
+
+00:00:20.460 --> 00:00:22.980
+alive. And you need it to be reachable.
+
+00:00:22.980 --> 00:00:24.500
+A shared spreadsheet, then.
+
+00:00:24.500 --> 00:00:28.880
+It stops when the signal does, and it
+won't properly tell you who changed what.
+
+00:00:28.880 --> 00:00:33.140
+That's the gap Kibiina is trying to fill.
+It's Luganda for a group. A small group of
+
+00:00:33.140 --> 00:00:36.160
+devices keeps one private history
+together.
+
+00:00:36.160 --> 00:00:37.940
+So it's an app I download?
+
+00:00:37.940 --> 00:00:43.060
+Not quite. It's the layer underneath, for
+people who build apps. Open source, and no
+
+00:00:43.060 --> 00:00:44.420
+server you have to rent.
+
+00:00:44.420 --> 00:00:46.760
+Okay. Show me how it works.
+
+00:00:46.760 --> 00:00:52.120
+Step one. Every phone writes its own log,
+like each person keeping their own page.
+
+00:00:52.120 --> 00:00:54.320
+Writing never waits for the network.
+
+00:00:54.320 --> 00:01:00.080
+Step two. Each entry is signed, so you
+know which device wrote it. Then it's
+
+00:01:00.080 --> 00:01:04.200
+sealed, which means scrambled so outsiders
+can't read it.
+
+00:01:04.200 --> 00:01:06.460
+And each one is linked to the one before?
+
+00:01:06.460 --> 00:01:11.520
+Yes. Quietly change an old one, and the
+chain no longer fits.
+
+00:01:11.520 --> 00:01:17.440
+Step three. The sealed files travel by
+whatever road is open. A shared folder. A
+
+00:01:17.440 --> 00:01:23.560
+small store on an old laptop. A file sent
+in a chat. A disk in your pocket.
+
+00:01:23.560 --> 00:01:26.410
+And whoever holds that folder, what do
+they see?
+
+00:01:26.410 --> 00:01:30.800
+File names, sizes and times. Not your
+records.
+
+00:01:30.800 --> 00:01:36.300
+Step four. When files arrive, your device
+checks every entry before accepting it.
+
+00:01:36.300 --> 00:01:40.160
+Then everyone's pages come together into
+one picture.
+
+00:01:40.160 --> 00:01:42.820
+Now drop the phone in the water.
+
+00:01:42.820 --> 00:01:48.320
+Step five. At the start you get eight
+words on a card. On a new phone, those
+
+00:01:48.320 --> 00:01:51.720
+words and a copy of the store bring the
+history back.
+
+00:01:51.720 --> 00:01:53.940
+And if I lose the words too?
+
+00:01:53.940 --> 00:01:58.780
+While your other devices work, you make
+new words. Lose every device and the
+
+00:01:58.780 --> 00:02:02.380
+words, and it's gone. Nobody holds a spare
+key.
+
+00:02:02.380 --> 00:02:06.080
+Data bundles are not free. How heavy is
+this?
+
+00:02:06.080 --> 00:02:11.900
+In a laptop test, a year of farm records,
+about twenty thousand entries, came to
+
+00:02:11.900 --> 00:02:16.080
+under five megabytes. We haven't timed it
+on a real phone yet.
+
+00:02:16.080 --> 00:02:18.900
+So what could somebody in Uganda build
+with it?
+
+00:02:18.900 --> 00:02:23.060
+It started with a dairy farm's records,
+and a bookkeeping helper for small
+
+00:02:23.060 --> 00:02:24.280
+founders.
+
+00:02:24.280 --> 00:02:29.740
+The same shape could carry a trader's
+credit book. A savings group's ledger.
+
+00:02:29.740 --> 00:02:35.380
+Delivery records at a cooperative. Notes
+from a field team with no signal.
+
+00:02:35.380 --> 00:02:37.560
+Could. Not does.
+
+00:02:37.560 --> 00:02:42.460
+Right. These are ideas, not built apps.
+And before real customer or health data
+
+00:02:42.460 --> 00:02:47.200
+goes in, questions about erasing records
+and data protection need answers.
+
+00:02:47.200 --> 00:02:50.420
+If I'm the developer, what do I stop
+worrying about?
+
+00:02:50.420 --> 00:02:55.860
+The library handles the log, the sealing,
+the syncing, membership and recovery. You
+
+00:02:55.860 --> 00:02:59.300
+decide what a record means and what the
+screen looks like.
+
+00:02:59.300 --> 00:03:01.020
+Can my aunt use it tomorrow?
+
+00:03:01.020 --> 00:03:06.940
+No. It's experimental and nobody outside
+has reviewed it. The browser build passes
+
+00:03:06.940 --> 00:03:11.560
+its tests on a computer, but not yet on a
+real phone or an iPad.
+
+00:03:11.560 --> 00:03:15.360
+And a stolen phone that's unlocked shows
+whatever it holds.
+
+00:03:15.360 --> 00:03:17.120
+So what do you want from me?
+
+00:03:17.120 --> 00:03:23.100
+Read it, try it, and tell us what's wrong.
+The code and the plans are all open. Don't
+
+00:03:23.100 --> 00:03:26.900
+trust it with anything you can't afford to
+lose. Not yet.

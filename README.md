@@ -70,7 +70,9 @@ source.
 
 ## See the idea first
 
-Read it online: <https://calvinmagezi.github.io/kibiina/>
+[![Watch: Kibiina explained in three and a half minutes (two AI voices, captions)](site/media/video-poster.jpg)](https://calvinmagezi.github.io/kibiina/#video)
+
+Watch it above, or read the page online: <https://calvinmagezi.github.io/kibiina/>
 
 `site/` is one page that explains Kibiina in plain words, with a small live demonstration of the log. Open `site/index.html` in a browser or run `node tools/static-server.mjs site 8080`. It states the limits as plainly as the benefits (ADR-0018).
 

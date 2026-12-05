@@ -10,7 +10,7 @@ import { dirname, join } from "node:path";
 
 const dir = dirname(fileURLToPath(import.meta.url));
 const file = join(dir, "index.html");
-const BUDGET = { raw: 72 * 1024, gzip: 32 * 1024, pictures: 200 * 1024 }; // bytes. A year of farm records is 4.67 MB, so a page that costs 1 percent of that is the ceiling.
+const BUDGET = { raw: 72 * 1024, gzip: 32 * 1024, pictures: 200 * 1024, video: 2.5 * 1024 * 1024 }; // bytes. A year of farm records is 4.67 MB, so a page that costs 1 percent of that is the ceiling.
 
 let html = readFileSync(file, "utf8");
 const grab = (tag) => {
@@ -54,8 +54,11 @@ const media = join(dir, "media");
 const pictures = readdirSync(media).filter((f) => /\.(webp|jpg)$/.test(f));
 const pictureBytes = pictures.reduce((sum, f) => sum + statSync(join(media, f)).size, 0);
 if (pictureBytes > BUDGET.pictures) problems.push(`pictures ${pictureBytes} over budget ${BUDGET.pictures}`);
-for (const [, f] of html.matchAll(/(?:src|poster)="media\/([^"]+)"/g)) {
-  if (!pictures.includes(f)) problems.push(`missing media file: ${f}`);
+const videoBytes = readdirSync(media).filter((f) => f.endsWith(".mp4")).reduce((sum, f) => sum + statSync(join(media, f)).size, 0);
+if (videoBytes > BUDGET.video) problems.push(`video ${videoBytes} over budget ${BUDGET.video}`);
+const present = readdirSync(media);
+for (const [, f] of html.matchAll(/(?:src|poster|href)="media\/([^"]+)"/g)) {
+  if (!present.includes(f)) problems.push(`missing media file: ${f}`);
 }
 
 console.log(`site: ${(raw / 1024).toFixed(1)} KB raw, ${(gz / 1024).toFixed(1)} KB gzipped (budget ${BUDGET.raw / 1024} and ${BUDGET.gzip / 1024})`);
