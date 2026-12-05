@@ -184,12 +184,10 @@ jobs:
         env:
           KIBIINA_MIN_FREE_GB: "5"
 
-  # The browser scenarios. Needs the wasm tools and Chromium, so it is slower and
-  # not part of all-green until it has been seen to pass here (G-042).
+  # The browser scenarios. Needs the wasm tools and Chromium, so it is the slowest job.
   web:
-    name: Browser scenarios (not required yet)
+    name: Browser scenarios
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -212,7 +210,7 @@ jobs:
   all-green:
     # Named by event, so the push run (the branch's own scanner) cannot satisfy the required check.
     name: ${{ github.event_name == 'pull_request' && 'All required checks' || 'All checks (push)' }}
-    needs: [personal-data, personal-data-denylist, secrets, supply-chain, workflow-lint, gates]
+    needs: [personal-data, personal-data-denylist, secrets, supply-chain, workflow-lint, gates, web]
     if: always()
     runs-on: ubuntu-latest
     steps:
