@@ -309,8 +309,11 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             println!("These words are shown now and never kept by Kibiina. Write them down");
             println!("or print the card, and keep it away from this device and the folder.");
             if let Some(path) = &a.card {
-                std::fs::write(path, kibiina_node::card::card_html(&card))
-                    .map_err(|x| x.to_string())?;
+                kibiina_node::profile::write_private_file(
+                    path,
+                    kibiina_node::card::card_html(&card).as_bytes(),
+                )
+                .map_err(|x| x.to_string())?;
                 println!(
                     "A printable card was written to {}. It holds the secret words: print it, then delete the file.",
                     path.display()
@@ -431,8 +434,11 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             println!("{}", kibiina_node::card::card_text(&card));
             println!("Write them down now and destroy the old card. Then run `kibiina sync`.");
             if let Some(path) = &a.card {
-                std::fs::write(path, kibiina_node::card::card_html(&card))
-                    .map_err(|x| x.to_string())?;
+                kibiina_node::profile::write_private_file(
+                    path,
+                    kibiina_node::card::card_html(&card).as_bytes(),
+                )
+                .map_err(|x| x.to_string())?;
                 println!(
                     "A printable card was written to {}. Print it, then delete the file.",
                     path.display()
