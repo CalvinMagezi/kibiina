@@ -18,6 +18,8 @@ crypto_box = { version = "=0.9.1", default-features = false, features = ["seal",
 rand_core = { version = "=0.6.4", default-features = false }
 argon2 = { version = "=0.5.3", default-features = false, features = ["alloc"] }
 hkdf = { version = "=0.12.4", default-features = false }
+hmac = { version = "=0.12.1", default-features = false }
+subtle = { version = "=2.6.1", default-features = false }
 kibiina-backup = { path = "../kibiina-backup" }
 
 # In a browser the operating system's random source is the Web Crypto API.

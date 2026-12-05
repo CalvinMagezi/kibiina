@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod hub;
+
 use kibiina_core::ids::DeviceId;
 use kibiina_core::role::Role;
 use kibiina_node::Profile;
@@ -32,7 +34,17 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "sync",
-        "exchange entries through the shared folder: sync [--folder F] [--every SECONDS]",
+        "exchange entries with the hub and the shared folder: sync [--folder F] [--hub ADDRESS] [--every SECONDS]",
+        "",
+    ),
+    (
+        "hub",
+        "serve sealed files to your other devices: hub [--lan] [--dir D] [--max-bytes N] [--every SECONDS]",
+        "",
+    ),
+    (
+        "link",
+        "point this device at a hub: link <the line the hub printed>",
         "",
     ),
     (
@@ -109,6 +121,7 @@ fn help() {
     println!();
     println!("Options: --home <folder> keeps this device's files (default: $KIBIINA_HOME,");
     println!("then ~/.kibiina). --label <text> names this device when it asks to join.");
+    println!("--hub <line> uses a hub instead of, or as well as, a shared folder.");
     println!("Plan: docs/BUILD_PLAN.md");
 }
 
@@ -123,6 +136,8 @@ struct Args {
     kinds: Vec<String>,
     prune: bool,
     every: Option<u64>,
+    hub: Option<String>,
+    hub_opts: hub::HubOpts,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -137,6 +152,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         kinds: Vec::new(),
         prune: false,
         every: None,
+        hub: None,
+        hub_opts: hub::HubOpts::default(),
     };
     let mut i = 0;
     while i < args.len() {
@@ -154,6 +171,17 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--role" => a.role = value()?,
             "--kinds" => a.kinds = value()?.split(',').map(str::to_string).collect(),
             "--prune" => a.prune = true,
+            "--hub" => a.hub = Some(value()?),
+            "--lan" => a.hub_opts.lan = true,
+            "--listen" => a.hub_opts.listen = Some(value()?),
+            "--dir" => a.hub_opts.dir = Some(value()?.into()),
+            "--allow-bearer" => a.hub_opts.allow_bearer = true,
+            "--allow-host" => a.hub_opts.allow_hosts.push(value()?),
+            "--max-bytes" => {
+                a.hub_opts.max_bytes = Some(value()?.parse().map_err(|_| {
+                    "--max-bytes needs a number of bytes (0 means no limit)".to_string()
+                })?);
+            }
             "--every" => {
                 let n: u64 = value()?
                     .parse()
@@ -216,10 +244,14 @@ fn when(ms: Option<u64>, now: u64) -> String {
     }
 }
 
-/// One round of `sync`: entries, then the pieces of kept files.
-fn sync_once(p: &mut Profile) -> Result<(), String> {
+/// One round of `sync` with one road: entries, then the pieces of kept files.
+fn sync_road(p: &mut Profile, road: &hub::Road, say_where: bool) -> Result<(), String> {
     let e = |e: kibiina_core::Error| e.to_string();
-    let r = p.sync().map_err(e)?;
+    let used_before = road.stats.as_ref().map(|s| s.snapshot());
+    let r = p.sync_with(road.store.as_ref()).map_err(e)?;
+    if say_where {
+        println!("With {}:", road.name);
+    }
     println!(
         "Done. {} new, {} already held, {} sent.",
         r.stored,
@@ -231,7 +263,7 @@ fn sync_once(p: &mut Profile) -> Result<(), String> {
     }
     if r.unreadable > 0 {
         println!(
-            "{} files in the folder could not be read and were skipped.",
+            "{} files in the shared place could not be read and were skipped.",
             r.unreadable
         );
     }
@@ -241,14 +273,39 @@ fn sync_once(p: &mut Profile) -> Result<(), String> {
     if !r.store_forks.is_empty() {
         println!("Warning: a device may have been copied. Ask the admin to check.");
     }
-    if let Some(f) = p.folder() {
-        let store = kibiina_sync::DirBlindStore::new(f.to_path_buf());
-        let n = p.keep_send_chunks(&store).map_err(e)?;
-        if n > 0 {
-            println!("{n} pieces of kept files were sent.");
-        }
+    let n = p.keep_send_chunks(road.store.as_ref()).map_err(e)?;
+    if n > 0 {
+        println!("{n} pieces of kept files were sent.");
+    }
+    if let (Some(s), Some(before)) = (&road.stats, used_before) {
+        let now = s.snapshot();
+        let used = (now.sent - before.sent) + (now.received - before.received);
+        println!("This used about {} of data.", hub::human_bytes(used));
     }
     Ok(())
+}
+
+/// One round of `sync` over every road this device has. A road that cannot be
+/// reached is said and skipped, as long as one of them worked.
+fn sync_once(p: &mut Profile, home: &Path) -> Result<(), String> {
+    let roads = hub::roads(p, home)?;
+    sync_roads(p, &roads)
+}
+
+fn sync_roads(p: &mut Profile, roads: &[hub::Road]) -> Result<(), String> {
+    let many = roads.len() > 1;
+    let mut worked = 0;
+    let mut last = String::new();
+    for road in roads {
+        match sync_road(p, road, many) {
+            Ok(()) => worked += 1,
+            Err(m) => {
+                eprintln!("kibiina: could not sync with {}: {m}", road.name);
+                last = m;
+            }
+        }
+    }
+    if worked == 0 { Err(last) } else { Ok(()) }
 }
 
 fn run(cmd: &str, a: &Args) -> Result<(), String> {
@@ -274,9 +331,17 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         );
         return Ok(());
     }
-    let mut p = Profile::open(&home_dir(a)?, &a.label).map_err(e)?;
+    let home = home_dir(a)?;
+    if cmd == "hub" && a.every.is_none() {
+        // A hub that only serves needs no circle and no device key.
+        return hub::serve(&home, &a.hub_opts, None, || {});
+    }
+    let mut p = Profile::open(&home, &a.label).map_err(e)?;
     if let Some(f) = &a.folder {
         p.set_folder(f).map_err(e)?;
+    }
+    if let Some(h) = &a.hub {
+        hub::link(&mut p, &home, h)?;
     }
     match cmd {
         "init" => {
@@ -303,8 +368,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                     path.display()
                 );
             }
-            if p.folder().is_none() {
-                println!("Next: set a shared folder with `kibiina sync --folder <folder>`.");
+            if p.folder().is_none() && p.hub().is_none() {
+                println!(
+                    "Next: set a shared folder with `kibiina sync --folder <folder>`, or link a hub with `kibiina link <address>`."
+                );
             }
         }
         "remove" => {
@@ -359,11 +426,12 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             }
         }
         "restore" => {
-            let folder = a
-                .folder
-                .clone()
-                .ok_or("restore needs --folder <the shared folder>")?;
-            let r = p.restore_from_folder(&read_words()?, &folder).map_err(e)?;
+            let roads = hub::roads(&p, &home).map_err(
+                |_| "restore needs --folder <the shared folder> or --hub <the hub's line>",
+            )?;
+            let r = p
+                .restore(&read_words()?, roads[0].store.as_ref())
+                .map_err(e)?;
             println!("Got it back: {} entries.", r.entries);
             if let Some(ms) = r.newest_ms {
                 let now = std::time::SystemTime::now()
@@ -381,22 +449,19 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         "restore-test" => {
             let words = read_words()?;
             // Send everything this device holds first, so the test compares like with like.
-            p.sync().map_err(e)?;
-            let folder = p
-                .folder()
-                .ok_or("restore-test needs --folder <the shared folder>")?
-                .to_path_buf();
-            let t = p
-                .restore_test(&words, &kibiina_sync::DirBlindStore::new(folder))
-                .map_err(e)?;
+            let roads = hub::roads(&p, &home).map_err(
+                |_| "restore-test needs --folder <the shared folder> or --hub <the hub's line>",
+            )?;
+            sync_roads(&mut p, &roads)?;
+            let t = p.restore_test(&words, roads[0].store.as_ref()).map_err(e)?;
             if t.equal {
                 println!(
-                    "PASSED. A blank device with only the words rebuilt all {} entries, identical to this one, in {:.1} seconds. Nothing was written to the folder.",
+                    "PASSED. A blank device with only the words rebuilt all {} entries, identical to this one, in {:.1} seconds. Nothing was written to the shared place.",
                     t.restored_entries, t.seconds
                 );
             } else {
                 println!(
-                    "FAILED. The rebuilt circle differs: {} entries missing, {} extra. Nothing was written to the folder.",
+                    "FAILED. The rebuilt circle differs: {} entries missing, {} extra. Nothing was written to the shared place.",
                     t.missing, t.extra
                 );
                 return Err("the restore does not match; do not rely on this backup yet".into());
@@ -471,18 +536,49 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "sync" => {
             let Some(secs) = a.every else {
-                return sync_once(&mut p);
+                return sync_once(&mut p, &home);
             };
-            // A hub: the device that stays on and keeps the shared folder
-            // fresh. One bad round (a disk unplugged, a folder mid-sync) must
-            // not stop it, so errors are said and the loop goes on.
+            // A device that stays on and keeps the shared place fresh. One bad
+            // round (a disk unplugged, a hub out of reach) must not stop it,
+            // so errors are said and the loop goes on. The roads are made once,
+            // so a hub connection and its listing cache last across rounds.
+            let roads = hub::roads(&p, &home)?;
             println!("Syncing every {secs} seconds. Press Ctrl-C to stop.");
             loop {
-                if let Err(m) = sync_once(&mut p) {
+                if let Err(m) = sync_roads(&mut p, &roads) {
                     eprintln!("kibiina: this round failed, trying again later: {m}");
                 }
                 std::thread::sleep(std::time::Duration::from_secs(secs));
             }
+        }
+        "hub" => {
+            // A hub that is also a member: its own copy of the circle is
+            // brought up to date from the folder it serves, between requests.
+            let dir = hub::store_dir(&home, &a.hub_opts);
+            let own = vec![hub::Road {
+                name: format!("the hub's own folder {}", dir.display()),
+                store: Box::new(kibiina_sync::DirBlindStore::new(dir)),
+                stats: None,
+            }];
+            hub::serve(&home, &a.hub_opts, a.every, || {
+                if let Err(m) = sync_roads(&mut p, &own) {
+                    eprintln!("kibiina: this round failed, trying again later: {m}");
+                }
+            })?;
+        }
+        "link" => {
+            let u = hub::link(&mut p, &home, &need(0, "the line the hub printed")?)?;
+            println!("Linked to the hub at {}.", u.without_token());
+            match hub::roads(&p, &home).map(|r| r.into_iter().next()) {
+                Ok(Some(r)) if r.stats.is_some() => match hub::check(&r) {
+                    Ok(m) => println!("{m}"),
+                    Err(m) => println!(
+                        "The hub could not be reached just now ({m}). The link is saved; `kibiina sync` will try again."
+                    ),
+                },
+                _ => {}
+            }
+            println!("Run `kibiina sync` to send and fetch.");
         }
         "keep" => {
             let root = need(0, "the folder to keep")?;
@@ -498,14 +594,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "fetch" => {
             let root = need(0, "the folder to write into")?;
-            let store = p
-                .folder()
-                .map(|f| kibiina_sync::DirBlindStore::new(f.to_path_buf()));
+            let roads = hub::roads(&p, &home).unwrap_or_default();
             let r = p
-                .keep_fetch(
-                    Path::new(&root),
-                    store.as_ref().map(|s| s as &dyn kibiina_sync::BlindStore),
-                )
+                .keep_fetch(Path::new(&root), roads.first().map(|r| r.store.as_ref()))
                 .map_err(e)?;
             println!(
                 "Done. {} written, {} removed, {} already the same.",

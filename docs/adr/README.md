@@ -26,5 +26,6 @@ says it supersedes the old one.
 | 0018 | One explainer page, kept inside the repository | accepted, amends 0011 point 6 |
 | 0019 | Post-quantum: a suite id now, a hybrid key wrap, signed checkpoints that last | point 1 accepted and built, points 2 and 3 proposed |
 | 0020 | The explainer page may carry its own pictures and video | accepted, amends 0018 |
+| 0021 | The hub: a blind store over HTTP, in the command, with proofs and no TLS stack | proposed |
 
 Format: Context, Decision, Consequences, and what would make us revisit.
