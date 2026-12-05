@@ -1,4 +1,4 @@
-# ADR-0020: The hub: a blind store over HTTP, in the command, with proofs and no TLS stack
+# ADR-0021: The hub: a blind store over HTTP, in the command, with proofs and no TLS stack
 
 Status: proposed 2026-12-05. Built behind no flag because it changes no file format and no spec. The maintainer can reject it and nothing else moves.
 

@@ -9,7 +9,7 @@ Pick the line that sounds like you.
 | A new contributor | `../CONTRIBUTING.md`, `PRODUCT.md`, `ARCHITECTURE.md`, then the brief for your milestone in `briefs/` |
 | A coding session (human or AI) picking this up cold | `../CLAUDE.md`, `HANDOVER.md`, `NEXT.md` |
 | Reviewing the security | `THREAT_MODEL.md`, `../SECURITY.md`, `adr/0006-*`, `../spec/` |
-| Building an app on top | `CONSUMERS.md`, `ESTATE.md`, `../spec/README.md`, `../packages/kibiina-web` |
+| Building an app on top | `CONSUMERS.md`, `IDEAS.md`, `ESTATE.md`, `../spec/README.md`, `../packages/kibiina-web` |
 | Choosing where the app page and backups live | `HOSTING.md`, `HUB.md` |
 | Cutting a release | `RELEASING.md` |
 

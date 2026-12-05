@@ -1,6 +1,6 @@
 //! The hub: a blind store served over HTTP. It keeps named byte strings in a
 //! folder and knows nothing about circles, keys or what the bytes mean
-//! (ADR-0010, ADR-0020). The wire contract is in `docs/HUB.md`.
+//! (ADR-0010, ADR-0021). The wire contract is in `docs/HUB.md`.
 //!
 //! Safe by default, because a hub on a spare phone or an old laptop is a thing
 //! people forget is running:

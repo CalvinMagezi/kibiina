@@ -1,5 +1,5 @@
 //! Plain SHA-256, HMAC-SHA-256 and a constant-time compare, for the hub's
-//! request proofs (`docs/HUB.md`, ADR-0020). These are the standard
+//! request proofs (`docs/HUB.md`, ADR-0021). These are the standard
 //! constructions from audited crates, with no framing of ours, so a client in
 //! any language can compute the same values.
 

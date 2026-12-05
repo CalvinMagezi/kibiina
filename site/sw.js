@@ -4,7 +4,7 @@
  * Serve the cached page at once, then fetch a fresh one in the background for
  * the next visit. Change CACHE only if the file list changes.
  */
-var CACHE = 'kibiina-site-v1';
+var CACHE = 'kibiina-site-v2';
 var SHELL = ['./', 'index.html'];
 
 self.addEventListener('install', function (event) {
@@ -30,6 +30,8 @@ self.addEventListener('fetch', function (event) {
   if (req.method !== 'GET') return;
   var url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // Video arrives in parts (206), which the cache refuses, and is too big to keep.
+  if (url.pathname.endsWith('.mp4')) return;
   event.respondWith(
     caches.open(CACHE).then(function (cache) {
       return cache.match(req).then(function (hit) {

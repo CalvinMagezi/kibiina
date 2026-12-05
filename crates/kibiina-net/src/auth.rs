@@ -25,7 +25,7 @@
 //! and no nonce, which a phone with a wrong date could not satisfy.
 //!
 //! Browsers send `Authorization: Bearer <token>`, which does put the token on
-//! the road. The hub takes it only on loopback, or when told to (ADR-0020).
+//! the road. The hub takes it only on loopback, or when told to (ADR-0021).
 
 use kibiina_crypto::mac::{ct_eq, hmac_sha256, sha256};
 

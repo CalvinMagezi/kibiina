@@ -8,7 +8,7 @@ import { extname, join, normalize } from "node:path";
 
 const root = process.argv[2];
 const port = Number(process.argv[3] ?? 8080);
-const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".sig": "application/octet-stream" };
+const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json", ".webmanifest": "application/manifest+json", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".mp4": "video/mp4", ".vtt": "text/vtt", ".sig": "application/octet-stream" };
 
 createServer(async (req, res) => {
   const path = new URL(req.url, "http://x").pathname;

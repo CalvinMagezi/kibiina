@@ -7,7 +7,7 @@
 //! What crosses the road is ciphertext, so a watcher learns tags, sizes and
 //! times, and the proof scheme in [`auth`] keeps the token off the road.
 //! Reading across the open internet still wants a tunnel or a VPN
-//! (`docs/HUB.md`). The contract and the reasons are in ADR-0020.
+//! (`docs/HUB.md`). The contract and the reasons are in ADR-0021.
 
 pub mod auth;
 pub mod client;

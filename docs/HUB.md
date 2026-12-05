@@ -10,7 +10,7 @@ mounted share, a usb disk. Most phones have none of those. With a hub, the
 phone needs one line.
 
 Status: built and tested on one machine (G-058). Not yet run on a phone or over
-a real poor link (G-081). Other open gaps: G-080 to G-087. Decision record: `docs/adr/0020-the-hub.md`.
+a real poor link (G-081). Other open gaps: G-080 to G-087. Decision record: `docs/adr/0021-the-hub.md`.
 
 ## Use it
 

@@ -160,6 +160,27 @@ mkdir 'q"d'; : > 'q"d/.env'; git add -A; git commit -qm quoted
 LEAK="no-text" expect_hit --history
 rewind
 
+# Page media passes only with its exact bytes listed under its exact path.
+mkdir -p site/media
+printf 'a\0b' > site/media/pic.webp
+git add -A
+LEAK="no-text" expect_hit --staged
+printf '%s  site/media/pic.webp\n' "$(shasum -a 256 < site/media/pic.webp | cut -d' ' -f1)" > site/media/SHA256SUMS
+git add -A
+expect_clean --staged
+expect_clean
+git commit -qm media
+SCAN_REVS="$base_commit..HEAD" expect_clean --history
+cp site/media/pic.webp site/media/other.webp; git add -A
+LEAK="no-text" expect_hit --staged
+git rm -qf site/media/other.webp
+printf 'a\0c' > site/media/pic.webp; git add -A
+LEAK="no-text" expect_hit --staged
+LEAK="no-text" expect_hit
+git commit -qm swapped; printf 'a\0b' > site/media/pic.webp; git add -A; git commit -qm restored
+SCAN_REVS="$base_commit..HEAD" LEAK="no-text" expect_hit --history
+rewind
+
 python3 -I - "$root/scripts/claude-guard.py" <<'PY'
 import runpy, sys
 refused = runpy.run_path(sys.argv[1])["refused"]
