@@ -16,7 +16,7 @@ pub mod segment;
 pub mod simlink;
 
 pub use blind::{BlindStore, DirBlindStore, MemBlindStore, StoreError, validate_name};
-pub use folder::{Keys, SyncReport, ingest_batch, pull, push};
+pub use folder::{Keys, SyncReport, ingest_batch, pull, pull_delta, push, push_after};
 pub use meter::{Meter, MeteredStore};
 pub use pointer::{
     Pointer, find_pointer, pointer_name, publish_pointer, publish_tombstone, recovery_tag,
