@@ -59,6 +59,9 @@ fi
 # from $KIBIINA_DENYLIST or ~/.config/kibiina/denylist. It lives outside the
 # repository on purpose.
 DENYLIST="${KIBIINA_DENYLIST:-$HOME/.config/kibiina/denylist}"
+if [ ! -s "$DENYLIST" ] && [ -z "${PERSONAL_DENYLIST:-}" ]; then
+    echo "warning: no private denylist here, so names are not checked ($DENYLIST)" >&2
+fi
 if ! bash scripts/personal-data-scan.sh --staged "$DENYLIST"; then
     echo -e "${RED}Commit blocked. Remove personal data before committing.${NC}"
     echo "  Use placeholders (example.com, <owner>/<repo>, \"the owner\") instead."

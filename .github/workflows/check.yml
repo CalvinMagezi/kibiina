@@ -3,7 +3,9 @@ on:
   # Every branch: the repository is public, so a pushed branch is already published.
   push:
     branches: ['**']
+    tags: ['**']
   pull_request:
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -49,9 +51,9 @@ jobs:
           bash "$scan"
           bash "$scan" --history
           # The pull request text is public too, and becomes the merge message.
-          if [ -n "$PR_TEXT" ] && grep -q -- '--message' "$scan"; then
+          if [ -n "$PR_TEXT" ] && grep -q -- '--text' "$scan"; then
             printf '%s\n' "$PR_TEXT" > "$RUNNER_TEMP/pr-text"
-            bash "$scan" --message "$RUNNER_TEMP/pr-text"
+            bash "$scan" --text "$RUNNER_TEMP/pr-text"
           fi
 
   # The private denylist is a repository secret, which fork pull requests never
@@ -93,9 +95,9 @@ jobs:
           bash "$scan"
           bash "$scan" --history
           # The pull request text is public too, and becomes the merge message.
-          if [ -n "$PR_TEXT" ] && grep -q -- '--message' "$scan"; then
+          if [ -n "$PR_TEXT" ] && grep -q -- '--text' "$scan"; then
             printf '%s\n' "$PR_TEXT" > "$RUNNER_TEMP/pr-text"
-            bash "$scan" --message "$RUNNER_TEMP/pr-text"
+            bash "$scan" --text "$RUNNER_TEMP/pr-text"
           fi
 
   secrets:
@@ -115,7 +117,15 @@ jobs:
           echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
       - name: Scan every commit
-        run: '"$RUNNER_TEMP/gitleaks" git . --config .gitleaks.toml --redact --no-banner --log-opts=--all'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          config=.gitleaks.toml
+          # A pull request cannot allowlist its own leak: use the base branch's config.
+          if [ -n "$BASE" ] && git show "origin/$BASE:.gitleaks.toml" > "$RUNNER_TEMP/gitleaks.toml" 2>/dev/null; then
+            config="$RUNNER_TEMP/gitleaks.toml"
+          fi
+          "$RUNNER_TEMP/gitleaks" git . --config "$config" --redact --no-banner --log-opts=--all
 
   supply-chain:
     name: Supply chain (audit, deny)
@@ -197,7 +207,8 @@ jobs:
           NODE_PATH: /usr/local/lib/node_modules
 
   all-green:
-    name: All required checks
+    # Named by event, so the push run (the branch's own scanner) cannot satisfy the required check.
+    name: ${{ github.event_name == 'pull_request' && 'All required checks' || 'All checks (push)' }}
     needs: [personal-data, personal-data-denylist, secrets, supply-chain, workflow-lint, gates]
     if: always()
     runs-on: ubuntu-latest
