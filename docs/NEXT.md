@@ -42,7 +42,7 @@ In order of value to the farm:
 - [x] **Browser tests in CI** (G-042). Done: the job is a required check.
 - [x] **`cargo audit` and `cargo deny` in CI** (G-020, S57).
 - [x] **Install road**: `scripts/package.sh`, `scripts/install.sh`, `scripts/device-smoke.sh`, a release workflow that makes a draft release from a tag, and a `packaging` job in CI (`docs/INSTALL.md`, `docs/RELEASING.md`).
-- [ ] **Sign releases** (G-067, Q32) and **release the browser bundle** (G-069). Needs the maintainers to choose where the release key lives.
+- [ ] **Sign releases** (G-067, Q32, ADR-0025). Built: the installer checks `SHA256SUMS.sig` and `scripts/sign-sums.sh` signs. Waiting on the maintainer: say yes to ADR-0025, make the key (`docs/RELEASING.md`, "The release key") and commit `release/allowed_signers`. Then **release the browser bundle** (G-069).
 - [ ] **Open time** (G-027, G-037). Opening replays every entry: about 17 s per 20,000 on a cheap phone. A trusted snapshot of state, checked by a checkpoint, would cut it. Do this before a farm has a year of history.
 - [ ] **Health for devices that only read** (G-031) and **unsent photos as a health risk** (G-044). Both make "your data is safe" more honest.
 - [ ] **Admin-set picture budget** (G-045) and **delete a photo** (G-047).
