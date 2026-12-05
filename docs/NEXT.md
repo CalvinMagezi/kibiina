@@ -34,6 +34,7 @@ grows? If an item does neither this quarter, it waits.
 - [ ] **Q2, word count.** Eight by default. The bookkeeping app asked for six (66 bits, G-002).
 - [ ] **Q13, the security review.** Who reads it before resident data goes in.
 - [ ] Q5, Q6, Q15 to Q17 and Q22 to Q26 keep their defaults until answered.
+- [ ] **From the red-team review** (`docs/RED-TEAM-2026-12.md`): G-134 (two admins removing at once leaves a removed member able to read: needs an ADR before a second admin is added to a real circle), G-136 (a far-future clock wins for good), G-137 (a check phrase when adding a device), G-139 (move the denylist secret into an environment only `main` can use).
 
 ## 3. Work a cloud session can do now
 
