@@ -817,6 +817,88 @@ fn a_control_head_that_is_not_a_control_entry_is_invalid() {
     ));
 }
 
+/// G-170: the verdict on a control entry must not depend on whether the data
+/// entry it names as its head came first or second.
+#[test]
+fn g170_a_data_head_that_arrives_late_still_settles_the_verdict() {
+    let mut fm = farm();
+    let data = fm
+        .other
+        .data(fm.f.circle, "farm.milk_sale", 0, Some(fm.add_other.id));
+    let bad = fm.f.owner.control(
+        fm.f.circle,
+        &Control::StoreConfig { sealed: vec![1] },
+        0,
+        Some(data.id),
+    );
+    let before = [&fm.f.genesis, &fm.add_lost, &fm.add_other];
+    let mut first = fm.f.replica();
+    feed(&mut first, &before);
+    feed(&mut first, &[&data, &bad]);
+    let mut second = fm.f.replica();
+    feed(&mut second, &before);
+    feed(&mut second, &[&bad]);
+    assert!(matches!(
+        second.status(&bad.id),
+        Some(Status::Pending("control head has not arrived"))
+    ));
+    feed(&mut second, &[&data]);
+    for c in [&first, &second] {
+        assert!(matches!(
+            c.status(&bad.id),
+            Some(Status::Invalid("control head is not a control entry"))
+        ));
+    }
+    assert_eq!(first.state().status, second.state().status);
+    let h = Suite::default().hasher;
+    assert_eq!(first.state_hash(&h), second.state_hash(&h));
+}
+
+/// G-173: any holder of an epoch key can sign control entries with new keys,
+/// and each one used to rebuild the whole membership state. A batch rebuilds once.
+#[test]
+fn g173_a_batch_of_control_entries_rebuilds_the_state_once() {
+    let fm = farm();
+    let flood: Vec<Entry> = (0..60u8)
+        .map(|i| {
+            let mut stranger = Dev::new(100 + i);
+            stranger.control(
+                fm.f.circle,
+                &Control::Pin {
+                    device: stranger.id(),
+                    pin: 0,
+                    reason: "spam".into(),
+                },
+                0,
+                None,
+            )
+        })
+        .collect();
+    let all: Vec<&Entry> = std::iter::once(&fm.f.genesis).chain(flood.iter()).collect();
+
+    let mut one_by_one = fm.f.replica();
+    feed(&mut one_by_one, &all);
+    let mut batched = fm.f.replica();
+    let suite = Suite::default();
+    batched.batch(|c| {
+        for e in &all {
+            c.ingest(&suite.crypto(), NOW, (*e).clone()).unwrap();
+        }
+    });
+
+    assert!(one_by_one.rebuilds() >= 61, "{}", one_by_one.rebuilds());
+    assert_eq!(batched.rebuilds(), 1);
+    assert_eq!(one_by_one.state(), batched.state());
+    assert_eq!(
+        one_by_one.state_hash(&suite.hasher),
+        batched.state_hash(&suite.hasher)
+    );
+    // Nothing a stranger wrote counts.
+    for e in &flood {
+        assert!(!matches!(batched.status(&e.id), Some(Status::Valid)));
+    }
+}
+
 #[test]
 fn g034_the_recovery_member_can_be_replaced_by_an_admin_and_the_old_one_is_closed_at_its_pin() {
     let mut f = fixture();

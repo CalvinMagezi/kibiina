@@ -1,6 +1,6 @@
 # 03. Entry format
 
-Status: proposed. Conformance vectors (V001 to V009, V011 to V027) are
+Status: proposed. Conformance vectors (V001 to V009, V011 to V028) are
 committed in `conformance/vectors/`, so the layout below is now pinned for
 format version 1. A change is a new vector set and an ADR. Format version 0 had
 no suite ids (ADR-0019). It was retired before any data that matters existed
@@ -36,7 +36,7 @@ stop at a version it does not know.
 An entry on the wire is a CBOR array of three items: the header, the sealed
 payload (24-byte nonce, then the ciphertext and 16-byte tag) and the 64-byte
 signature. **The id is not sent.** It is derived from the header and ciphertext,
-so it can never disagree with them. Payloads are capped at 1 MiB on the wire.
+so it can never disagree with them. A sealed payload is capped at 1 MiB on the wire, so a payload is at most 1,048,536 bytes. The writer refuses a bigger one (G-132).
 
 ## Sealing
 

@@ -1,10 +1,10 @@
 # ADR-0019: Post-quantum: a suite id now, a hybrid key wrap, and signed checkpoints that last
 
-Status: **points 1 and 2 accepted and built (2026-12-05). Point 3 proposed.**
+Status: **points 1, 2 and 3 built (2026-12-05).**
 The maintainer said yes to the suite id, and said a request code that travels as
 a file or a QR is acceptable (answers to the two questions at the end). Point 2
 (the hybrid wrap) was built next, on `libcrux-ml-kem` as the maintainer chose,
-and is described at the end. Point 3 waits. Written after reading the specs and the code that seals keys
+and point 3 (signed checkpoints) after it. Both are described at the end. Written after reading the specs and the code that seals keys
 (`kibiina-crypto`, `kibiina-node::recover`).
 Where it differs from G-054 (explainer page) or G-059 (lab branch), this is the
 more exact reading, and those rows should point here.
@@ -148,3 +148,14 @@ Point 2 is suite 2 in the format. Spec 01 has the byte layouts, ADR-0006 the cra
 - **Cost, measured.** Browser build (WebAssembly, `--profile wasm`): from 533,652 to 640,278 bytes (+106,626, +20%), gzipped from 208,438 to 235,096 (+26,658, +13%). Per member, a sealed epoch key grows from 81 to 1,193 bytes, and a public key from 33 to 1,217. The genesis entry, written once, is about 5 KB larger. The per-entry overhead in a segment is unchanged (132 bytes added to a 100 byte payload, S47). Time is under 1 ms per operation on a server core (see above).
 - **The request code is long.** About 2,400 characters. `kibiina request --out file` writes it to a file and `invite @file` and `join @file` read one, so it travels as an attachment. A QR code is not built, and neither a file nor a QR has been tried on a cheap phone or the iPad (G-072, Lab 0).
 - **Review state.** `libcrux-ml-kem` is formally verified by its authors and the X-Wing vectors pass. A person must still read its audit reports before any release that uses it (G-070).
+
+## Signed checkpoints as built (2026-12-05)
+
+Point 3 is in spec 08. What differs from the proposal above:
+
+- **ML-DSA-65, not 44.** The ADR sized ML-DSA-44 (2,420 byte signature). 65 is category 3, the same level as ML-KEM-768 in the wrap, and the extra 900 bytes cost nothing for something made once a week. It is `libcrux-ml-dsa`, the same vendor as `libcrux-ml-kem`, so the one audit review (G-070) covers both. Public key 1,952 bytes, signature 3,309. RustCrypto's `ml-dsa` agrees with it in a test (dev dependency only, not audited, never shipped).
+- **No new secret.** The ML-DSA key is made from a labelled hash of the device's signing seed, so nothing changes in key storage or in a restore.
+- **A pin is needed.** The proposal said a second signature "cannot be moved once signed". That holds for a partner who already holds the checkpoint. For a partner who meets the circle later, a forger could bring a checkpoint under a key of their own. So the partner keeps the fingerprint of the first key and checks later checkpoints against it (`kibiina verify --pin`). This is trust on first use, with the strength of the first meeting. Where a stronger anchor exists (a printed card, a published root) it can carry the fingerprint.
+- **Optional in the browser build.** ML-DSA adds about 167 KB to a standalone WebAssembly module, and the saving from shared code is not enough to justify that for a signature the browser seldom makes. The `pq-checkpoint` feature of `kibiina-node` (default on for the command line) turns it on. Browser checkpoints carry no second signature, and a browser that is handed one reports `unchecked`, never good. Turn it on when a browser consumer needs durable checkpoints (G-073).
+- **Cost.** A checkpoint code is about 10,500 characters instead of about 350, and travels as a file. Signing takes under 3 ms and checking about 1 ms on a server core (Node, WebAssembly, ML-DSA-65). Nothing changes for entries.
+- **What this does not fix.** Entry signatures stay Ed25519: forging a device's entries after a quantum computer exists is still possible, but it can no longer be passed off to a partner who holds a pinned checkpoint, because the history they hold would not match. That is the claim this closes (G-063). It does not protect a partner with no pin.

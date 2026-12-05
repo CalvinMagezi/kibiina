@@ -1,6 +1,6 @@
 //! Sealing, signing and opening one entry. See `spec/03-entry-format.md`.
 
-use crate::codec::{NONCE_LEN, encode_header};
+use crate::codec::{MAX_PAYLOAD, NONCE_LEN, encode_header};
 use crate::crypto::{Aead, Entropy, Hasher, Signer};
 use crate::entry::{Entry, Header};
 use crate::error::Error;
@@ -58,6 +58,13 @@ pub fn seal_entry(
 ) -> Result<Entry, Error> {
     if header.author != signer.device_id() {
         return Err(Error::BadEncoding("header author is not the signer"));
+    }
+    // An entry over the limit would be written here but refused by every reader,
+    // this device's own database included on the next start (G-132).
+    if payload.len() > MAX_PAYLOAD {
+        return Err(Error::BadEncoding(
+            "that record is too big: the limit is 1 MiB, send a file as a picture or a kept file",
+        ));
     }
     let header_bytes = encode_header(&header);
     let mut nonce = [0u8; NONCE_LEN];
