@@ -114,7 +114,7 @@ export class Db {
         const get = s.get(r.hash);
         get.onsuccess = () => {
           // The same piece twice is stored once, and never marked unsent again.
-          if (get.result === undefined) s.put({ bytes: r.bytes, dir: r.dir, uploaded: !r.mine, mine: r.mine }, r.hash);
+          if (get.result === undefined) s.put({ bytes: r.bytes, dir: r.dir, uploaded: !r.mine, mine: r.mine, at: Date.now() }, r.hash);
         };
       }
       tx.oncomplete = () => resolve();
@@ -159,19 +159,30 @@ export class Db {
     });
   }
 
-  /** Bytes of pieces made here (against the budget) and of pieces still unsent. */
-  chunkBytes(): Promise<{ mine: number; pending: number; pendingCount: number }> {
+  /**
+   * Bytes of pieces made here (against the budget) and of pieces still unsent,
+   * and when the oldest unsent one was made (0 if unknown: pieces saved by an
+   * older version carry no time).
+   */
+  chunkBytes(): Promise<{ mine: number; pending: number; pendingCount: number; oldestPending: number }> {
     return new Promise((resolve, reject) => {
-      const out = { mine: 0, pending: 0, pendingCount: 0 };
+      const out = { mine: 0, pending: 0, pendingCount: 0, oldestPending: 0 };
+      let unknownAge = false;
       const cur = this.db.transaction("chunks").objectStore("chunks").openCursor();
       cur.onsuccess = () => {
         const c = cur.result;
-        if (!c) return resolve(out);
+        if (!c) {
+          if (unknownAge) out.oldestPending = 0;
+          return resolve(out);
+        }
         const n = (c.value.bytes as Uint8Array).length;
         if (c.value.mine) out.mine += n;
         if (!c.value.uploaded) {
           out.pending += n;
           out.pendingCount++;
+          const at = typeof c.value.at === "number" ? (c.value.at as number) : 0;
+          if (at === 0) unknownAge = true;
+          else if (out.oldestPending === 0 || at < out.oldestPending) out.oldestPending = at;
         }
         c.continue();
       };

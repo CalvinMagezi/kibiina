@@ -1,5 +1,11 @@
 //! Roles. See `spec/02-circle-and-membership.md`.
 
+/// The reserved kind of the heartbeat: an empty note a device writes after a
+/// quiet day, so the others can tell a quiet device from a lost one. Every
+/// member may write it, whatever the role, so a reader's copy can be counted
+/// (G-031, ADR-0022). The replica keeps only a few thousand per author.
+pub const KIND_HEARTBEAT: &str = "kibiina.heartbeat";
+
 /// What a member may do. Every role can read, because every member holds the
 /// circle key. A read-only view for outsiders is a different mechanism
 /// (an export or a separate view circle), not a role.

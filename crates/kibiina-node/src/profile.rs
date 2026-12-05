@@ -5,7 +5,7 @@
 //! `init`, `recovery.secret`. The circle in memory is rebuilt from the entries
 //! on every open, since the log is the truth (ADR-0008).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "native")]
 use std::fs;
 #[cfg(feature = "native")]
@@ -32,6 +32,9 @@ use kibiina_sync::{BlindStore, DirBlindStore, Keys, MemBlindStore, SyncReport};
 
 use crate::bundle::{Files, decode_bundle, encode_bundle};
 use crate::code::{Invite, JoinRequest};
+use crate::snapshot::{
+    self, Mark, NoteVerifier, OpenReport, SNAPSHOT_KEY, Snapshot, chain_start, chain_step,
+};
 
 /// A device's secrets. Never leave the profile folder.
 pub(crate) struct Device {
@@ -219,6 +222,14 @@ pub struct Profile {
     pub(crate) argon: kibiina_crypto::recovery::Argon,
     /// How old a restore claim must be to count as abandoned.
     pub(crate) claim_stale_ms: u64,
+    /// How far this device's own checks have got, per author (ADR-0022).
+    pub(crate) marks: BTreeMap<DeviceId, Mark>,
+    pub(crate) note_full_ms: u64,
+    pub(crate) note_cursor: u64,
+    /// What the last open did.
+    pub(crate) opened: OpenReport,
+    /// Pieces of pictures on this device and in no store (told by the app).
+    pub(crate) waiting: kibiina_backup::Waiting,
 }
 
 impl Profile {
@@ -276,6 +287,11 @@ impl Profile {
             hub: None,
             argon: kibiina_crypto::recovery::PRODUCTION,
             claim_stale_ms: 15 * 60 * 1000,
+            marks: BTreeMap::new(),
+            note_full_ms: 0,
+            note_cursor: 0,
+            opened: OpenReport::none(),
+            waiting: kibiina_backup::Waiting::default(),
         };
         p.load()?;
         Ok(p)
@@ -304,6 +320,22 @@ impl Profile {
                     .map_err(|_| Error::BadEncoding("stored key length"))?,
             );
         }
+        self.load_circle(true)
+    }
+
+    /// The key that seals this device's note of what it has checked.
+    fn note_key(&self) -> [u8; 32] {
+        snapshot::note_key(
+            &Suite::default().hasher,
+            &self.device.seed,
+            &self.device.secret,
+        )
+    }
+
+    /// Build the circle from the stored entries. With `trust`, signatures the
+    /// device's own sealed note vouches for are not checked again (ADR-0022).
+    /// Without it, every one is.
+    fn load_circle(&mut self, trust: bool) -> Result<(), Error> {
         let Some(id) = self.store.kv_get("circle")? else {
             return Ok(());
         };
@@ -317,10 +349,27 @@ impl Profile {
             c.add_epoch_key(&suite.aead, *e, *k);
         }
         let all = self.store.all_entries()?;
+        let now = now_ms();
+        let prior = if trust {
+            self.store
+                .kv_get(SNAPSHOT_KEY)?
+                .and_then(|b| Snapshot::open(&suite.aead, &self.note_key(), &id, &b))
+        } else {
+            None
+        };
+        let plan = snapshot::plan(&suite.hasher, prior.as_ref(), &id, &all, now);
+        let entries = all.len() as u64;
+        let verifier = NoteVerifier::new(&suite.verifier, plan.trusted);
+        let crypto = kibiina_core::log::Crypto {
+            hasher: &suite.hasher,
+            verifier: &verifier,
+            aead: &suite.aead,
+        };
         // Stored entries went through every check once. They go again, so a
         // damaged file is noticed rather than trusted. Control entries go first
-        // and entries ahead of their chain are retried.
-        let report = kibiina_sync::ingest_batch(&mut c, &suite.crypto(), now_ms(), all);
+        // and entries ahead of their chain are retried. The checks run in full
+        // except for signatures the device's own note covers.
+        let report = kibiina_sync::ingest_batch(&mut c, &crypto, now, all);
         if report.held > 0 || report.rejected_total() > 0 {
             return Err(Error::Storage(format!(
                 "the stored log is damaged: {} entries refused, {} cannot be placed",
@@ -328,8 +377,83 @@ impl Profile {
                 report.held
             )));
         }
+        self.opened = OpenReport {
+            entries,
+            trusted: verifier.skipped(),
+            checked: verifier.checked(),
+            how: plan.how,
+            changed_authors: plan.changed_authors,
+            last_full_ms: plan.full_ms,
+        };
+        self.note_full_ms = plan.full_ms;
+        self.note_cursor = plan.next_cursor;
+        self.marks.clear();
         self.circle = Some(c);
-        Ok(())
+        self.refresh_note()
+    }
+
+    /// What the last open did: how many signatures it checked, how many it took
+    /// from the note, and why it checked everything if it did.
+    pub fn opened(&self) -> OpenReport {
+        self.opened
+    }
+
+    /// Check every signature of every stored entry now, ignoring the note, and
+    /// write a fresh note. For a person who wants to be sure (`kibiina check`),
+    /// and the cure if anything looks wrong. Fails, and leaves the circle as it
+    /// was, if the stored log does not pass.
+    pub fn check_everything(&mut self) -> Result<OpenReport, Error> {
+        let keep = self.circle.take();
+        self.load_circle(false).inspect_err(|_| {
+            self.circle = keep;
+        })?;
+        Ok(self.opened)
+    }
+
+    /// Bring the note up to date with the entries held, and keep it. Cheap: it
+    /// hashes only what is newer than the note.
+    fn refresh_note(&mut self) -> Result<(), Error> {
+        let Some(c) = self.circle.as_ref() else {
+            return Ok(());
+        };
+        let h = Suite::default().hasher;
+        for author in c.log().authors() {
+            let chain = c.log().chain(author);
+            let (from, mut digest) = match self.marks.get(author) {
+                Some(m) if (m.seq as usize) <= chain.len() => (m.seq as usize, m.digest),
+                _ => (0, chain_start(&h, author)),
+            };
+            if from == chain.len() && from > 0 {
+                continue;
+            }
+            for e in &chain[from..] {
+                digest = chain_step(&h, &digest, e);
+            }
+            if let Some(last) = chain.last() {
+                self.marks.insert(
+                    *author,
+                    Mark {
+                        seq: chain.len() as u64,
+                        head: last.id,
+                        digest,
+                    },
+                );
+            }
+        }
+        if self.note_full_ms == 0 {
+            // A circle made or joined here: everything in it was checked as it came in.
+            self.note_full_ms = now_ms();
+        }
+        let note = Snapshot {
+            rules: snapshot::RULES,
+            circle: c.id(),
+            written_ms: now_ms(),
+            full_ms: self.note_full_ms,
+            cursor: self.note_cursor,
+            marks: self.marks.clone(),
+        };
+        let sealed = note.seal(&Suite::default().aead, &OsEntropy, &self.note_key());
+        self.store.kv_set(SNAPSHOT_KEY, &sealed)
     }
 
     /// How old a restore claim must be to count as abandoned. A setting for tests.
@@ -412,11 +536,16 @@ impl Profile {
             return Ok(());
         };
         let heads = self.store.heads();
+        let mut wrote = false;
         for author in c.log().authors() {
             let held = heads.get(author).map_or(0, |(seq, _)| seq) as usize;
             for e in c.log().chain(author).iter().skip(held) {
                 self.store.append(e.clone())?;
+                wrote = true;
             }
+        }
+        if wrote {
+            self.refresh_note()?;
         }
         Ok(())
     }

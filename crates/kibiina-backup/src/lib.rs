@@ -24,6 +24,23 @@ pub const RESTORE_RED_DAYS: u64 = 90;
 pub const WANTED_COPIES: usize = 3;
 pub const WANTED_LOCATIONS: usize = 2;
 
+/// Pictures (and other big files) made on this device that no store holds yet.
+/// Until they are sent they are one copy on one phone, and a lost phone loses
+/// them (G-044). The app or the keeper counts them; the circle cannot see them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Waiting {
+    /// Sealed pieces not yet in any store.
+    pub pieces: u64,
+    pub bytes: u64,
+    /// When the oldest waiting piece was made, if known.
+    pub oldest_ms: Option<u64>,
+}
+
+/// Waiting pieces older than this turn the circle amber.
+pub const WAITING_AMBER_HOURS: u64 = 24;
+/// Waiting pieces older than this turn it red.
+pub const WAITING_RED_DAYS: u64 = 7;
+
 /// One place that holds the whole circle.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Replica {
@@ -33,6 +50,9 @@ pub struct Replica {
     /// "offsite". Two copies in one building are one location.
     pub location: String,
     pub last_synced_ms: Option<u64>,
+    /// A reader (or another device that may not write). It counts as a copy
+    /// when it has been seen, and the report says how many are of this kind.
+    pub read_only: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,7 +66,10 @@ pub enum Level {
 pub struct Health {
     pub level: Level,
     pub fresh_copies: usize,
+    /// How many of the fresh copies are read-only devices.
+    pub read_only_copies: usize,
     pub locations: usize,
+    pub waiting: Waiting,
     pub reasons: Vec<String>,
 }
 
@@ -54,6 +77,18 @@ pub struct Health {
 /// backups work. Amber means fine today, not yet proven or not yet spread
 /// out. Green needs three fresh copies in two places and a recent restore.
 pub fn evaluate(now_ms: u64, replicas: &[Replica], last_restore_test_ms: Option<u64>) -> Health {
+    evaluate_with(now_ms, replicas, last_restore_test_ms, &Waiting::default())
+}
+
+/// [`evaluate`], also counting what is waiting to be sent from this device.
+/// Waiting pieces older than a day turn the circle amber, and older than a week
+/// red. Younger ones are listed and change nothing.
+pub fn evaluate_with(
+    now_ms: u64,
+    replicas: &[Replica],
+    last_restore_test_ms: Option<u64>,
+    waiting: &Waiting,
+) -> Health {
     let fresh: Vec<&Replica> = replicas
         .iter()
         .filter(|r| {
@@ -109,10 +144,34 @@ pub fn evaluate(now_ms: u64, replicas: &[Replica], last_restore_test_ms: Option<
         }
     }
 
+    if waiting.pieces > 0 {
+        let age = waiting.oldest_ms.map(|t| now_ms.saturating_sub(t));
+        let what = format!(
+            "{} waiting pieces ({} KiB) of pictures are on this device only",
+            waiting.pieces,
+            waiting.bytes.div_ceil(1024)
+        );
+        match age {
+            Some(a) if a > WAITING_RED_DAYS * MS_PER_DAY => raise(
+                Level::Red,
+                format!(
+                    "{what}, for {} days: a lost phone loses them",
+                    a / MS_PER_DAY
+                ),
+            ),
+            Some(a) if a <= WAITING_AMBER_HOURS * 3_600_000 => {
+                raise(Level::Green, format!("{what}, not sent yet"));
+            }
+            _ => raise(Level::Amber, format!("{what}: send them")),
+        }
+    }
+
     Health {
         level,
         fresh_copies: fresh.len(),
+        read_only_copies: fresh.iter().filter(|r| r.read_only).count(),
         locations: places.len(),
+        waiting: *waiting,
         reasons,
     }
 }
@@ -129,6 +188,7 @@ mod tests {
             label: label.into(),
             location: loc.into(),
             last_synced_ms: days_ago.map(|d| NOW - d * DAY),
+            read_only: false,
         }
     }
 
@@ -188,5 +248,48 @@ mod tests {
     fn two_copies_in_two_places_is_amber() {
         let r = [rep("a", "farm", Some(0)), rep("b", "home", Some(0))];
         assert_eq!(evaluate(NOW, &r, Some(NOW)).level, Level::Amber);
+    }
+
+    #[test]
+    fn a_read_only_copy_counts_and_is_reported() {
+        let mut reader = rep("aunt's phone", "offsite", Some(1));
+        reader.read_only = true;
+        let r = [
+            rep("farm ipad", "farm", Some(0)),
+            rep("home laptop", "home", Some(0)),
+            reader,
+        ];
+        let h = evaluate(NOW, &r, Some(NOW));
+        assert_eq!(
+            (h.level, h.fresh_copies, h.read_only_copies),
+            (Level::Green, 3, 1)
+        );
+    }
+
+    #[test]
+    fn pictures_waiting_to_send_are_a_risk_that_grows_with_age() {
+        let r = [
+            rep("a", "farm", Some(0)),
+            rep("b", "home", Some(0)),
+            rep("c", "offsite", Some(0)),
+        ];
+        let w = |hours_old: Option<u64>| Waiting {
+            pieces: 3,
+            bytes: 150_000,
+            oldest_ms: hours_old.map(|h| NOW - h * 3_600_000),
+        };
+        let level = |w: Waiting| evaluate_with(NOW, &r, Some(NOW), &w).level;
+        assert_eq!(level(Waiting::default()), Level::Green);
+        assert_eq!(level(w(Some(2))), Level::Green, "just taken");
+        assert_eq!(level(w(Some(30))), Level::Amber);
+        assert_eq!(level(w(None)), Level::Amber, "age unknown is not good news");
+        assert_eq!(level(w(Some(24 * 8))), Level::Red);
+        let h = evaluate_with(NOW, &r, Some(NOW), &w(Some(2)));
+        assert_eq!(h.waiting.pieces, 3);
+        assert!(
+            h.reasons.iter().any(|x| x.contains("not sent yet")),
+            "{:?}",
+            h.reasons
+        );
     }
 }

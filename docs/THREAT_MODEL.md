@@ -50,7 +50,8 @@ named so nobody believes the system covers them.
 | The store tests whether a circle holds a known public file | closed: chunk keys depend on the epoch key | ADR-0016 |
 | Removed device backdates entries | pin recorded at removal, judged by seq, never by the claimed head (ADR-0012) | S17, S18 |
 | Demoted device keeps writing under its old role by naming an old head | `role.change` carries a pin, the new role applies above it (ADR-0012) | S23 |
-| Removed or demoted member fills storage with entries that never count | not closed: verdicts keep evidence. Needs a per-author cap | G-022 |
+| Removed or demoted member fills storage with entries that never count | closed for entries that do not count: a replica keeps up to 4,096 or 2 MiB per author and turns the rest away. A member who may write is not limited | G-022, G-096, ADR-0022 |
+| Someone who can write the device's files changes stored entries so a faster open skips a check | the device's note is sealed under its own key and chains every id and signature, so a change is found and that author is checked in full. Someone with the key can edit what this device shows but not what others accept | G-091, ADR-0022 |
 | One bad clock poisons ordering | drift bound, flag, local monotonic clock | S37, S38, S39 |
 | Lost device with data on it | remove and rotate; limited by what it already read | S52 |
 | Words guessed offline | length, slow derivation, optional second factor | Q2, S25 |

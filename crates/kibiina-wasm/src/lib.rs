@@ -276,26 +276,76 @@ impl Engine {
             .iter()
             .map(|w| {
                 format!(
-                    "{{\"device\":{},\"label\":{},\"role\":{},\"place\":{},\"lastSeenMs\":{},\"isMe\":{}}}",
+                    "{{\"device\":{},\"label\":{},\"role\":{},\"place\":{},\"lastSeenMs\":{},\"isMe\":{},\"readOnly\":{}}}",
                     json_str(&w.device.to_hex()),
                     json_str(&w.label),
                     json_str(&w.role),
                     json_str(&w.place),
                     w.last_seen_ms.map_or("null".to_string(), |m| m.to_string()),
-                    w.is_me
+                    w.is_me,
+                    w.read_only
                 )
             })
             .collect();
+        let storage: Vec<String> = r
+            .storage
+            .iter()
+            .map(|s| {
+                format!(
+                    "{{\"device\":{},\"label\":{},\"entries\":{},\"bytes\":{},\"uncountedBytes\":{},\"refused\":{}}}",
+                    json_str(&s.device.to_hex()),
+                    json_str(&s.label),
+                    s.entries,
+                    s.bytes,
+                    s.uncounted_bytes,
+                    s.refused
+                )
+            })
+            .collect();
+        let o = &r.opened;
+        let how = match o.how {
+            kibiina_node::snapshot::OpenHow::Empty => "empty".to_string(),
+            kibiina_node::snapshot::OpenHow::Snapshot => "snapshot".to_string(),
+            kibiina_node::snapshot::OpenHow::Full(why) => format!("full: {why}"),
+        };
         Ok(format!(
-            "{{\"level\":\"{level}\",\"freshCopies\":{},\"places\":{},\"reasons\":[{}],\"rows\":[{}],\"lastRestoreMs\":{},\"nowMs\":{}}}",
+            "{{\"level\":\"{level}\",\"freshCopies\":{},\"readOnlyCopies\":{},\"places\":{},\"waitingPieces\":{},\"waitingBytes\":{},\"reasons\":[{}],\"rows\":[{}],\"storage\":[{}],\"opened\":{{\"entries\":{},\"trusted\":{},\"checked\":{},\"how\":{},\"changedAuthors\":{},\"lastFullMs\":{}}},\"lastRestoreMs\":{},\"nowMs\":{}}}",
             r.health.fresh_copies,
+            r.health.read_only_copies,
             r.health.locations,
+            r.health.waiting.pieces,
+            r.health.waiting.bytes,
             reasons.join(","),
             rows.join(","),
+            storage.join(","),
+            o.entries,
+            o.trusted,
+            o.checked,
+            json_str(&how),
+            o.changed_authors,
+            o.last_full_ms,
             r.last_restore_ms
                 .map_or("null".to_string(), |m| m.to_string()),
             r.now_ms
         ))
+    }
+
+    /// Tell the report how many sealed pieces of pictures are on this device and
+    /// in no store yet (G-044). `oldest_ms` is when the oldest was made, or
+    /// zero if that is not known. Call it whenever the count changes.
+    #[wasm_bindgen(js_name = setWaiting)]
+    pub fn set_waiting(&mut self, pieces: f64, bytes: f64, oldest_ms: f64) {
+        self.profile.set_waiting(kibiina_backup::Waiting {
+            pieces: pieces as u64,
+            bytes: bytes as u64,
+            oldest_ms: (oldest_ms > 0.0).then_some(oldest_ms as u64),
+        });
+    }
+
+    /// Check every signature now and rewrite the note. Slow on a big circle.
+    #[wasm_bindgen(js_name = checkEverything)]
+    pub fn check_everything(&mut self) -> Result<f64, JsError> {
+        Ok(self.profile.check_everything().map_err(err)?.checked as f64)
     }
 
     pub fn remove(&mut self, who: &str) -> Result<String, JsError> {

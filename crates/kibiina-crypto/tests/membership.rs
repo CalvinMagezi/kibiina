@@ -973,3 +973,163 @@ fn g034_a_writer_cannot_replace_the_recovery_member_and_nobody_can_reuse_a_membe
         Some(Status::Invalid("already a member"))
     ));
 }
+
+// ---- G-022 and G-031 (ADR-0022): what a replica keeps of what does not count ----
+
+use kibiina_core::circle::Quota;
+
+fn small_quota(c: &mut Circle) {
+    c.set_quota(Quota {
+        uncounted_entries: 5,
+        uncounted_bytes: 1 << 20,
+        unknown_entries: 3,
+        unknown_bytes: 1 << 20,
+    });
+}
+
+#[test]
+fn a_reader_may_send_a_heartbeat_and_nothing_else() {
+    let mut f = fixture();
+    let mut reader = Dev::new(6);
+    let add = f.add(&reader, Role::Reader, &[]);
+    let beat = reader.data(f.circle, KIND_HEARTBEAT_FOR_TESTS, 0, Some(add.id));
+    let data = reader.data(f.circle, "farm.milk_sale", 0, Some(add.id));
+    let mut c = f.replica();
+    feed(&mut c, &[&f.genesis, &add]);
+    assert_eq!(ingest(&mut c, &beat), Ok(Ingested::Stored));
+    assert_eq!(
+        c.status(&beat.id),
+        Some(Status::Valid),
+        "a read-only copy can be seen"
+    );
+    assert_never_counts(&mut c, &data);
+}
+
+const KIND_HEARTBEAT_FOR_TESTS: &str = kibiina_core::role::KIND_HEARTBEAT;
+
+#[test]
+fn a_contributor_with_no_allowed_kinds_may_still_send_a_heartbeat() {
+    let mut f = fixture();
+    let mut helper = Dev::new(5);
+    let add = f.add(&helper, Role::Contributor, &[]);
+    let beat = helper.data(f.circle, KIND_HEARTBEAT_FOR_TESTS, 0, Some(add.id));
+    let mut c = f.replica();
+    feed(&mut c, &[&f.genesis, &add]);
+    assert_eq!(ingest(&mut c, &beat), Ok(Ingested::Stored));
+    assert_eq!(c.status(&beat.id), Some(Status::Valid));
+}
+
+#[test]
+fn a_member_who_may_not_write_fills_only_a_small_allowance_and_then_is_turned_away() {
+    let mut f = fixture();
+    let mut reader = Dev::new(6);
+    let add = f.add(&reader, Role::Reader, &[]);
+    let junk: Vec<Entry> = (0..9)
+        .map(|_| reader.data(f.circle, "farm.milk_sale", 0, Some(add.id)))
+        .collect();
+    let mut c = f.replica();
+    small_quota(&mut c);
+    feed(&mut c, &[&f.genesis, &add]);
+    let results: Vec<_> = junk.iter().map(|e| ingest(&mut c, e)).collect();
+    assert!(results[..5].iter().all(|r| r == &Ok(Ingested::Stored)));
+    // Turned away for good, not held as "waiting for an earlier one".
+    for r in &results[5..] {
+        assert!(matches!(r, Err(Error::OverQuota { .. })), "{r:?}");
+    }
+    let use_ = c.storage_report()[&reader.id()];
+    assert_eq!(
+        (use_.entries, use_.uncounted_entries, use_.refused),
+        (5, 5, 4)
+    );
+    // Nothing it wrote counts, and the owner is unaffected.
+    assert!(
+        c.valid_replay()
+            .iter()
+            .all(|e| e.header.author != reader.id())
+    );
+}
+
+#[test]
+fn a_removed_member_cannot_fill_a_replica_after_the_removal() {
+    let mut fm = farm();
+    let (rm, rot) = remove(&mut fm.f, &fm.lost, 0);
+    let junk: Vec<Entry> = (0..8)
+        .map(|_| {
+            fm.lost
+                .data(fm.f.circle, "farm.milk_sale", 0, Some(fm.add_lost.id))
+        })
+        .collect();
+    let mut c = fm.f.replica();
+    small_quota(&mut c);
+    feed(
+        &mut c,
+        &[&fm.f.genesis, &fm.add_lost, &fm.add_other, &rm, &rot],
+    );
+    let kept = junk.iter().filter(|e| ingest(&mut c, e).is_ok()).count();
+    assert_eq!(kept, 5);
+    assert_eq!(c.storage_report()[&fm.lost.id()].refused, 3);
+}
+
+#[test]
+fn a_member_who_may_write_is_never_limited() {
+    let mut f = fixture();
+    let mut writer = Dev::new(5);
+    let add = f.add(&writer, Role::Writer, &[]);
+    let mut c = f.replica();
+    small_quota(&mut c);
+    feed(&mut c, &[&f.genesis, &add]);
+    for _ in 0..40 {
+        let e = writer.data(f.circle, "farm.milk_sale", 0, Some(add.id));
+        assert_eq!(ingest(&mut c, &e), Ok(Ingested::Stored));
+    }
+    assert_eq!(c.storage_report()[&writer.id()].uncounted_entries, 0);
+}
+
+#[test]
+fn unknown_authors_share_one_allowance_and_it_frees_up_when_they_are_added() {
+    let mut f = fixture();
+    let mut newcomer = Dev::new(8);
+    let add = f.add(&newcomer, Role::Writer, &[]);
+    let early: Vec<Entry> = (0..5)
+        .map(|_| newcomer.data(f.circle, "farm.milk_sale", 0, Some(add.id)))
+        .collect();
+    let mut c = f.replica();
+    small_quota(&mut c);
+    feed(&mut c, &[&f.genesis]);
+    // The entries arrive before the entry that adds their author: three are
+    // kept as pending, the rest are turned away.
+    let held = early.iter().filter(|e| ingest(&mut c, e).is_ok()).count();
+    assert_eq!(held, 3);
+    // Once the author is added, what was held counts and is no longer "unknown".
+    feed(&mut c, &[&add]);
+    assert_eq!(c.status(&early[0].id), Some(Status::Valid));
+    assert_eq!(c.storage_report()[&newcomer.id()].uncounted_entries, 0);
+}
+
+#[test]
+fn a_batch_does_not_turn_away_entries_that_arrive_before_their_author_is_added() {
+    let mut f = fixture();
+    let mut newcomer = Dev::new(9);
+    let add = f.add(&newcomer, Role::Writer, &[]);
+    let early: Vec<Entry> = (0..5)
+        .map(|_| newcomer.data(f.circle, "farm.milk_sale", 0, Some(add.id)))
+        .collect();
+    let mut c = f.replica();
+    small_quota(&mut c);
+    feed(&mut c, &[&f.genesis]);
+    // Inside a batch the membership state is out of date, so an honest
+    // author who is added later in the same load must not hit the limit.
+    let results: Vec<_> = c.batch(|c| {
+        let mut r: Vec<_> = early.iter().map(|e| ingest(c, e)).collect();
+        r.push(ingest(c, &add));
+        r
+    });
+    assert!(results.iter().all(|r| r.is_ok()), "{results:?}");
+    assert_eq!(
+        c.rebuilds(),
+        2,
+        "genesis, then one rebuild for the whole batch"
+    );
+    assert_eq!(c.status(&early[0].id), Some(Status::Valid));
+    assert_eq!(c.storage_report()[&newcomer.id()].uncounted_entries, 0);
+}

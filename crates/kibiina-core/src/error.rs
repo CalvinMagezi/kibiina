@@ -34,6 +34,9 @@ pub enum Error {
     AuthorQuarantined { author: DeviceId },
     /// The author's role does not allow this entry (check 6, from M2).
     NotPermitted,
+    /// This replica already holds as much of the author's entries that do not
+    /// count as it keeps (G-022). A local limit, not a verdict on the entry.
+    OverQuota { author: DeviceId },
     /// The payload did not open under the epoch key (check 7).
     OpenFailed,
     /// The device's own storage failed (disk full, file locked, damaged).
@@ -57,6 +60,7 @@ impl Error {
             Error::Fork { .. } => "Fork",
             Error::AuthorQuarantined { .. } => "AuthorQuarantined",
             Error::NotPermitted => "NotPermitted",
+            Error::OverQuota { .. } => "OverQuota",
             Error::OpenFailed => "OpenFailed",
             Error::Storage(_) => "Storage",
             Error::NotImplemented(_) => "NotImplemented",
@@ -94,6 +98,12 @@ impl fmt::Display for Error {
                 write!(f, "{author:?} is quarantined after a fork")
             }
             Error::NotPermitted => write!(f, "role does not allow this entry"),
+            Error::OverQuota { author } => {
+                write!(
+                    f,
+                    "{author:?} has used up what this device keeps of its entries that do not count"
+                )
+            }
             Error::OpenFailed => write!(f, "payload did not open"),
             Error::Storage(why) => write!(f, "storage: {why}"),
             Error::NotImplemented(what) => write!(f, "not implemented yet: {what}"),

@@ -1,10 +1,11 @@
 //! How safe the circle is, from what this device knows: who the copies are,
 //! where they live, when each was last seen, and when a restore last worked.
 
-use kibiina_backup::{Health, Replica, evaluate};
+use kibiina_backup::{Health, Replica, Waiting, evaluate_with};
 use kibiina_core::entry::EntryClass;
 use kibiina_core::error::Error;
 use kibiina_core::ids::DeviceId;
+use kibiina_core::role::Role;
 
 use crate::profile::{Profile, now_ms};
 
@@ -13,7 +14,7 @@ const DAY_MS: u64 = 86_400_000;
 /// entry when it syncs, so others can tell it is alive and syncing.
 pub const HEARTBEAT_EVERY_MS: u64 = DAY_MS;
 /// Entries of this kind are the heartbeat. The `kibiina.` prefix is reserved.
-pub const HEARTBEAT_KIND: &str = "kibiina.heartbeat";
+pub const HEARTBEAT_KIND: &str = kibiina_core::role::KIND_HEARTBEAT;
 
 /// One line of `status`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +25,23 @@ pub struct StatusRow {
     pub place: String,
     pub last_seen_ms: Option<u64>,
     pub is_me: bool,
+    /// May not write (a reader). Still counted as a copy when seen.
+    pub read_only: bool,
+}
+
+/// What one author's entries take up on this device (G-022).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorageRow {
+    pub device: DeviceId,
+    /// The member's label, or "removed" or "not added yet".
+    pub label: String,
+    pub entries: u64,
+    pub bytes: u64,
+    /// The part of it that does not count: not allowed to write, or only
+    /// heartbeats from a reader.
+    pub uncounted_bytes: u64,
+    /// Entries this device turned away because the author used up its limit.
+    pub refused: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +50,10 @@ pub struct Report {
     pub rows: Vec<StatusRow>,
     pub last_restore_ms: Option<u64>,
     pub now_ms: u64,
+    /// Biggest first.
+    pub storage: Vec<StorageRow>,
+    /// How the last open went: fast from the note, or checking everything.
+    pub opened: crate::snapshot::OpenReport,
 }
 
 fn be(v: &[u8]) -> Option<u64> {
@@ -43,6 +65,13 @@ impl Profile {
     /// device at the same seq, which means a device key was copied (S27).
     pub fn fork_count(&self) -> Result<usize, Error> {
         Ok(self.need_circle()?.log().forks().len())
+    }
+
+    /// Tell the report how many sealed pieces of pictures are on this device and
+    /// in no store yet. The browser app and the folder keeper know; the circle
+    /// does not. Not kept between runs: ask again each time.
+    pub fn set_waiting(&mut self, waiting: Waiting) {
+        self.waiting = waiting;
     }
 
     /// Name where a device lives ("farm", "home", "offsite"). A note on this
@@ -104,9 +133,9 @@ impl Profile {
         };
         let chain = c.log().chain(&me);
         let next = chain.len() as u64 + 1;
-        let may = m
-            .role_at(next)
-            .is_some_and(|r| r.can_write_kind(&[], HEARTBEAT_KIND));
+        // Every member may send a heartbeat, a reader too: that is how a
+        // read-only copy is seen to be alive (G-031).
+        let may = m.role_at(next).is_some();
         let quiet = chain
             .last()
             .is_none_or(|e| now.saturating_sub(e.header.hlc.wall_ms) >= HEARTBEAT_EVERY_MS);
@@ -147,10 +176,12 @@ impl Profile {
                     .kv_get(&format!("seen/{}", d.to_hex()))?
                     .and_then(|v| be(v.get(8..16)?))
             };
+            let read_only = m.current_role() == Role::Reader;
             replicas.push(Replica {
                 label: m.label.clone(),
                 location: place.clone(),
                 last_synced_ms: seen,
+                read_only,
             });
             rows.push(StatusRow {
                 device: *d,
@@ -159,13 +190,40 @@ impl Profile {
                 place,
                 last_seen_ms: seen,
                 is_me: *d == me,
+                read_only,
             });
         }
+        let mut health = evaluate_with(now, &replicas, last_restore, &self.waiting);
+        let mut storage: Vec<StorageRow> = c
+            .storage_report()
+            .into_iter()
+            .map(|(d, u)| StorageRow {
+                device: d,
+                label: match c.state().members.get(&d) {
+                    Some(m) if m.is_removed() => "removed".to_string(),
+                    Some(m) => m.label.clone(),
+                    None => "not added yet".to_string(),
+                },
+                entries: u.entries,
+                bytes: u.bytes,
+                uncounted_bytes: u.uncounted_bytes,
+                refused: u.refused,
+            })
+            .collect();
+        storage.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.device.cmp(&b.device)));
+        for s in storage.iter().filter(|s| s.refused > 0) {
+            health.reasons.push(format!(
+                "this device stopped keeping entries from {}: {} turned away after the limit",
+                s.label, s.refused
+            ));
+        }
         Ok(Report {
-            health: evaluate(now, &replicas, last_restore),
+            health,
             rows,
             last_restore_ms: last_restore,
             now_ms: now,
+            storage,
+            opened: self.opened,
         })
     }
 }
