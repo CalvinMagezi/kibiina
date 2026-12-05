@@ -482,8 +482,11 @@ impl Profile {
                 .map_err(|e| Error::Storage(e.to_string()))?;
             report.absorb(r);
             let new_seen: Vec<String> = seen.difference(&before).cloned().collect();
-            self.store.seen_add(&new_seen)?;
+            // Save the entries first. If this device stops in between, the
+            // segments are fetched again. The other way round, they would be
+            // marked as dealt with and never fetched again (G-131).
             self.persist_new()?;
+            self.store.seen_add(&new_seen)?;
             if !self.refresh_keys()? {
                 break;
             }

@@ -493,8 +493,8 @@ impl Profile {
         let c = self.circle_mut()?;
         kibiina_sync::pull(c, store, &keys, &suite.crypto(), now_ms(), &mut seen)
             .map_err(|e| Error::Storage(e.to_string()))?;
-        self.store.seen_add(&seen.into_iter().collect::<Vec<_>>())?;
         self.persist_new()?;
+        self.store.seen_add(&seen.into_iter().collect::<Vec<_>>())?;
         while self.refresh_keys()? {
             let keys = self.keys.clone();
             let c = self.circle_mut()?;

@@ -225,10 +225,15 @@ pub fn pull(
             report.fetched += 1;
             match decode_segment(&bytes, &name, key, crypto.aead, crypto.hasher) {
                 Ok(seg) if seg.circle == circle.id() => incoming.push((n, seg.entries)),
-                _ => {
+                // It opened under our key but names another circle: that never changes.
+                Ok(_) => {
                     report.unreadable += 1;
                     seen.insert(n);
                 }
+                // It did not open: cut short by a sync tool, damaged on the way, or
+                // swapped by a store. Do not remember it as dealt with, or the whole
+                // log of that author stops here for good (G-130). Ask again next time.
+                Err(_) => report.unreadable += 1,
             }
         }
     }
