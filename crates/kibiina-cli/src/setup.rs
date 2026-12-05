@@ -309,6 +309,22 @@ fn in_circle(home: &Path, name: &str, folder: Option<&Path>) -> Result<(), Strin
             } else {
                 format!("@{}", typed_path(&ans))
             };
+            let code = crate::friendly::clean_code(&match request.strip_prefix('@') {
+                Some(path) => std::fs::read_to_string(path)
+                    .map_err(|e| format!("could not read {path}: {e}"))?,
+                None => request.clone(),
+            });
+            let (who, name) = kibiina_node::peek::request_summary(&code)
+                .map_err(|e| crate::friendly::plain(&e))?;
+            println!();
+            println!(
+                "This request is from \"{name}\", device {}.",
+                &who.to_hex()[..8]
+            );
+            println!("The new device printed the same number when it made the request.");
+            if !yes("Does that match, and do you want to let it in?")? {
+                return Err("not let in. Nothing was changed.".into());
+            }
             let out = out_dir().join(format!("kibiina-invite-{}.txt", crate::friendly::stamp()));
             call(
                 "invite",

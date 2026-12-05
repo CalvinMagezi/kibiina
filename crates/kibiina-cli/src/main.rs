@@ -537,6 +537,11 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "request" => {
             let code = p.join_request_code();
+            println!(
+                "This device is {} (\"{}\"). Whoever lets it in sees this number: check that it matches.",
+                short(&p.device_id()),
+                a.label
+            );
             let fold = a
                 .folder
                 .as_ref()
@@ -564,6 +569,12 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 Role::parse(&a.role).ok_or("the role is admin, writer, contributor or reader")?;
             let request = friendly::read_code(&a.positional)?;
             friendly::expect_kind(&request, "request")?;
+            let (who, name) = kibiina_node::peek::request_summary(&request).map_err(e)?;
+            println!(
+                "Letting in \"{name}\", device {}. The new device shows the same number: if it does not, stop and run `kibiina remove {}`.",
+                short(&who),
+                short(&who)
+            );
             let code = p.invite(&request, role, &a.kinds).map_err(e)?;
             if let Some(path) = &a.out {
                 friendly::write_code_file(path, &code)?;

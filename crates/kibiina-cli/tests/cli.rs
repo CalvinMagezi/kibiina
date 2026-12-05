@@ -269,6 +269,7 @@ fn a_device_is_let_in_by_files_and_a_missing_folder_is_explained() {
     ]);
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("Wrote the request"), "{out}");
+    assert!(out.contains("This device is "), "{out}");
     assert!(
         !out.contains("kib1-req-"),
         "the code goes to the file, not the screen: {out}"
@@ -291,6 +292,7 @@ fn a_device_is_let_in_by_files_and_a_missing_folder_is_explained() {
     ]);
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("Wrote it to"), "{out}");
+    assert!(out.contains("Letting in \"laptop B\""), "{out}");
     assert!(err.contains("kibiina sync"), "a next step is said: {err}");
     let invite = std::fs::read_to_string(&inv).unwrap();
     assert!(invite.starts_with("kib1-inv-"));
@@ -358,7 +360,7 @@ fn the_guided_setup_starts_a_circle_and_lets_a_second_device_in() {
     assert!(request.is_file(), "{out}");
 
     // First device again: now it is in a circle, so it offers to let a device in.
-    let answer = format!("1\n{}\n", request.display());
+    let answer = format!("1\n{}\ny\n", request.display());
     let (code, out, err) = kibiina_env(&["setup", "--home", &a], &answer, &home);
     assert_eq!(code, Some(0), "{out}\n{err}");
     assert!(out.contains("already in the circle \"farm\""), "{out}");

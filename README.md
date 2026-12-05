@@ -20,6 +20,29 @@ first consumers decide what gets built first (`docs/adr/0007-internal-first.md`,
 `docs/adr/0011-open-source.md`). There is no hosted service and no support
 promise. Contributions are welcome: see `CONTRIBUTING.md`.
 
+## Quickstart: a new machine, then the next one
+
+```sh
+# 1. On every machine: get the command (a release if one exists, else it builds; asks before installing Rust)
+curl -fsSL https://raw.githubusercontent.com/CalvinMagezi/kibiina/main/scripts/bootstrap.sh | KIBIINA_REPO=CalvinMagezi/kibiina sh
+
+# 2. First machine: asks a few things, shows the eight words once. Write them down.
+kibiina setup            # choose 1
+
+# 3. Each next machine: makes a request file (~/kibiina-request-<name>.txt). Send it to a machine that is in.
+kibiina setup            # choose 2
+# 4. On that machine: checks the device number, makes an invite file. Send it back.
+kibiina setup            # choose 1 ("Let another device in")
+# 5. On the new machine: finish.
+kibiina setup            # choose 3
+
+kibiina doctor           # any time: what is wrong, and what to type to fix it
+```
+
+Your machines meet in one shared folder (Dropbox, Google Drive, OneDrive, iCloud, a USB disk): `setup`
+finds likely ones. Whoever runs it sees only scrambled files. Why files and not pasted codes, the same
+steps by hand, and what to do when it goes wrong: `docs/ADD_A_DEVICE.md`.
+
 ## The idea in one picture
 
 ```
@@ -55,18 +78,10 @@ Starting a session: `docs/HANDOVER.md`. The picture of the whole thing: `docs/ma
 
 ## Install it on a device
 
-```sh
-curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh | sh
-kibiina-device-check         # one minute: can this device do the work, and how fast
-```
-
-That puts the `kibiina` command (no root, one static file) on a Linux machine,
-a Mac or an Android phone running Termux. For a device with a poor connection,
-install from a file carried by hand, or build from source. iPads and iPhones
-use the browser build. Every route, the checks and the tests on a fresh device
-are in `docs/INSTALL.md`. How releases are made is in `docs/RELEASING.md`.
-Releases need a maintainer's tag first: until one is published, build from
-source.
+The quickstart above is the road for a laptop, a Mac or Termux on Android. For a device with a poor connection,
+install from a file carried by hand, or build from source. iPads and iPhones use the browser build. Every
+route, the checks and the tests on a fresh device are in `docs/INSTALL.md`. How releases are made is in
+`docs/RELEASING.md`. Until a maintainer publishes the first release, the bootstrap builds from source.
 
 ## See the idea first
 

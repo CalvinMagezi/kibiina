@@ -5,6 +5,7 @@ Pick the line that sounds like you.
 | You are | Read, in this order |
 |---------|---------------------|
 | Someone with a spare phone or laptop who wants to help test | `INSTALL.md`, then `LAB.md` |
+| Putting Kibiina on a new machine, or adding a device to your circle | `ADD_A_DEVICE.md` |
 | A maintainer deciding what to do next | `NEXT.md`, `OPEN_QUESTIONS.md`, `GAPS.md` |
 | A new contributor | `../CONTRIBUTING.md`, `PRODUCT.md`, `ARCHITECTURE.md`, then the brief for your milestone in `briefs/` |
 | A coding session (human or AI) picking this up cold | `../CLAUDE.md`, `HANDOVER.md`, `NEXT.md` |
@@ -25,6 +26,7 @@ Pick the line that sounds like you.
 | `TEST_PLAN.md` | every scenario, with an id |
 | `LAB.md` | the device lab: tests that need real devices and people |
 | `INSTALL.md` | getting the command onto a device, checking it, running the tests |
+| `ADD_A_DEVICE.md` | bringing a new device into a circle, step by step, with files instead of pasted codes |
 | `RELEASING.md` | how a release is made and what it does not yet promise |
 | `HOSTING.md` | where the static page and the blind store can live |
 | `THREAT_MODEL.md` | what Kibiina does and does not protect |
