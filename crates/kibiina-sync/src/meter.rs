@@ -110,13 +110,27 @@ impl<S: BlindStore> BlindStore for MeteredStore<S> {
 
     fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
         let names = self.inner.list(prefix)?;
-        self.with(|m| {
-            m.lists += 1;
-            m.up += prefix.len() as u64;
-            m.names_listed += names.len() as u64;
-            m.down += names.iter().map(|n| n.len() as u64 + 1).sum::<u64>();
-        });
+        self.count_list(prefix.len(), &names);
         Ok(names)
+    }
+
+    fn list_after(&self, prefix: &str, after: &str) -> Result<Vec<String>, StoreError> {
+        let names = self.inner.list_after(prefix, after)?;
+        self.count_list(prefix.len() + after.len(), &names);
+        Ok(names)
+    }
+}
+
+impl<S: BlindStore> MeteredStore<S> {
+    fn count_list(&self, up: usize, names: &[String]) {
+        {
+            self.with(|m| {
+                m.lists += 1;
+                m.up += up as u64;
+                m.names_listed += names.len() as u64;
+                m.down += names.iter().map(|n| n.len() as u64 + 1).sum::<u64>();
+            });
+        }
     }
 }
 

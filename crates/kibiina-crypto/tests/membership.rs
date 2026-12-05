@@ -817,6 +817,43 @@ fn a_control_head_that_is_not_a_control_entry_is_invalid() {
     ));
 }
 
+/// G-170: the verdict on a control entry must not depend on whether the data
+/// entry it names as its head came first or second.
+#[test]
+fn g170_a_data_head_that_arrives_late_still_settles_the_verdict() {
+    let mut fm = farm();
+    let data = fm
+        .other
+        .data(fm.f.circle, "farm.milk_sale", 0, Some(fm.add_other.id));
+    let bad = fm.f.owner.control(
+        fm.f.circle,
+        &Control::StoreConfig { sealed: vec![1] },
+        0,
+        Some(data.id),
+    );
+    let before = [&fm.f.genesis, &fm.add_lost, &fm.add_other];
+    let mut first = fm.f.replica();
+    feed(&mut first, &before);
+    feed(&mut first, &[&data, &bad]);
+    let mut second = fm.f.replica();
+    feed(&mut second, &before);
+    feed(&mut second, &[&bad]);
+    assert!(matches!(
+        second.status(&bad.id),
+        Some(Status::Pending("control head has not arrived"))
+    ));
+    feed(&mut second, &[&data]);
+    for c in [&first, &second] {
+        assert!(matches!(
+            c.status(&bad.id),
+            Some(Status::Invalid("control head is not a control entry"))
+        ));
+    }
+    assert_eq!(first.state().status, second.state().status);
+    let h = Suite::default().hasher;
+    assert_eq!(first.state_hash(&h), second.state_hash(&h));
+}
+
 #[test]
 fn g034_the_recovery_member_can_be_replaced_by_an_admin_and_the_old_one_is_closed_at_its_pin() {
     let mut f = fixture();
