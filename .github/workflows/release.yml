@@ -1,0 +1,157 @@
+name: release
+# Builds the `kibiina` command for each device family and puts the files on a
+# DRAFT release. A person reads the draft and publishes it. See docs/RELEASING.md.
+#   git tag v0.0.1 && git push origin v0.0.1     makes a draft release
+#   Run workflow (Actions tab)                   a dry run: builds and tests, publishes nothing
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+
+# Nothing by default. Each job asks for what it needs.
+permissions: {}
+
+jobs:
+  prepare:
+    name: Version and draft release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # makes the draft release, tags only
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the guard below needs main's history
+      # A release comes from main, so its checks have all run on the way in.
+      - name: The tagged commit is on main
+        if: github.ref_type == 'tag'
+        run: |
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "the tagged commit $GITHUB_SHA is not on main: merge it first, then tag" >&2
+            exit 1
+          fi
+      - name: Work out the version
+        id: version
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          workspace="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)"
+          if [ "$REF_TYPE" = "tag" ]; then
+            version="${REF_NAME#v}"
+            # The tag must say which code version it ships: v0.1.0 or v0.1.0-lab.2 for 0.1.0.
+            case "$version" in
+              "$workspace" | "$workspace"-*) ;;
+              *) echo "the tag $REF_NAME does not match the code version $workspace (Cargo.toml)"; exit 1 ;;
+            esac
+          else
+            version="$workspace-dryrun"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Make the draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          flags="--draft"
+          case "$VERSION" in *-*) flags="$flags --prerelease" ;; esac
+          notes="Experimental. Not reviewed. Do not store anything you cannot afford to lose or leak (SECURITY.md).
+
+          Install: see docs/INSTALL.md. Check each file against its .sha256 or SHA256SUMS.
+          Draft: a person reads the files, then publishes."
+          # shellcheck disable=SC2086 # the flags are words on purpose
+          gh release create "$TAG" $flags --verify-tag --title "kibiina $VERSION" --notes "$notes" --repo "$GITHUB_REPOSITORY"
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: write # uploads files to the draft release, tags only
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, native: true }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, native: true }
+          - { target: aarch64-apple-darwin, os: macos-15, native: true }
+          - { target: x86_64-apple-darwin, os: macos-15, native: false } # cross-built: not run here
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      # No build cache here: a release must not take bytes from an earlier run.
+      - name: Install musl-gcc (static Linux builds)
+        if: contains(matrix.target, 'linux-musl')
+        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+      - name: Pack
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: ./scripts/package.sh --target "$TARGET" --version "$VERSION" --out dist
+      - name: The Linux build is static
+        if: contains(matrix.target, 'linux-musl')
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          if ldd "target/$TARGET/release/kibiina" 2>&1 | grep -qi 'not a dynamic\|statically linked'; then
+            echo static
+          else
+            ldd "target/$TARGET/release/kibiina" || true
+            echo "the build needs shared libraries" >&2
+            exit 1
+          fi
+      - name: Install from the tarball and run the device check
+        if: matrix.native
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          tarball="dist/kibiina-$VERSION-$TARGET.tar.gz"
+          want="$(cut -d ' ' -f 1 "$tarball.sha256")"
+          sh scripts/install.sh --file "$tarball" --sha256 "$want" --dir "$RUNNER_TEMP/bin"
+          KIBIINA_BIN="$RUNNER_TEMP/bin/kibiina" KIBIINA_DEVICE_LABEL="ci $TARGET" sh "$RUNNER_TEMP/bin/kibiina-device-check"
+      - name: Upload to the draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+
+  finish:
+    name: Checksums and installer
+    needs: [prepare, build]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # adds the last files to the draft release
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: SHA256SUMS and an installer that knows its repository and version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          mkdir -p sums out
+          gh release download "$TAG" --pattern '*.sha256' --dir sums --repo "$GITHUB_REPOSITORY"
+          count="$(find sums -name '*.sha256' | wc -l)"
+          if [ "$count" -ne 4 ]; then echo "expected 4 checksum files, found $count"; exit 1; fi
+          cat sums/*.sha256 | sort -k 2 > out/SHA256SUMS
+          sed -e "s#__KIBIINA_REPO__#$GITHUB_REPOSITORY#g" -e "s#__KIBIINA_VERSION__#$VERSION#g" scripts/install.sh > out/install.sh
+          cat out/SHA256SUMS
+          gh release upload "$TAG" out/SHA256SUMS out/install.sh --clobber --repo "$GITHUB_REPOSITORY"

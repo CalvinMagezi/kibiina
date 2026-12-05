@@ -86,7 +86,7 @@ farmer's relative on a cheap phone, not for engineers.
 | `site/` | The one explainer page (ADR-0018). One file, a size budget, no outside requests. `node site/check.mjs` |
 | `docs/` | Product, plan, tests, threats, consumers, hosting, lab |
 | `docs/briefs/` | One brief per build session |
-| `scripts/` | `check.sh`, `disk-check.sh`, `lint-docs.py`, `build-web.sh`, `web-test.sh` |
+| `scripts/` | `check.sh`, `disk-check.sh`, `lint-docs.py`, `build-web.sh`, `web-test.sh`, and the install road: `setup-dev.sh`, `package.sh`, `install.sh`, `device-smoke.sh`, `packaging-test.sh` (`docs/INSTALL.md`, `docs/RELEASING.md`) |
 
 ## Development
 

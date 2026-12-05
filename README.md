@@ -53,6 +53,21 @@ database is a view rebuilt from it (`docs/adr/0008-log-is-truth-projection-is-a-
 Starting a session: `docs/HANDOVER.md`. The picture of the whole thing: `docs/map/implementation-map.html`. Plan: `docs/BUILD_PLAN.md`. Tests: `docs/TEST_PLAN.md`. Open decisions:
 `docs/OPEN_QUESTIONS.md`. Known gaps: `docs/GAPS.md`.
 
+## Install it on a device
+
+```sh
+curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh | sh
+kibiina-device-check         # one minute: can this device do the work, and how fast
+```
+
+That puts the `kibiina` command (no root, one static file) on a Linux machine,
+a Mac or an Android phone running Termux. For a device with a poor connection,
+install from a file carried by hand, or build from source. iPads and iPhones
+use the browser build. Every route, the checks and the tests on a fresh device
+are in `docs/INSTALL.md`. How releases are made is in `docs/RELEASING.md`.
+Releases need a maintainer's tag first: until one is published, build from
+source.
+
 ## See the idea first
 
 `site/` is one page that explains Kibiina in plain words, with a small live demonstration of the log. Open `site/index.html` in a browser or run `node tools/static-server.mjs site 8080`. It states the limits as plainly as the benefits (ADR-0018).
@@ -60,6 +75,7 @@ Starting a session: `docs/HANDOVER.md`. The picture of the whole thing: `docs/ma
 ## Try what exists
 
 ```sh
+./scripts/setup-dev.sh       # what this machine is missing to build and test
 ./scripts/disk-check.sh      # how much room is left
 ./scripts/check.sh           # format, lint, tests, docs lint
 cargo run -p kibiina-cli -- help
@@ -90,9 +106,11 @@ the devices you care about, and read `docs/HOSTING.md`.
 
 ## What to do first
 
-Read `CONTRIBUTING.md`, `CLAUDE.md` and `docs/PRODUCT.md`. The most useful thing right now is
+Read `CONTRIBUTING.md`, `CLAUDE.md` and `docs/PRODUCT.md`. The docs are indexed by
+who you are in `docs/README.md`. The most useful thing right now is
 Lab 0 in `docs/LAB.md`: it needs no protocol code and uses the phones and
-laptops you already have. Run the hosting probe, leave the heartbeat script
+laptops you already have. Install the command and run `kibiina-device-check` on each
+device, run the hosting probe, leave the heartbeat script
 running on the old laptop and a spare phone, and send a test file through each
 road you use. Then read `spec/` and `docs/THREAT_MODEL.md` and say what is wrong.
 

@@ -47,6 +47,11 @@ Place labels matter. Health counts two copies in one place as one place.
 Fill in the inventory. For each phone note whether it is Android Go, how much
 storage is really free, and the battery state. These numbers set the budgets.
 
+Then install the command on the device (`docs/INSTALL.md`) and run
+`kibiina-device-check`. Paste its report block into the results log beside the
+row for that device. It measures the numbers G-036 and G-027 wait for, on the
+hardware that matters.
+
 ### L0-2 The hosting probe on every device (day 0, then days 1, 3, 7, 14)
 
 1. Deploy `apps/hosting-probe` to two hosts (`docs/HOSTING.md`).
