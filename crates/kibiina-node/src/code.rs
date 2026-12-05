@@ -8,12 +8,14 @@ use kibiina_core::cbor::{Dec, Enc};
 use kibiina_core::crypto::Hasher;
 use kibiina_core::error::Error;
 use kibiina_core::ids::{CircleId, DeviceId, Epoch};
-use kibiina_core::suite::{AGREEMENT_WIRE_LEN, agreement_from_wire, agreement_to_wire};
+use kibiina_core::suite::{AgreementPublic, MAX_AGREEMENT_LEN, check_public};
 
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 const CHECK_LABEL: &str = "circle/v0/invite-check";
 /// Longest code we will read, in characters. An invite for a long-lived circle
 /// carries one sealed key per epoch, so this leaves room for hundreds.
+/// Longest sealed key in an invite: a hybrid box around a 32 byte key is 1,193 bytes.
+const MAX_SEALED_KEY: usize = 2048;
 pub const MAX_CODE_CHARS: usize = 64 * 1024;
 
 pub fn base32_encode(bytes: &[u8]) -> String {
@@ -100,7 +102,7 @@ pub(crate) fn unwrap_code(hasher: &dyn Hasher, kind: &str, code: &str) -> Result
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JoinRequest {
     pub device: DeviceId,
-    pub agreement: [u8; 32],
+    pub agreement: AgreementPublic,
     pub label: String,
 }
 
@@ -109,7 +111,7 @@ impl JoinRequest {
         let mut e = Enc::new();
         e.array(3)
             .bytes(&self.device.0)
-            .bytes(&agreement_to_wire(&self.agreement))
+            .bytes(&self.agreement)
             .text(&self.label);
         wrap(hasher, "req", e.finish())
     }
@@ -122,7 +124,11 @@ impl JoinRequest {
         }
         let r = Self {
             device: DeviceId(d.bytes_exact::<32>()?),
-            agreement: agreement_from_wire(&d.bytes_exact::<AGREEMENT_WIRE_LEN>()?)?,
+            agreement: {
+                let key = d.bytes(MAX_AGREEMENT_LEN)?.to_vec();
+                check_public(&key)?;
+                key
+            },
             label: d.text(64)?.to_string(),
         };
         d.end()?;
@@ -168,7 +174,7 @@ impl Invite {
                 return Err(Error::BadEncoding("invite key shape"));
             }
             let epoch = u32::try_from(d.uint()?).map_err(|_| Error::BadEncoding("epoch"))?;
-            sealed_keys.push((Epoch(epoch), d.bytes(512)?.to_vec()));
+            sealed_keys.push((Epoch(epoch), d.bytes(MAX_SEALED_KEY)?.to_vec()));
         }
         d.end()?;
         Ok(Self {
@@ -213,12 +219,30 @@ mod tests {
         let h = Sha256Hasher;
         let r = JoinRequest {
             device: DeviceId([1; 32]),
-            agreement: [2; 32],
+            agreement: [&[1u8][..], &[2u8; 32]].concat(),
             label: "farm iPad".into(),
         };
         let code = r.to_code(&h);
         assert!(code.starts_with("kib1-req-"));
         assert_eq!(JoinRequest::from_code(&h, &code).unwrap(), r);
+        // A suite 2 key is 1,217 bytes, so the code is long, and still round trips.
+        let big = JoinRequest {
+            agreement: [&[2u8][..], &[7u8; 1216]].concat(),
+            ..r.clone()
+        };
+        let big_code = big.to_code(&h);
+        assert!(
+            big_code.len() > 1900 && big_code.len() < 2600,
+            "{}",
+            big_code.len()
+        );
+        assert_eq!(JoinRequest::from_code(&h, &big_code).unwrap(), big);
+        // An unknown suite or a wrong length is refused before anything uses it.
+        let odd = JoinRequest {
+            agreement: [&[9u8][..], &[7u8; 32]].concat(),
+            ..r.clone()
+        };
+        assert!(JoinRequest::from_code(&h, &odd.to_code(&h)).is_err());
         let i = Invite {
             circle: CircleId([3; 32]),
             tag: "farm".into(),
@@ -232,7 +256,7 @@ mod tests {
         let h = Sha256Hasher;
         let r = JoinRequest {
             device: DeviceId([1; 32]),
-            agreement: [2; 32],
+            agreement: [&[1u8][..], &[2u8; 32]].concat(),
             label: "x".into(),
         };
         let code = r.to_code(&h);
