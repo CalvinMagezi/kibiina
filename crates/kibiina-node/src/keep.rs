@@ -141,7 +141,7 @@ fn field<'a>(line: Option<&'a str>, name: &str) -> Result<&'a str, Error> {
 }
 
 /// Read a payload. Strict: anything unexpected is refused.
-fn decode(kind: &str, payload: &[u8]) -> Result<(String, Option<BlobRef>), Error> {
+pub(crate) fn decode(kind: &str, payload: &[u8]) -> Result<(String, Option<BlobRef>), Error> {
     let bad = || Error::BadEncoding("a kept file's record is not valid");
     let text = std::str::from_utf8(payload).map_err(|_| bad())?;
     let mut lines = text.strip_suffix('\n').ok_or_else(bad)?.split('\n');

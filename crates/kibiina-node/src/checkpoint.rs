@@ -56,9 +56,9 @@ pub enum Durable {
     Unchecked([u8; 32]),
 }
 
-type Heads = Vec<(DeviceId, u64, EntryId)>;
+pub(crate) type Heads = Vec<(DeviceId, u64, EntryId)>;
 
-fn heads_root(heads: &Heads) -> [u8; 32] {
+pub(crate) fn heads_root(heads: &Heads) -> [u8; 32] {
     let parts: Vec<Vec<u8>> = heads
         .iter()
         .map(|(a, s, i)| [a.0.as_slice(), &s.to_be_bytes(), &i.0].concat())
@@ -70,7 +70,7 @@ fn heads_root(heads: &Heads) -> [u8; 32] {
     )
 }
 
-fn statement(circle: &CircleId, ms: u64, count: u64, root: &[u8; 32]) -> [u8; 32] {
+pub(crate) fn statement(circle: &CircleId, ms: u64, count: u64, root: &[u8; 32]) -> [u8; 32] {
     h(
         LABEL_CHECKPOINT,
         &[
@@ -200,7 +200,7 @@ fn put_heads(e: &mut Enc, heads: &Heads) {
     }
 }
 
-fn get_heads(d: &mut Dec) -> Result<Heads, Error> {
+pub(crate) fn get_heads(d: &mut Dec) -> Result<Heads, Error> {
     let n = d.array()?;
     if n > MAX_AUTHORS {
         return Err(Error::BadEncoding("too many authors"));

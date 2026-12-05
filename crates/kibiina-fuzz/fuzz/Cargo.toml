@@ -1,0 +1,204 @@
+[package]
+name = "kibiina-fuzz-targets"
+description = "libFuzzer binaries for kibiina-fuzz. Needs nightly Rust and cargo-fuzz. See docs/FUZZING.md."
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+kibiina-fuzz = { path = ".." }
+
+# Not part of the main workspace: it needs nightly and the sanitizer runtime.
+[workspace]
+
+[profile.release]
+debug = 1
+overflow-checks = true
+debug-assertions = true
+
+[profile.release.package."*"]
+opt-level = 2
+
+[[bin]]
+name = "cbor"
+path = "fuzz_targets/cbor.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "header"
+path = "fuzz_targets/header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "entry"
+path = "fuzz_targets/entry.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "control"
+path = "fuzz_targets/control.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "segment"
+path = "fuzz_targets/segment.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "segment_sealed"
+path = "fuzz_targets/segment_sealed.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "segment_name"
+path = "fuzz_targets/segment_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bundle"
+path = "fuzz_targets/bundle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "request_text"
+path = "fuzz_targets/request_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "request_body"
+path = "fuzz_targets/request_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "invite_text"
+path = "fuzz_targets/invite_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "invite_body"
+path = "fuzz_targets/invite_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "checkpoint_text"
+path = "fuzz_targets/checkpoint_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "checkpoint_body"
+path = "fuzz_targets/checkpoint_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proof"
+path = "fuzz_targets/proof.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pointer"
+path = "fuzz_targets/pointer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blob"
+path = "fuzz_targets/blob.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blob_round_trip"
+path = "fuzz_targets/blob_round_trip.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keep_record"
+path = "fuzz_targets/keep_record.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "keep_path"
+path = "fuzz_targets/keep_path.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "store_name"
+path = "fuzz_targets/store_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "base32"
+path = "fuzz_targets/base32.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "words"
+path = "fuzz_targets/words.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ingest"
+path = "fuzz_targets/ingest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hub_url"
+path = "fuzz_targets/hub_url.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "hub_head"
+path = "fuzz_targets/hub_head.rs"
+test = false
+doc = false

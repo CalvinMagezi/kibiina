@@ -19,6 +19,8 @@ kibiina-sync = { path = "../kibiina-sync" }
 default = ["native", "pq-checkpoint"]
 # Keys in a file and SQLite on disk. Off for the browser build.
 native = ["kibiina-store/sqlite"]
+# Opens a few private parsers to crates/kibiina-fuzz. Never for production.
+fuzzing = []
 # Checkpoints carry a second, post-quantum signature (ADR-0019 point 3). Off for the
 # browser build, which would grow by about 100 KB.
 pq-checkpoint = ["kibiina-crypto/mldsa"]

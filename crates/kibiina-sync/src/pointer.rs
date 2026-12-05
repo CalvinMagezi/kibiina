@@ -59,7 +59,11 @@ pub enum Pointer {
     Replaced,
 }
 
-fn open(boxes: &dyn KeyAgreement, secret: &[u8; 32], bytes: &[u8]) -> Result<Pointer, Error> {
+pub(crate) fn open(
+    boxes: &dyn KeyAgreement,
+    secret: &[u8; 32],
+    bytes: &[u8],
+) -> Result<Pointer, Error> {
     let plain = boxes.open_sealed(secret, bytes).ok_or(Error::OpenFailed)?;
     let mut d = Dec::new(&plain);
     if d.array()? != 2 {
