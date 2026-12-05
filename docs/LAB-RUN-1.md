@@ -31,7 +31,8 @@ At the time of writing:
 | 8 (merged) | folder keeper, hub loop, `docs/LAB.md` plan | `keep`, `fetch`, `sync --every` |
 | 10 (merged) | install road: release workflow, `install.sh`, device check | `kibiina-device-check` |
 | 20 (open) | the hub: HTTP blind store, `link` | `hub`, `link` |
-| 21 (open) | suite 2, X-Wing hybrid sealed box | none (format) |
+| 19 (merged) | a suite id on every key and sealed box (format version 1) | none (format) |
+| 21 (merged) | suite 2, X-Wing hybrid sealed box. New circles use it | `request --out`, `invite @file` |
 | 24 (open) | post-quantum second signature on checkpoints | none (format) |
 | 27 (open) | trusted snapshot for fast open | `check` |
 | 29 (open) | Android guide `docs/ANDROID.md`, installer message for 32-bit | none |
@@ -39,7 +40,7 @@ At the time of writing:
 Rule: **all three devices must run the same build.** Every build says
 `0.0.0`, so the results file records the command's sha256 (G-111). If the
 three differ, stop and fix that first. A circle made by one build may not open on
-a build with a different format.
+a build with a different format, and pull requests 19 and 21 have just changed it.
 
 ## Morning checklist
 
@@ -127,8 +128,10 @@ in 5 minutes: press Ctrl-C, then `sh scripts/lab/lab-run.sh --quick --records 50
 
 ### 5. Run the three-device part
 
-One circle, carried by hand, no shared folder. A code is one long line: send
-it by any chat. Universal Clipboard also works between the two Macs. Use the
+One circle, carried by hand, no shared folder. A code is one very long line, about
+2,400 characters since suite 2 (G-072): send it by any chat, or as the `.txt` file
+each step also saves in Downloads, and give that file's path in place of the code.
+Universal Clipboard also works between the two Macs. Use the
 M4 Mac as the keeper. Each line is one device. "Send" means any chat.
 
 ```sh

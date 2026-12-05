@@ -21,7 +21,9 @@
 #
 # The circle lives in $KIBIINA_LAB_HOME (default ~/.kibiina-lab). It is a
 # throwaway: delete the folder when you are done. Where a code is wanted and you
-# give none, the clipboard is read; failing that, you are asked to paste it.
+# give none, the clipboard is read; failing that, you are asked to paste it. A code is
+# about 2,400 characters (G-072): where a chat or a paste breaks one, send the .txt
+# file that the step also saves, and give its path in place of the code.
 # Set KIBIINA_LAB_LABEL to name the device in the results (default: from the hardware).
 set -u
 
@@ -104,9 +106,18 @@ note() {
   echo "$2: $1 ($3 ms)${4:+, $4}"
 }
 
+# savecode CODE NAME: a code is about 2,400 characters (G-072), so also keep it as a
+# file to send as a document when a chat or a paste mangles it.
+savecode() {
+  f="$lab/out/$slug-$2.txt"
+  printf '%s\n' "$1" > "$f"
+  for d in "$HOME/storage/downloads" "$HOME/Downloads"; do [ -d "$d" ] && { cp "$f" "$d/" && echo "also saved as $d/$(basename "$f")"; break; }; done
+}
+
 # getcode ARG WHAT: the argument, else the clipboard, else a pasted line.
 getcode() {
   v="${1:-}"
+  if [ -n "$v" ] && [ -f "$v" ]; then printf '@%s' "$v"; return; fi
   if [ -z "$v" ]; then v="$(clip_get 2>/dev/null | tr -d '\r' | tail -n 1)"; case "$v" in kib1-*) echo "(read it from the clipboard)" >&2 ;; *) v="" ;; esac; fi
   if [ -z "$v" ]; then printf 'Paste the %s, then press Enter: ' "$2" >&2; read -r v; fi
   printf '%s' "$v" | tr -d ' \r\n'
@@ -136,6 +147,7 @@ case "$step" in
     note "request to join" ok "$((e - s))" "code is ${#code} characters"
     printf '%s\n' "$code"
     if printf '%s' "$code" | clip_set 2>/dev/null; then echo "(copied. Send it to the keeper.)"; else echo "(copy the line above and send it to the keeper.)"; fi
+    savecode "$code" request
     ;;
   invite)
     code="$(getcode "${1:-}" "request code")"
@@ -148,6 +160,7 @@ case "$step" in
     note "invite as $role" ok "$((e - s))" "invite is ${#inv} characters"
     printf '%s\n' "$inv"
     if printf '%s' "$inv" | clip_set 2>/dev/null; then echo "(copied. Send it to that device.)"; else echo "(copy the line above and send it to that device.)"; fi
+    savecode "$inv" "invite-$(date +%H%M%S)"
     ;;
   join)
     inv="$(getcode "${1:-}" "invite")"
