@@ -215,17 +215,35 @@ fn the_words_on_the_card_bring_everything_back_through_the_command_line() {
     assert!(list.contains("milk was high"), "{list}");
 
     // A checkpoint and its proof are checked by someone who has no circle at all.
-    let (_, out, _) = kibiina(&["checkpoint", "--home", &home]);
-    let cp = out
+    // The checkpoint travels as a file: with the post-quantum signature it is long.
+    let cp_file = p("checkpoint.txt");
+    let (code, out, err) = kibiina(&["checkpoint", "--home", &home, "--out", &cp_file]);
+    assert_eq!(code, Some(0), "{err}");
+    let fingerprint: String = out
         .lines()
-        .find(|l| l.starts_with("kib1-chk-"))
-        .expect("a checkpoint code")
-        .to_string();
+        .find_map(|l| l.strip_prefix("Its long-term key, for your partner to keep: "))
+        .expect("the key is printed")
+        .split(' ')
+        .collect();
+    assert_eq!(fingerprint.len(), 64);
+    let at_cp = format!("@{cp_file}");
     kibiina(&["add", "farm.note", "later", "--home", &home]);
     let proof = p("proof.bin");
-    assert_eq!(kibiina(&["proof", &cp, &proof, "--home", &home]).0, Some(0));
-    let (code, out, err) = kibiina(&["verify", &cp, &proof]);
+    assert_eq!(
+        kibiina(&["proof", &at_cp, &proof, "--home", &home]).0,
+        Some(0)
+    );
+    let (code, out, err) = kibiina(&["verify", &at_cp, &proof]);
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("Good."), "{out}");
+    assert!(out.contains("a quantum computer cannot forge"), "{out}");
+    assert!(out.contains(&format!("--pin {fingerprint}")), "{out}");
+    // With the right pin it passes. With another key's pin it is refused.
+    let (code, out, _) = kibiina(&["verify", &at_cp, &proof, "--pin", &fingerprint]);
+    assert_eq!(code, Some(0));
+    assert!(out.contains("matches the key you pinned"), "{out}");
+    let (code, _, err) = kibiina(&["verify", &at_cp, &proof, "--pin", &"ab".repeat(32)]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("pinned"), "{err}");
     let _ = std::fs::remove_dir_all(&base);
 }
