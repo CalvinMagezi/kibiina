@@ -1,7 +1,11 @@
 # Session brief 4: the lab circle, a project hosted inside a circle
 
 Status: proposed, waiting for the maintainer's yes. Written 2026-12-05 against
-`main` at commit 6b6724d. Nothing here is decided. Where it disagrees with an
+`main` at commit 6b6724d. Nothing here is decided. Two small pieces were built
+the same day because the brief itself asked for them and they carry no
+decision: the hub question in phase A was answered (G-058), and the folder
+keeper that phase B says may be the first piece of work (`kibiina keep` and
+`kibiina fetch`, G-057). See "Built so far" at the end. Where it disagrees with an
 ADR, the ADR wins until a new ADR says otherwise.
 
 For: the maintainers, and the coding sessions after BRIEF-03. Read `CLAUDE.md`,
@@ -53,7 +57,7 @@ Checked by reading the files at 6b6724d. Nothing below was run for this brief.
 |------|-----------------|-------|
 | Log, membership, roles, recovery | built and tested | BUILD_PLAN M1 to M4 |
 | Folder sync, bundles, join by code, `status`, `restore-test` | built, dogfood week not done | BUILD_PLAN M3, LAB Lab 1 |
-| A hub that is always on | ESTATE.md says the hub is a CLI mode from M3. NEXT.md still lists the hub as research (Q23, G-013). First task is to find out which is true | ESTATE, NEXT |
+| A hub that is always on | ESTATE.md said the hub is a CLI mode from M3. NEXT.md lists it as research (Q23, G-013). Checked: the CLI had only a one-shot `sync` through a shared folder (G-058). Now `sync --every <seconds>` is the hub loop. Serving the network itself is not built | ESTATE, NEXT |
 | Blobs for large content | built: 64 KiB chunks, up to 32 MiB each, same bytes stored once, resumable, no deletion, a per-device budget set by the app (default 256 MB) | spec 07, G-045, G-047 |
 | Entry size | payload up to 1 MiB on the wire, `kind` up to 64 bytes, about 244 bytes of overhead | spec 03 |
 | Who may write what | roles admin, writer and contributor, a contributor limited to listed kinds | spec 02 |
@@ -84,7 +88,7 @@ tasks are ticked.
 Run Lab 0 from `docs/LAB.md` on the devices we already own, in this order:
 L0-1 inventory, L0-4 the old laptop's heartbeat for 14 days, L0-5 a phone's
 heartbeat, L0-3 Wi-Fi with no internet, L0-6 which roads keep a file intact.
-Also find out what hub mode the CLI has today.
+The question of what hub mode the CLI has is answered in G-058.
 
 Exit: the results log in `docs/LAB.md` is filled in, and the hub passes under 2
 percent downtime or the failure is explained. If the old laptop cannot be a hub,
@@ -99,7 +103,8 @@ weekly checks.
 
 If the CLI cannot keep a folder of files with their bytes (CONSUMERS.md says one
 entry per file change with the bytes in blobs), that is the first small piece of
-work, and it belongs here.
+work, and it belongs here. It could not, so `kibiina keep` and `kibiina fetch`
+were built (G-057).
 
 Exit: the dogfood week passes, a restore test gives an equal state hash on a
 wiped laptop, and every surprise is in `docs/GAPS.md`.
@@ -173,3 +178,13 @@ built or bought until the first is answered and Q30 has an answer.
 3. Phase B is the dogfood week that M3 already owes.
 4. Phase C starts only after B passes.
 5. Phases D and E follow C. Phase F follows C and waits on Q30.
+
+## Built so far
+
+On 2026-12-05, in a cloud session, which cannot run Lab 0 or touch our devices
+(`docs/HANDOVER.md`). Nothing below replaces a measurement.
+
+- `kibiina keep <folder> [--prune]` saves each new or changed file as a `keep.file` entry with its bytes as sealed blobs. `kibiina fetch <folder>` writes the circle's files into a folder. `kibiina sync` now also sends the pieces. A file typed over locally and not yet kept is never overwritten, hidden names and links are never followed or written, and an entry cannot aim a file outside the folder. Tests: `crates/kibiina-node/tests/keep.rs`.
+- `kibiina sync --every <seconds>` is the hub loop. A failed round is reported and the loop goes on.
+- `sh scripts/lab/dogfood-smoke.sh` runs the whole path on one device in under a minute. Run it first on each device in the lab.
+- Open for the maintainer: the yes to this brief, Phase A on real devices, and the post-quantum decision (G-059, Q31) before phase D signs releases.

@@ -39,6 +39,7 @@ Owner: **C** is the maintainer. **B** is the build session.
 | Q28 | How does a front end served from a hub get a secure context: a native shell, a certificate the devices trust, or the app run from the device itself | C and B | measure in Lab 0 first, and serve nothing from the hub until answered | BRIEF-04 D |
 | Q29 | Where does an automated member's key live, and who holds the verifier's key | C | on a device we own (the hub or the maintainer's laptop), never in a cloud session or in a repository | BRIEF-04 E |
 | Q30 | Budget for the first small hardware: sensors, a board, a cable | C | none (Q20). Salvage from spare devices is for learning only | BRIEF-04 F |
+| Q31 | When does key delivery move to a hybrid with a post-quantum scheme, and who audits the implementation (G-059) | C and B | write the ADR and measure the cost now. Do not switch for the farm pilot. Decide before the estate holds anything that must stay private for years | before M7 |
 
 ## How to answer one
 

@@ -134,13 +134,31 @@ This decides whether the farm hub can serve the local network with no outside he
 
 ## Lab 1: needs the CLI (M3 onward)
 
+### Smoke test first (a minute, any device)
+
+`sh scripts/lab/dogfood-smoke.sh` runs two devices, a shared folder, a kept
+folder with a 300 KB file, the write-out on the second device and two rounds of
+the hub loop, all in a temporary folder. Run it on each device before the
+dogfood week. If it fails there, the surprise goes in `docs/GAPS.md` before
+anything else.
+
+### The hub today
+
+An always-on device runs `kibiina sync --every 60` against the shared folder, in
+a terminal or under the system's own service manager. A failed round is said and
+the loop goes on. This keeps a copy fresh and the folder fresh. It does not
+serve other devices by itself over the network (G-058): they reach it through
+the folder (a sync tool, a mounted share or a usb disk).
+
 ### Dogfood: a notes folder in a circle
 
-What works today (M4). Sync, bundles, join, recovery by words, `status`, `remove`.
+What works today (M4). Sync, bundles, join, recovery by words, `status`, `remove`,
+and `keep` and `fetch` for a folder of files.
 
 1. On the main laptop: `kibiina init notes --folder <a folder that a sync tool shares> --card card.html`. Print the card, delete `card.html`, and keep the printout somewhere that is not the laptop.
 2. On the old laptop: `kibiina request --label "old laptop"`. Paste the code to the main laptop and run `kibiina invite <code> --role writer`. Paste the invite back and run `kibiina join <invite> --folder <the same shared folder>` there.
-3. On both: `kibiina add notes.note "text"` and `kibiina sync`. Edit on each while offline, then sync. `kibiina list` shows the same on both.
+3. Keep a folder: `kibiina keep <folder>` on one device, `kibiina sync` on both, then `kibiina fetch <other folder>` on the second. Run `keep` before `fetch` on a folder you also edit by hand: `fetch` leaves any file alone that holds changes you did not keep, and says so. `keep --prune` also records files you deleted. Hidden names such as `.git` are never kept.
+   On both: `kibiina add notes.note "text"` and `kibiina sync`. Edit on each while offline, then sync. `kibiina list` shows the same on both.
 4. Carry a file: `kibiina export week1.circle` on one, send it by chat, `kibiina import week1.circle` on the other. It should add nothing new once synced.
 5. Note every pause, odd message and surprise in `docs/GAPS.md`. Watch the folder: only hex names, no readable words.
 6. Name the places: `kibiina place me home`, `kibiina place <start of the other id> farm`.
