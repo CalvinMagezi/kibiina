@@ -72,7 +72,9 @@ async function flakyLink(context, every = 3) {
   return stats;
 }
 
-async function syncUntilSent(d, limit = 40) {
+// A sync stops at the first piece the link refuses. Pictures are cut in 16 KB pieces
+// (G-153), about four times as many pieces as with 64 KB, so more syncs are needed.
+async function syncUntilSent(d, limit = 200) {
   for (let i = 0; i < limit; i++) {
     const r = await d.page.evaluate(() => window.__kibiina.sync());
     if (r.chunksPending === 0) return i + 1;

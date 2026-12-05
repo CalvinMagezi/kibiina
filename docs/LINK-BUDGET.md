@@ -191,10 +191,11 @@ sending a photograph twice.
 |---|---------|----------|-----|-------|
 | 1 | A cut pull kept nothing it had fetched, so a catch-up bigger than one run of the link never finished | 60 notes, EDGE cut about 30 KB: failed 200 tries. After: finishes | G-150 | fixed in this change |
 | 2 | Idle sync lists the whole circle, twice for a writer | 36 KB reader, 72 KB writer at 500 notes | G-151 | fixed for the folder road and the reference store (below) |
-| 3 | One request per file, and one file per sync that had news | 507 requests for 500 notes, 4.4 min on EDGE, against 9 requests and 19.5 s for one file | G-152 | open |
-| 4 | A file or a photograph piece larger than one run of the link cannot be sent or fetched | 85 KB segment and 64 KB piece never finish at a cut about every 30 KB. At 100 KB they finish with 210 KB wasted | G-153 | open, needs a decision |
+| 3 | One request per file, and one file per sync that had news | 507 requests for 500 notes, 4.4 min on EDGE, against 9 requests and 19.5 s for one file | G-152 | fixed: joined once a day, readers skip what a wider file covers |
+| 4 | A file or a photograph piece larger than one run of the link cannot be sent or fetched | 85 KB segment and 64 KB piece never finish at a cut about every 30 KB. At 100 KB they finish with 210 KB wasted | G-153 | fixed for segments and photographs up to 2 MB. A listing and a file past 32 KB still cannot resume (G-158) |
 | 5 | Browsers ask the store for permission before every call from another site, and the reference store lets them remember it for 5 seconds | not measured here, see the gap | G-154 | reference store fixed, browser effect not measured |
-| 6 | An empty idle sync costs 6.3 KB for 0.5 KB of payload: the handshake and three sets of headers | table | G-155 | open |
+| 6 | An empty idle sync costs 6.3 KB for 0.5 KB of payload: the handshake and three sets of headers. The refused pointer added 1.1 KB | table | G-155 | pointer fixed, handshake and headers remain |
+| 8 | A listing of a long directory cannot resume or be paged | joined catch-up of 500 notes does not finish at a cut about every 30 KB | G-158 | open |
 | 7 | The model is unproven against a real link | none yet | G-156 | open |
 
 ## After listing deltas (G-151)
@@ -231,6 +232,47 @@ Not done, and said plainly: the Rust hub client (PR 20) and the TypeScript
 merged. The browser engine lists in JavaScript before it runs the sync, so it
 needs its own change.
 
+## After bigger files that fit between cuts (G-152, G-153, G-155)
+
+Third change, same harness. Four things:
+
+1. **Segments are cut at about 32 KB** (`TARGET_SEGMENT_BYTES`), as well as at 500
+   entries or a key change. A segment is one request that cannot resume, so it
+   must be able to finish between two cuts. The format does not change.
+2. **Small segments are joined** about once a day (`compact`, run with the whole
+   listing). Eight or more small neighbours become segments of about 32 KB. The
+   small ones stay, since nothing may be removed during a sync, and readers fetch
+   in log order and skip a file that a wider one already covers.
+3. **Photographs up to 2 MB are sealed in 16 KB pieces**, not 64 KB (`chunk_size`).
+   Readers follow the record, which lists the pieces, so any size opens.
+4. **The recovery pointer is sent only when it is new**, and on the daily whole
+   listing. It is a body of 1.1 KB since the hybrid wrap landed (PR 21), and the
+   store refused it on every sync.
+
+| Job | Before | After |
+|-----|-------:|------:|
+| New phone, 500 notes in 500 files, EDGE | 507 requests, 4.4 min | 11 requests, 29 s (after a joining pass) |
+| 500 notes in one file, cuts about every 100 KB | 71.5 s, 210 KB wasted | 29.8 s, 17 KB wasted |
+| 500 notes in one file, cuts about every 30 KB | did not finish | finishes, 6.3 min |
+| 100 notes in 100 files, cuts about every 30 KB | 86 s | 4.6 min (more tries, it finishes) |
+| 60 KB photograph, cuts about every 30 KB | did not finish | finishes, 56 s |
+| 300 KB photograph, cuts about every 100 KB | 1.9 min, 100 KB wasted | 1.8 min, 12 KB wasted |
+| 300 KB photograph, cuts about every 30 KB | did not finish | finishes, 34 min on a link that is cut about 11 times |
+| 300 KB photograph, steady EDGE | 10 requests, 64 s | 24 requests, 70 s |
+| Idle sync on the wire, any history | 6.5 KB, 1.3 KB of it a refused pointer | 6.5 KB with 1.5 KB payload, nothing written |
+
+The price of the smaller pieces is on a steady link: 14 more requests for a 300 KB
+photograph, about 6 seconds on EDGE. That is the right trade for people whose links
+drop, and a small cost for those whose links do not.
+
+What is still not fixed: a **listing** cannot resume, and a new device must list
+a directory whole. 500 names are 36 KB, which a link that drops every 30 KB
+cannot carry in one go, so even the joined catch-up does not finish at that cut
+rate (G-158). Fix: a limit on a listing, so a device asks for 200 names at a time
+and each answer fits between cuts. And a file larger than a run of the link still
+cannot be fetched part way: HTTP `Range` on the fetch would let a retry carry on
+(G-153, hub and browser road).
+
 ## What was fixed in the first change
 
 - **G-150.** `pull` now ingests every segment that arrived before it returns a
@@ -250,23 +292,16 @@ work (PRs 19, 21 and 24).
 1. **Listing deltas (G-151). Built, see above.** `list_after(prefix, after)` on
    `BlindStore`, with a default that lists and filters so every store still works.
    No change to names or files. Still to do: the hub client and the browser path.
-2. **Bigger, fewer files (G-152).** Push already writes one file per run of up to
-   500 entries. Add compaction: when an author has many small files, write one
-   file with the wider range, and let pull skip any file whose range a wider
-   listed file covers. Spec 05 already says "readers prefer the widest range" but
-   the code does not do it yet. No change to the format.
-3. **Resumable pieces (G-153).** Ranged GET for files (HTTP `Range`, a new
-   optional store call), and a byte cap on a segment (about 32 KB) and a smaller
-   photograph piece (16 KB instead of 64 KB) so that one piece fits in one run of
-   the link. Piece size is in the blob record, so readers that follow the record
-   handle any size, but that needs checking against the suite id change before it
-   is done.
+2. **Bigger, fewer files (G-152). Built, see above.** Spec 05 already said
+   "readers prefer the widest range"; now the code does it. No change to the format.
+3. **Resumable pieces (G-153). Built for segments (32 KB) and photographs up to
+   2 MB (16 KB pieces), see above.** Still to do: ranged GET (HTTP `Range`, a new
+   optional store call) for what is larger, and a limit on a listing (G-158).
 4. **Browser permission cache (G-154).** Send `access-control-max-age` from the
    reference store and the hub so the browser asks once an hour and not every few
    seconds. When the page and the store share one origin there is no such request.
-5. **Pointer and handshake (G-155).** Do not send the recovery pointer on every
-   sync (it is a body that the store then refuses). Remember per store that it is
-   there. A cheaper "anything new?" probe would let an idle sync cost one small
+5. **Pointer and handshake (G-155).** The pointer is no longer sent on every sync
+   (built, above). Still open: a cheaper "anything new?" probe would let an idle sync cost one small
    request: a single listing of just the newest name per author.
 6. **Compression.** Measured on 200 sample sale records of about 99 bytes each:
    compressing each one alone saves 7%, because every entry is sealed on its own.

@@ -30,7 +30,7 @@ real number needs the segment format (spec 05, M3).
 | What | Measured |
 |------|----------|
 | Entry in a segment, 100-byte payload | 135.8 bytes added (budget 140). 235.8 bytes per entry in total |
-| One year of farm history, 20,001 entries (S45) | 41 segments, 4.67 MB in the store, 233.7 bytes per entry |
+| One year of farm history, 20,001 entries (S45) | 169 segments of about 32 KB each (41 before segments were cut by size, G-153), 4.70 MB in the store, 235.1 bytes per entry |
 | Push of that history to a memory store | 0.5 s |
 | Pull, open and check all of it | 2.7 s (debug build, optimised dependencies, one core) |
 | Time at a 2G rate (about 20 KB per second) | about 4 minutes, and it resumes: a cut transfer loses nothing |

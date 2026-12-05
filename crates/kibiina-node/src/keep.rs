@@ -37,7 +37,7 @@ use kibiina_core::ids::{DeviceId, Epoch};
 use kibiina_crypto::Suite;
 use kibiina_sync::BlindStore;
 
-use crate::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, content_hash};
+use crate::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, chunk_size, content_hash};
 use crate::profile::{Profile, io};
 
 pub const KIND_FILE: &str = "keep.file";
@@ -163,15 +163,19 @@ fn decode(kind: &str, payload: &[u8]) -> Result<(String, Option<BlobRef>), Error
     if size > MAX_BLOB_BYTES as u64 {
         return Err(bad());
     }
-    let want = (size as usize).div_ceil(CHUNK_BYTES);
-    let mut chunks = Vec::with_capacity(want);
+    // The writer picks the piece size from the file size (`chunk_size`), and a
+    // record made when every piece was 64 KB is still read.
+    let now = (size as usize).div_ceil(chunk_size(size as usize));
+    let before = (size as usize).div_ceil(CHUNK_BYTES);
+    let most = now.max(before);
+    let mut chunks = Vec::with_capacity(most);
     for l in lines {
-        if chunks.len() == want {
+        if chunks.len() == most {
             return Err(bad());
         }
         chunks.push(hex::decode_array::<32>(field(Some(l), "chunk")?)?);
     }
-    if chunks.len() != want {
+    if chunks.len() != now && chunks.len() != before {
         return Err(bad());
     }
     Ok((
@@ -599,6 +603,10 @@ mod tests {
         assert!(decode(KIND_FILE, &file(100, 1)).is_ok());
         assert!(decode(KIND_FILE, &file(0, 0)).is_ok());
         assert!(decode(KIND_FILE, &file(CHUNK_BYTES as u64 + 1, 2)).is_ok());
+        // Small files are cut in 16 KB pieces now. Records made with 64 KB pieces
+        // are still read, and a count that fits neither is refused.
+        assert!(decode(KIND_FILE, &file(CHUNK_BYTES as u64 + 1, 5)).is_ok());
+        assert!(decode(KIND_FILE, &file(CHUNK_BYTES as u64 + 1, 3)).is_err());
         // Too few or too many pieces for the size, a size past the limit.
         assert!(decode(KIND_FILE, &file(100, 0)).is_err());
         assert!(decode(KIND_FILE, &file(100, 2)).is_err());

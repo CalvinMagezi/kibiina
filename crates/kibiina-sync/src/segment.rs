@@ -16,6 +16,11 @@ use crate::blind::StoreError;
 pub const LABEL_SEGMENT_TAG: &str = "circle/v0/segment-tag";
 /// Most entries in one segment.
 pub const MAX_SEGMENT_ENTRIES: u64 = 500;
+/// About how many bytes one segment should hold. A segment is one request to
+/// send and one to fetch, and neither can resume part way, so on a link that
+/// drops every few tens of kilobytes it must be small enough to finish between
+/// two drops. Writers cut here. Readers accept any size up to the limit below.
+pub const TARGET_SEGMENT_BYTES: usize = 32 * 1024;
 /// Largest segment we will read, in bytes, after opening.
 const MAX_SEGMENT_BYTES: usize = 8 << 20;
 

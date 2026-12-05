@@ -15,8 +15,25 @@ use kibiina_core::error::Error;
 use kibiina_core::hex;
 use kibiina_core::ids::{CircleId, Epoch};
 
-/// Bytes in a chunk before sealing.
+/// Bytes in a chunk before sealing, for a large file.
 pub const CHUNK_BYTES: usize = 64 * 1024;
+/// Bytes in a chunk of a small file: a photographed page. A chunk is one request
+/// that cannot resume part way, so on a link that drops every few tens of
+/// kilobytes it must be short enough to finish between two drops (G-153).
+pub const SMALL_CHUNK_BYTES: usize = 16 * 1024;
+/// Files up to this size use the small chunk. Past it the list of chunk hashes
+/// in the record would grow for no gain.
+pub const SMALL_FILE_BYTES: usize = 2 << 20;
+
+/// The chunk size the writer uses for a file of `len` bytes. Readers do not
+/// need it: the record lists the chunks, so any size opens.
+pub fn chunk_size(len: usize) -> usize {
+    if len <= SMALL_FILE_BYTES {
+        SMALL_CHUNK_BYTES
+    } else {
+        CHUNK_BYTES
+    }
+}
 /// Largest blob we accept: a photographed page is a few hundred kilobytes.
 pub const MAX_BLOB_BYTES: usize = 32 << 20;
 
@@ -88,10 +105,11 @@ pub fn seal_blob(
     }
     let content = content_hash(hasher, bytes);
     let key = chunk_key(hasher, epoch_key, &content);
-    let count = bytes.len().div_ceil(CHUNK_BYTES) as u32;
+    let size = chunk_size(bytes.len());
+    let count = bytes.len().div_ceil(size) as u32;
     let mut chunks = Vec::with_capacity(count as usize);
     let mut sealed = Vec::with_capacity(count as usize);
-    for (i, part) in bytes.chunks(CHUNK_BYTES).enumerate() {
+    for (i, part) in bytes.chunks(size).enumerate() {
         let i = i as u32;
         let nonce = chunk_nonce(hasher, &key, i);
         let ct = aead.seal(&key, &nonce, &chunk_aad(&content, i, count), part);
@@ -166,15 +184,18 @@ mod tests {
         for n in [
             1,
             100,
-            CHUNK_BYTES - 1,
-            CHUNK_BYTES,
-            CHUNK_BYTES + 1,
-            5 * CHUNK_BYTES + 17,
+            SMALL_CHUNK_BYTES - 1,
+            SMALL_CHUNK_BYTES,
+            SMALL_CHUNK_BYTES + 1,
+            5 * SMALL_CHUNK_BYTES + 17,
+            SMALL_FILE_BYTES,
+            SMALL_FILE_BYTES + 1,
+            CHUNK_BYTES + SMALL_FILE_BYTES + 17,
         ] {
             let data = photo(n);
             let (r, chunks) =
                 seal_blob(&Sha256Hasher, &XChaChaAead, &KEY, Epoch(0), &data).unwrap();
-            assert_eq!(r.chunks.len(), n.div_ceil(CHUNK_BYTES));
+            assert_eq!(r.chunks.len(), n.div_ceil(chunk_size(n)));
             let sealed: Vec<Vec<u8>> = chunks.into_iter().map(|(_, b)| b).collect();
             assert_eq!(
                 open_blob(&Sha256Hasher, &XChaChaAead, &KEY, &r, &sealed).unwrap(),
@@ -205,7 +226,7 @@ mod tests {
 
     #[test]
     fn damage_the_wrong_key_and_the_wrong_order_are_all_refused() {
-        let data = photo(3 * CHUNK_BYTES);
+        let data = photo(3 * SMALL_CHUNK_BYTES);
         let (r, chunks) = seal_blob(&Sha256Hasher, &XChaChaAead, &KEY, Epoch(0), &data).unwrap();
         let sealed: Vec<Vec<u8>> = chunks.into_iter().map(|(_, b)| b).collect();
         let open = |k: &[u8; 32], s: &[Vec<u8>], r: &BlobRef| {
@@ -228,7 +249,7 @@ mod tests {
             &XChaChaAead,
             &KEY,
             Epoch(0),
-            &photo(3 * CHUNK_BYTES + 1),
+            &photo(3 * SMALL_CHUNK_BYTES + 1),
         )
         .unwrap()
         .1;
