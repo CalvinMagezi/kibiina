@@ -437,6 +437,9 @@ pub struct ControlState {
     pub epoch: Epoch,
     /// The verdict on every control entry held.
     pub status: BTreeMap<EntryId, Status>,
+    /// Entries some control entry names as its control head and has not got
+    /// yet. When one arrives, even a data entry, the verdicts are judged again.
+    pub awaited: std::collections::BTreeSet<EntryId>,
 }
 
 impl ControlState {
@@ -609,7 +612,10 @@ pub fn evaluate_control(log: &Log) -> ControlState {
             };
             if let Some(head) = h.control_head {
                 match log.get(&head) {
-                    None => return Status::Pending("control head has not arrived"),
+                    None => {
+                        st.awaited.insert(head);
+                        return Status::Pending("control head has not arrived");
+                    }
                     Some(x) if x.header.class != EntryClass::Control => {
                         return Status::Invalid("control head is not a control entry");
                     }

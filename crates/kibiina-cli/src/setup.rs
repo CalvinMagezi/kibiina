@@ -189,7 +189,7 @@ fn new_device(home: &Path, a: &crate::Args) -> Result<(), String> {
     }
     let label = if choice == "3" {
         a.label.clone()
-    } else if a.label == "this device" {
+    } else if a.label == crate::DEFAULT_LABEL {
         ask_default("A name for this device", &machine_name())?
     } else {
         a.label.clone()

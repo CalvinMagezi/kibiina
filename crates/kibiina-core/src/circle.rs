@@ -122,7 +122,10 @@ impl Circle {
         now_ms: u64,
         entry: Entry,
     ) -> Result<Ingested, Error> {
-        let control = entry.header.class == EntryClass::Control;
+        // A data entry matters here too when a control entry names it as its
+        // head: the control entry is then invalid, not waiting (found by fuzzing).
+        let control =
+            entry.header.class == EntryClass::Control || self.state.awaited.contains(&entry.id);
         self.within_quota(&entry)?;
         let (weight, bytes, author) = (
             self.state.weight(&entry.header),
