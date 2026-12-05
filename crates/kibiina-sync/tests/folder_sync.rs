@@ -9,7 +9,7 @@ use kibiina_core::entry::EntryClass;
 use kibiina_core::ids::Epoch;
 use kibiina_crypto::Suite;
 use kibiina_sync::{
-    BlindStore, Keys, MemBlindStore, StoreError, SyncReport, circle_tag, pull, push,
+    BlindStore, Keys, MemBlindStore, SegmentName, StoreError, SyncReport, circle_tag, pull, push,
 };
 use kibiina_testkit::{Fixture, TestEntropy, epoch_key, fixture};
 
@@ -118,19 +118,30 @@ fn in_segment_entry_overhead_for_a_100_byte_payload() {
 
 #[test]
 fn s09_a_cut_segment_is_dropped_whole_and_earlier_ones_are_kept() {
-    let (f, a) = owner_with(1100); // 1,101 entries: segments of 500, 500, 101
+    let (f, a) = owner_with(1100); // 1,101 entries in segments of about 32 KB
     let store = MemBlindStore::new();
     do_push(&a, &f, &store).unwrap();
     let names = store.names();
-    assert_eq!(names.len(), 3);
+    assert!(
+        names.len() > 3,
+        "a segment is cut by size, not only by count"
+    );
     let last = names.last().unwrap().clone();
+    let in_last = {
+        let n = SegmentName::parse(&last).unwrap();
+        n.last_seq - n.first_seq + 1
+    };
     let bytes = store.get(&last).unwrap().unwrap();
     store.tamper(&last, bytes[..bytes.len() / 2].to_vec());
     let mut b = blank(&f);
     let mut seen = BTreeSet::new();
     let r = do_pull(&mut b, &store, &mut seen).unwrap();
     assert_eq!(r.unreadable, 1);
-    assert_eq!(b.log().len(), 1000, "the two whole segments are kept");
+    assert_eq!(
+        b.log().len() as u64,
+        1_101 - in_last,
+        "every whole segment is kept"
+    );
 }
 
 #[test]
@@ -337,6 +348,12 @@ fn s36_a_full_quota_leaves_nothing_half_written_and_retry_resumes() {
         inner: &inner,
         allow: Cell::new(2),
     };
+    let all = {
+        let probe = MemBlindStore::new();
+        do_push(&a, &f, &probe).unwrap();
+        probe.names().len()
+    };
+    assert!(all > 2);
     assert!(do_push(&a, &f, &store).is_err());
     assert_eq!(inner.names().len(), 2, "two whole segments, no partial one");
     // Every visible segment opens.
@@ -345,7 +362,7 @@ fn s36_a_full_quota_leaves_nothing_half_written_and_retry_resumes() {
     assert_eq!(r.unreadable, 0);
     store.allow.set(10);
     let r = do_push(&a, &f, &store).unwrap();
-    assert_eq!(r.uploaded.len(), 1, "only the missing one");
+    assert_eq!(r.uploaded.len(), all - 2, "only the missing ones");
     do_pull(&mut b, &inner, &mut BTreeSet::new()).unwrap();
     assert_eq!(hash(&a), hash(&b));
 }
@@ -379,7 +396,12 @@ fn s05_s45_a_year_of_history_catches_up_and_resumes_after_a_cut() {
     let store = MemBlindStore::new();
     let started = std::time::Instant::now();
     let r = do_push(&a, &f, &store).unwrap();
-    assert_eq!(r.uploaded.len(), 41); // 20,001 entries in runs of 500
+    // 20,001 entries in runs of about 32 KB (about 123 of these 100-byte entries).
+    assert!(
+        (140..=200).contains(&r.uploaded.len()),
+        "{} segments",
+        r.uploaded.len()
+    );
     let bytes: usize = store
         .names()
         .iter()
@@ -517,11 +539,12 @@ fn a_cut_catch_up_keeps_what_it_fetched_and_the_retry_fetches_only_the_rest() {
             self.inner.list(p)
         }
     }
-    // 1,200 entries make three segments (500 + 500 + 200) from one author.
+    // 1,200 entries make about ten segments from one author.
     let (f, a) = owner_with(1_200);
     let store = MemBlindStore::new();
     do_push(&a, &f, &store).unwrap();
-    assert_eq!(store.names().len(), 3);
+    let total = store.names().len() as u32;
+    assert!(total >= 5);
 
     let mut b = blank(&f);
     let mut seen = BTreeSet::new();
@@ -531,10 +554,14 @@ fn a_cut_catch_up_keeps_what_it_fetched_and_the_retry_fetches_only_the_rest() {
     };
     assert!(do_pull(&mut b, &cut, &mut seen).is_err());
     assert_eq!(seen.len(), 2, "the two segments that arrived are done");
-    assert!(b.log().len() >= 1_000, "and their entries are kept");
+    assert!(b.log().len() > 200, "and their entries are kept");
 
     let r = do_pull(&mut b, &store, &mut seen).unwrap();
-    assert_eq!(r.fetched, 1, "the retry fetches only what is missing");
+    assert_eq!(
+        r.fetched,
+        total - 2,
+        "the retry fetches only what is missing"
+    );
     assert_eq!(hash(&a), hash(&b));
 }
 
@@ -655,4 +682,98 @@ fn push_after_trusts_the_caller_and_a_whole_listing_finds_a_lost_segment() {
     .unwrap();
     assert!(trusting.uploaded.is_empty());
     assert_eq!(do_push(&a, &f, &store).unwrap().uploaded.len(), 1);
+}
+
+/// One more entry from the owner, pushed on its own: what a farm phone does each
+/// time it has news.
+fn one_more_and_push(f: &mut Fixture, a: &mut Circle, store: &dyn BlindStore) {
+    let suite = Suite::default();
+    let head = f.head;
+    let e = f.owner.entry(
+        f.circle,
+        EntryClass::Data,
+        "farm.milk_sale",
+        &[4; 100],
+        0,
+        Some(head),
+    );
+    a.ingest(&suite.crypto(), NOW, e).unwrap();
+    do_push(a, f, store).unwrap();
+}
+
+/// G-152: a year of syncs leaves one small file per sync. Compaction joins them,
+/// and a device catching up fetches the joined file and not each small one.
+#[test]
+fn compaction_joins_small_segments_and_a_new_reader_skips_what_they_cover() {
+    let (mut f, mut a) = owner_with(0);
+    let store = MemBlindStore::new();
+    for _ in 0..40 {
+        one_more_and_push(&mut f, &mut a, &store);
+    }
+    assert_eq!(
+        store.names().len(),
+        40,
+        "one per push, the first with the genesis"
+    );
+    let suite = Suite::default();
+    let written = kibiina_sync::compact(
+        &a,
+        &f.owner.id(),
+        &store,
+        &keys(),
+        &suite.crypto(),
+        &TestEntropy::new(3),
+    )
+    .unwrap();
+    assert_eq!(written.len(), 1, "40 small ones fit in one 32 KB segment");
+    // Nothing is removed, and a second pass finds nothing left to join.
+    assert_eq!(store.names().len(), 41);
+    let again = kibiina_sync::compact(
+        &a,
+        &f.owner.id(),
+        &store,
+        &keys(),
+        &suite.crypto(),
+        &TestEntropy::new(4),
+    )
+    .unwrap();
+    assert!(again.is_empty(), "{again:?}");
+
+    let metered = kibiina_sync::MeteredStore::new(&store);
+    let mut b = blank(&f);
+    let r = do_pull(&mut b, &metered, &mut BTreeSet::new()).unwrap();
+    assert_eq!(r.fetched, 1, "only the joined segment is fetched");
+    assert_eq!(metered.meter().gets, 1);
+    assert_eq!(hash(&a), hash(&b));
+}
+
+/// A joined segment that does not open covers nothing: the small ones are read.
+#[test]
+fn a_damaged_joined_segment_costs_nothing_but_the_requests_it_saved() {
+    let (mut f, mut a) = owner_with(0);
+    let store = MemBlindStore::new();
+    for _ in 0..12 {
+        one_more_and_push(&mut f, &mut a, &store);
+    }
+    let suite = Suite::default();
+    let wide = kibiina_sync::compact(
+        &a,
+        &f.owner.id(),
+        &store,
+        &keys(),
+        &suite.crypto(),
+        &TestEntropy::new(5),
+    )
+    .unwrap();
+    assert_eq!(wide.len(), 1);
+    let bytes = store.get(&wide[0]).unwrap().unwrap();
+    store.tamper(&wide[0], bytes[..bytes.len() / 2].to_vec());
+    let mut b = blank(&f);
+    let r = do_pull(&mut b, &store, &mut BTreeSet::new()).unwrap();
+    assert_eq!(r.unreadable, 1);
+    assert_eq!(
+        hash(&a),
+        hash(&b),
+        "the small segments still give everything"
+    );
 }

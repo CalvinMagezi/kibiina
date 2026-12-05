@@ -365,9 +365,17 @@ fn report() {
     }
 
     // Catch-up for a new device.
-    for (n, batched) in [(100usize, false), (500, false), (500, true)] {
+    for (n, batched, compacted) in [
+        (100usize, false, false),
+        (500, false, false),
+        (500, false, true),
+        (500, true, false),
+    ] {
         for l in &links {
             let mut p = pair(n, batched);
+            if compacted {
+                p.a.compact_store(&p.mem).unwrap();
+            }
             let (mut c, _t) = newcomer(&mut p);
             let (done, cost) =
                 try_over(&p.mem, l.clone(), 4, TRIES, |s| c.sync_with(s).map(|_| ()));
@@ -375,7 +383,11 @@ fn report() {
                 p.a.sync_with(&p.mem).unwrap();
                 assert_eq!(c.state_hash().unwrap(), p.a.state_hash().unwrap());
             }
-            let shape = if batched { "one file" } else { "one file each" };
+            let shape = match (batched, compacted) {
+                (true, _) => "one file",
+                (false, true) => "one file each, joined",
+                (false, false) => "one file each",
+            };
             row_if(
                 &mut rows,
                 format!("New device catches up, {n} notes, {shape}"),
@@ -529,4 +541,30 @@ fn an_idle_sync_does_not_grow_with_history() {
         small.down
     );
     assert_eq!(large.gets, 0, "nothing to fetch when nothing is new");
+    // And nothing is sent: the recovery pointer (over 1 KB) is not offered again
+    // to a store that already has it (G-155).
+    assert!(large.up < 1_000, "idle sync sent {} bytes", large.up);
+    assert_eq!(large.puts, 0, "an idle sync writes nothing");
+}
+
+/// G-152: a year of one-note syncs leaves one small file per sync. Once they are
+/// joined, a new phone catches up in a few requests and not one per sync.
+#[test]
+fn a_new_device_catches_up_in_a_few_requests_once_small_files_are_joined() {
+    let mut p = pair(120, false);
+    let plain = {
+        let (mut c, _t) = newcomer(&mut p);
+        let m = MeteredStore::new(&p.mem);
+        c.sync_with(&m).unwrap();
+        m.meter()
+    };
+    assert!(plain.gets > 100, "one request per file: {}", plain.gets);
+    assert!(p.a.compact_store(&p.mem).unwrap() >= 1);
+    let (mut c, _t) = newcomer(&mut p);
+    let m = MeteredStore::new(&p.mem);
+    c.sync_with(&m).unwrap();
+    let joined = m.meter();
+    assert!(joined.gets <= 12, "{} requests for the notes", joined.gets);
+    p.a.sync_with(&p.mem).unwrap();
+    assert_eq!(c.state_hash().unwrap(), p.a.state_hash().unwrap());
 }

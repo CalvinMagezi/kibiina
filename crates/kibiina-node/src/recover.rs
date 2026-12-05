@@ -332,6 +332,32 @@ impl Profile {
         self.keys.len()
     }
 
+    /// What `publish_pointer` would write, in a few words: the pointer's name and
+    /// how many replaced recovery members need a tombstone. When this has not
+    /// changed since the store last had it, there is nothing to send (G-155).
+    /// `None` before the genesis has arrived.
+    pub(crate) fn pointer_state(&self) -> Result<Option<String>, Error> {
+        let suite = Suite::default();
+        let c = self.need_circle()?;
+        let Some((&newest, _)) = self.keys.iter().next_back() else {
+            return Ok(None);
+        };
+        if c.state().genesis.is_none() {
+            return Ok(None);
+        }
+        let name = kibiina_sync::pointer_name(
+            &kibiina_sync::recovery_tag(&suite.hasher, &self.recovery_public()?),
+            newest,
+        );
+        let replaced = c
+            .state()
+            .members
+            .values()
+            .filter(|m| m.recovery && m.is_removed())
+            .count();
+        Ok(Some(format!("{name}+{replaced}")))
+    }
+
     /// Write the recovery pointer for the newest epoch, if the store lacks it.
     pub(crate) fn publish_pointer(&self, store: &dyn BlindStore) -> Result<(), Error> {
         let suite = Suite::default();

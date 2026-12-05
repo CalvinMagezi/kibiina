@@ -285,6 +285,7 @@ impl Profile {
         // A different place holds different files: look at all of it next time.
         self.store.kv_set("last_full_listing", &[])?;
         self.store.kv_set("pushed_through", &[])?;
+        self.store.kv_set("pointer_published", &[])?;
         self.folder = Some(folder.to_path_buf());
         Ok(())
     }
@@ -554,15 +555,63 @@ impl Profile {
             report.uploaded.extend(pushed.uploaded);
             report.store_forks.extend(pushed.store_forks);
         }
+        if !delta {
+            // At most once a day, with the whole listing: join our small segments,
+            // so a new phone or a restore makes a few requests and not one per
+            // sync we ever had (G-152). Each pass uploads the small ones again
+            // inside a bigger one, so it is not done more often.
+            let last = self.store.kv_get("last_compaction")?;
+            let due = last
+                .and_then(|v| v.get(..8).and_then(|b| b.try_into().ok()))
+                .map(u64::from_be_bytes)
+                .is_none_or(|t| now_ms().saturating_sub(t) >= FULL_LISTING_EVERY_MS);
+            if due {
+                self.compact_store(store)?;
+                self.store
+                    .kv_set("last_compaction", &now_ms().to_be_bytes())?;
+            }
+        }
         self.store
             .kv_set("pushed_through", &now_in_store.to_be_bytes())?;
         if !delta {
             self.store
                 .kv_set("last_full_listing", &now_ms().to_be_bytes())?;
         }
-        self.publish_pointer(store)?;
+        // The recovery pointer is a body of over a kilobyte that the store refuses
+        // when it already has it. Send it when it is new, and on the daily whole
+        // listing in case the store was changed or lost it (G-155).
+        let want = self.pointer_state()?;
+        let have = self
+            .store
+            .kv_get("pointer_published")?
+            .and_then(|v| String::from_utf8(v).ok());
+        if !delta || want != have {
+            self.publish_pointer(store)?;
+            if let Some(w) = &want {
+                self.store.kv_set("pointer_published", w.as_bytes())?;
+            }
+        }
         self.store.kv_set("last_sync", &now_ms().to_be_bytes())?;
         Ok(report)
+    }
+
+    /// Join this device's small segments in the store into bigger ones, and say
+    /// how many were written. The small ones stay (nothing is removed during a
+    /// sync), and readers skip what a bigger one covers. A sync does this once a
+    /// day by itself.
+    pub fn compact_store(&self, store: &dyn BlindStore) -> Result<usize, Error> {
+        let suite = Suite::default();
+        let c = self.need_circle()?;
+        kibiina_sync::compact(
+            c,
+            &self.device_id(),
+            store,
+            &self.keys,
+            &suite.crypto(),
+            &OsEntropy,
+        )
+        .map(|w| w.len())
+        .map_err(|e| Error::Storage(e.to_string()))
     }
 
     /// Whether this sync may ask for names after what we hold, and not list

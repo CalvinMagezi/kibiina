@@ -11,13 +11,13 @@ use kibiina_core::circle::Circle;
 use kibiina_core::crypto::Entropy;
 use kibiina_core::entry::{Entry, EntryClass};
 use kibiina_core::error::Error;
-use kibiina_core::ids::{DeviceId, Epoch};
+use kibiina_core::ids::{CircleId, DeviceId, Epoch};
 use kibiina_core::log::{Crypto, Ingested};
 
 use crate::blind::{BlindStore, StoreError};
 use crate::segment::{
-    MAX_SEGMENT_ENTRIES, Segment, SegmentName, author_tag, circle_tag, decode_segment,
-    encode_segment,
+    MAX_SEGMENT_ENTRIES, Segment, SegmentName, TARGET_SEGMENT_BYTES, author_tag, circle_tag,
+    decode_segment, encode_segment,
 };
 
 /// Epoch keys this device holds.
@@ -166,62 +166,257 @@ pub fn push_after(
     for (hole_first, hole_last) in holes(&ranges, chain.len() as u64) {
         let mut first = hole_first;
         while first <= hole_last {
-            // One run: same epoch, at most 500 entries, within the hole.
+            let last = run_end(chain, first, hole_last);
             let epoch = chain[(first - 1) as usize].header.epoch;
-            let mut last = first;
-            while last < hole_last
-                && last - first + 1 < MAX_SEGMENT_ENTRIES
-                && chain[last as usize].header.epoch == epoch
-            {
-                last += 1;
+            if let Some(key) = keys.get(&epoch) {
+                put_run(
+                    circle,
+                    author,
+                    (first, last),
+                    key,
+                    store,
+                    crypto,
+                    entropy,
+                    &mut report,
+                )?;
             }
-            let Some(key) = keys.get(&epoch) else {
-                // An epoch whose key we do not hold cannot be sealed by us.
-                first = last + 1;
-                continue;
-            };
-            let entries = chain[(first - 1) as usize..last as usize].to_vec();
-            let seg = Segment {
-                circle: circle.id(),
-                author: *author,
-                first_seq: first,
-                first_prev: if first > 1 {
-                    Some(chain[(first - 2) as usize].id)
-                } else {
-                    None
-                },
-                entries,
-            };
-            let name = SegmentName {
-                circle_tag: circle_tag(crypto.hasher, key, &circle.id()),
-                author_tag: author_tag(crypto.hasher, key, author),
-                first_seq: first,
-                last_seq: last,
-            };
-            let bytes = encode_segment(&seg, &name, key, crypto.aead, entropy);
-            if store.put_if_absent(&name.format(), &bytes)? {
-                report.uploaded.push(name.format());
-            } else {
-                // Someone wrote this name first. The same entries inside is
-                // fine. Different entries is evidence of a fork (S35).
-                let same = store
-                    .get(&name.format())?
-                    .and_then(|b| decode_segment(&b, &name, key, crypto.aead, crypto.hasher).ok())
-                    .is_some_and(|other| {
-                        other
-                            .entries
-                            .iter()
-                            .map(|e| e.id)
-                            .eq(seg.entries.iter().map(|e| e.id))
-                    });
-                if !same {
-                    report.store_forks.push(name.format());
-                }
-            }
+            // An epoch whose key we do not hold cannot be sealed by us.
             first = last + 1;
         }
     }
     Ok(report)
+}
+
+/// Bytes one entry adds to a segment: its sealed payload and signature, and the
+/// header fields that remain once the repeated ones are dropped (spec 05).
+fn entry_cost(e: &Entry) -> usize {
+    e.ciphertext.len() + e.signature.len() + 70
+}
+
+/// The last seq of the run that starts at `first`: one epoch, at most
+/// [`MAX_SEGMENT_ENTRIES`] entries, about [`TARGET_SEGMENT_BYTES`] bytes, and no
+/// further than `limit`. A run is a single request to send and to fetch, and a
+/// cut link can only start it again, so it must be short enough to finish between
+/// two cuts (G-153).
+fn run_end(chain: &[Entry], first: u64, limit: u64) -> u64 {
+    let epoch = chain[(first - 1) as usize].header.epoch;
+    let mut last = first;
+    let mut bytes = entry_cost(&chain[(first - 1) as usize]);
+    while last < limit
+        && last - first + 1 < MAX_SEGMENT_ENTRIES
+        && chain[last as usize].header.epoch == epoch
+    {
+        bytes += entry_cost(&chain[last as usize]);
+        if bytes > TARGET_SEGMENT_BYTES {
+            break;
+        }
+        last += 1;
+    }
+    last
+}
+
+/// Seal entries `first..=last` of `author`'s log as one segment and write it
+/// unless the name is taken. The same entries under a taken name is fine,
+/// different ones is fork evidence (S35).
+#[allow(clippy::too_many_arguments)]
+fn put_run(
+    circle: &Circle,
+    author: &DeviceId,
+    (first, last): (u64, u64),
+    key: &[u8; 32],
+    store: &dyn BlindStore,
+    crypto: &Crypto,
+    entropy: &dyn Entropy,
+    report: &mut SyncReport,
+) -> Result<(), StoreError> {
+    let chain = circle.log().chain(author);
+    let entries = chain[(first - 1) as usize..last as usize].to_vec();
+    let seg = Segment {
+        circle: circle.id(),
+        author: *author,
+        first_seq: first,
+        first_prev: if first > 1 {
+            Some(chain[(first - 2) as usize].id)
+        } else {
+            None
+        },
+        entries,
+    };
+    let name = SegmentName {
+        circle_tag: circle_tag(crypto.hasher, key, &circle.id()),
+        author_tag: author_tag(crypto.hasher, key, author),
+        first_seq: first,
+        last_seq: last,
+    };
+    let bytes = encode_segment(&seg, &name, key, crypto.aead, entropy);
+    if store.put_if_absent(&name.format(), &bytes)? {
+        report.uploaded.push(name.format());
+    } else {
+        let same = store
+            .get(&name.format())?
+            .and_then(|b| decode_segment(&b, &name, key, crypto.aead, crypto.hasher).ok())
+            .is_some_and(|other| {
+                other
+                    .entries
+                    .iter()
+                    .map(|e| e.id)
+                    .eq(seg.entries.iter().map(|e| e.id))
+            });
+        if !same {
+            report.store_forks.push(name.format());
+        }
+    }
+    Ok(())
+}
+
+/// Fewest small neighbouring segments worth joining.
+const COMPACT_MIN_RUN: usize = 8;
+
+/// Join runs of small segments of `author`'s into segments of about
+/// [`TARGET_SEGMENT_BYTES`], so that someone catching up makes a few requests and
+/// not one per sync that ever had news (G-152). The small ones stay where they
+/// are, because nothing may be removed during a sync (spec 05), and readers skip
+/// what a wider segment covers. Returns the names written. Lists the whole
+/// directory, so call it now and then and not on every sync.
+pub fn compact(
+    circle: &Circle,
+    author: &DeviceId,
+    store: &dyn BlindStore,
+    keys: &Keys,
+    crypto: &Crypto,
+    entropy: &dyn Entropy,
+) -> Result<Vec<String>, StoreError> {
+    let chain = circle.log().chain(author);
+    let mut ranges = stored_ranges(store, circle, author, keys, crypto, 0)?;
+    // What a wider segment covers is already joined: leave it out, or the same
+    // small ones would be joined again at every pass.
+    ranges.sort_by_key(|&(f, l)| (f, std::cmp::Reverse(l)));
+    let mut reach = 0;
+    ranges.retain(|&(_, l)| {
+        let fresh = l > reach;
+        reach = reach.max(l);
+        fresh
+    });
+    // A range is small when it holds well under a target's worth of bytes. A
+    // name beyond our own log is not ours to judge.
+    let small = |&(f, l): &(u64, u64)| {
+        l as usize <= chain.len()
+            && chain[(f - 1) as usize..l as usize]
+                .iter()
+                .map(entry_cost)
+                .sum::<usize>()
+                < TARGET_SEGMENT_BYTES / 2
+    };
+    let mut report = SyncReport::default();
+    let mut i = 0;
+    while i < ranges.len() {
+        // A run of small ranges that follow one another with no gap and no overlap.
+        let mut j = i;
+        while j < ranges.len()
+            && small(&ranges[j])
+            && (j == i || ranges[j].0 == ranges[j - 1].1 + 1)
+        {
+            j += 1;
+        }
+        if j - i >= COMPACT_MIN_RUN {
+            let (from, to) = (ranges[i].0, ranges[j - 1].1);
+            let mut first = from;
+            while first <= to {
+                let last = run_end(chain, first, to);
+                let epoch = chain[(first - 1) as usize].header.epoch;
+                if let Some(key) = keys.get(&epoch) {
+                    put_run(
+                        circle,
+                        author,
+                        (first, last),
+                        key,
+                        store,
+                        crypto,
+                        entropy,
+                        &mut report,
+                    )?;
+                }
+                first = last + 1;
+            }
+        }
+        i = j.max(i + 1);
+    }
+    Ok(report.uploaded)
+}
+
+/// Fetch the segments in `names` that we have not dealt with, in log order, and
+/// add what opens to `incoming`. A segment whose range a wider one already
+/// covers is not fetched: its entries came with the wider one (G-152). A wider
+/// one that does not open covers nothing, so the narrow ones are still read.
+#[allow(clippy::too_many_arguments)]
+fn fetch_names(
+    names: Vec<String>,
+    key: &[u8; 32],
+    cid: &CircleId,
+    store: &dyn BlindStore,
+    crypto: &Crypto,
+    seen: &mut BTreeSet<String>,
+    report: &mut SyncReport,
+    incoming: &mut Vec<(String, Vec<Entry>)>,
+    listed: &mut BTreeSet<(String, u64)>,
+) -> Result<(), StoreError> {
+    let mut parsed: Vec<(String, SegmentName)> = Vec::new();
+    for n in names {
+        match SegmentName::parse(&n) {
+            Ok(name) => parsed.push((n, name)),
+            Err(_) => {
+                if seen.insert(n) {
+                    report.unreadable += 1;
+                }
+            }
+        }
+    }
+    // Author by author in log order, and the wider one first when two start
+    // together. A segment that covers another never starts after it, so it is
+    // always met first, and a cut leaves us with a clean run from the start.
+    parsed.sort_by_key(|(_, n)| {
+        (
+            n.author_tag.clone(),
+            n.first_seq,
+            std::cmp::Reverse(n.last_seq),
+        )
+    });
+    // The ranges already in hand, for one author at a time.
+    let mut covered: Vec<(u64, u64)> = Vec::new();
+    let mut covered_for = String::new();
+    for (n, name) in parsed {
+        listed.insert((name.author_tag.clone(), name.last_seq));
+        if covered_for != name.author_tag {
+            covered.clear();
+            covered_for = name.author_tag.clone();
+        }
+        let is_covered = covered
+            .iter()
+            .any(|&(f, l)| f <= name.first_seq && name.last_seq <= l);
+        if is_covered {
+            seen.insert(n);
+            continue;
+        }
+        if seen.contains(&n) {
+            covered.push((name.first_seq, name.last_seq));
+            continue;
+        }
+        let Some(bytes) = store.get(&n)? else {
+            continue; // vanished between list and get
+        };
+        report.fetched += 1;
+        match decode_segment(&bytes, &name, key, crypto.aead, crypto.hasher) {
+            Ok(seg) if seg.circle == *cid => {
+                covered.push((name.first_seq, name.last_seq));
+                incoming.push((n, seg.entries));
+            }
+            _ => {
+                report.unreadable += 1;
+                seen.insert(n);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Fetch every segment we have not finished with and ingest what is inside.
@@ -249,29 +444,18 @@ pub fn pull(
     let fetched: Result<(), StoreError> = (|| {
         for key in keys.values() {
             let ctag = circle_tag(crypto.hasher, key, &cid);
-            for n in store.list(&format!("{ctag}/"))? {
-                let Ok(name) = SegmentName::parse(&n) else {
-                    if seen.insert(n) {
-                        report.unreadable += 1;
-                    }
-                    continue;
-                };
-                listed.insert((name.author_tag.clone(), name.last_seq));
-                if seen.contains(&n) {
-                    continue;
-                }
-                let Some(bytes) = store.get(&n)? else {
-                    continue; // vanished between list and get
-                };
-                report.fetched += 1;
-                match decode_segment(&bytes, &name, key, crypto.aead, crypto.hasher) {
-                    Ok(seg) if seg.circle == cid => incoming.push((n, seg.entries)),
-                    _ => {
-                        report.unreadable += 1;
-                        seen.insert(n);
-                    }
-                }
-            }
+            let names = store.list(&format!("{ctag}/"))?;
+            fetch_names(
+                names,
+                key,
+                &cid,
+                store,
+                crypto,
+                seen,
+                &mut report,
+                &mut incoming,
+                &mut listed,
+            )?;
         }
         Ok(())
     })();
@@ -349,28 +533,18 @@ pub fn pull_delta(
                         circle_tag(crypto.hasher, key, &cid),
                         author_tag(crypto.hasher, key, author)
                     );
-                    for n in store.list_after(&dir, &after_seq(&dir, head))? {
-                        let Ok(name) = SegmentName::parse(&n) else {
-                            if seen.insert(n) {
-                                report.unreadable += 1;
-                            }
-                            continue;
-                        };
-                        if seen.contains(&n) {
-                            continue;
-                        }
-                        let Some(bytes) = store.get(&n)? else {
-                            continue;
-                        };
-                        report.fetched += 1;
-                        match decode_segment(&bytes, &name, key, crypto.aead, crypto.hasher) {
-                            Ok(seg) if seg.circle == cid => incoming.push((n, seg.entries)),
-                            _ => {
-                                report.unreadable += 1;
-                                seen.insert(n);
-                            }
-                        }
-                    }
+                    let names = store.list_after(&dir, &after_seq(&dir, head))?;
+                    fetch_names(
+                        names,
+                        key,
+                        &cid,
+                        store,
+                        crypto,
+                        seen,
+                        &mut report,
+                        &mut incoming,
+                        &mut BTreeSet::new(),
+                    )?;
                 }
             }
             Ok(())
