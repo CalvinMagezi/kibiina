@@ -343,6 +343,30 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 return Err("the restore does not match; do not rely on this backup yet".into());
             }
         }
+        "new-words" => {
+            let name = p
+                .circle()
+                .and_then(|c| c.state().tag.clone())
+                .unwrap_or_else(|| "this circle".to_string());
+            let words = p.replace_recovery().map_err(e)?;
+            println!("New recovery words made. The old card no longer works.");
+            println!();
+            let card = kibiina_node::card::Card {
+                circle_name: &name,
+                store_hint: &a.store_hint,
+                words: &words,
+            };
+            println!("{}", kibiina_node::card::card_text(&card));
+            println!("Write them down now and destroy the old card. Then run `kibiina sync`.");
+            if let Some(path) = &a.card {
+                std::fs::write(path, kibiina_node::card::card_html(&card))
+                    .map_err(|x| x.to_string())?;
+                println!(
+                    "A printable card was written to {}. Print it, then delete the file.",
+                    path.display()
+                );
+            }
+        }
         "checkpoint" => {
             let cp = p.checkpoint().map_err(e)?;
             println!(

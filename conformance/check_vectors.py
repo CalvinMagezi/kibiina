@@ -279,6 +279,8 @@ def encode_control(x):
         return head(4, 2) + uint(x["new_epoch"]) + by_dev(x["sealed_keys"])
     if k == "store.config":
         return head(4, 1) + bstr(h(x["sealed_hex"]))
+    if k == "recovery.replace":
+        return head(4, 3) + bstr(h(x["device_hex"])) + bstr(h(x["agreement_hex"])) + uint(x["pin"])
     raise AssertionError(k)
 
 

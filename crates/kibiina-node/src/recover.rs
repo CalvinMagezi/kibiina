@@ -23,6 +23,11 @@ use kibiina_sync::DirBlindStore;
 
 use crate::profile::{Created, Device, Profile, now_ms, random32};
 
+/// How many times a restore asks for its turn before giving up.
+const CLAIM_TRIES: usize = 120;
+
+const OLD_WORDS: &str = "these are old recovery words: they were replaced. Use the newest card";
+
 /// What a restore found, in numbers a person can check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoreReport {
@@ -188,9 +193,69 @@ impl Profile {
             .state()
             .members
             .values()
-            .find(|m| m.recovery)
+            .find(|m| m.recovery && !m.is_removed())
             .map(|m| m.agreement)
             .ok_or(Error::BadEncoding("the circle has no recovery member yet"))
+    }
+
+    /// The words were lost while devices survive (G-034): make new ones. The old
+    /// recovery member is closed with a pin, a new one takes its place, and the
+    /// epoch key changes so the old pointer, which anyone holding the old words
+    /// can still open, reaches only what was written before. Returns the new
+    /// words, shown once. Needs an admin device.
+    pub fn replace_recovery(&mut self) -> Result<Vec<String>, Error> {
+        let suite = Suite::default();
+        let c = self.need_circle()?;
+        let (old, _) = c
+            .state()
+            .members
+            .iter()
+            .find(|(_, m)| m.recovery && !m.is_removed())
+            .ok_or(Error::BadEncoding("the circle has no recovery member"))?;
+        let pin = c.log().head_seq(old);
+        let mut entropy = [0u8; words::PHRASE_BYTES];
+        kibiina_core::crypto::Entropy::fill(&OsEntropy, &mut entropy);
+        let phrase: Vec<String> = words::encode(&entropy)
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let rk = recovery::derive(&entropy, self.argon);
+        let new = Device::from_secrets(rk.signing_seed, rk.agreement_secret);
+        let replace = Control::RecoveryReplace {
+            device: new.signer.device_id(),
+            agreement: new.agreement,
+            pin,
+        };
+        let e = self.write_entry(EntryClass::Control, replace.kind(), &replace.encode())?;
+        if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
+            return Err(Error::BadEncoding(why));
+        }
+        if self.need_circle()?.status(&e.id) != Some(Status::Valid) {
+            return Err(Error::BadEncoding(
+                "this device may not replace the recovery words",
+            ));
+        }
+        // A new key for everyone who is left, the new recovery member included.
+        let new_epoch = Epoch(self.need_circle()?.state().epoch.0 + 1);
+        let key = random32();
+        let sealed_keys = self
+            .need_circle()?
+            .state()
+            .members
+            .iter()
+            .filter(|(_, m)| !m.is_removed())
+            .map(|(d, m)| (*d, suite.boxes.seal_to(&m.agreement, &key, &OsEntropy)))
+            .collect();
+        let rot = Control::Rotate {
+            new_epoch,
+            sealed_keys,
+        };
+        let e = self.write_entry(EntryClass::Control, rot.kind(), &rot.encode())?;
+        if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
+            return Err(Error::BadEncoding(why));
+        }
+        self.learn_key(new_epoch, key)?;
+        Ok(phrase)
     }
 
     /// The directories in a store a sync must list: one per epoch key held, and
@@ -289,7 +354,25 @@ impl Profile {
             &OsEntropy,
         )
         .map(|_| ())
-        .map_err(|e| Error::Storage(e.to_string()))
+        .map_err(|e| Error::Storage(e.to_string()))?;
+        // Words that were replaced say so where they would look.
+        for m in c
+            .state()
+            .members
+            .values()
+            .filter(|m| m.recovery && m.is_removed())
+        {
+            kibiina_sync::publish_tombstone(
+                store,
+                &suite.hasher,
+                &suite.boxes,
+                &m.agreement,
+                &c.id(),
+                &OsEntropy,
+            )
+            .map_err(|e| Error::Storage(e.to_string()))?;
+        }
+        Ok(())
     }
 
     /// Take a member out: remove it with a pin, then change the epoch key and
@@ -384,10 +467,14 @@ impl Profile {
         .map_err(|e| Error::Storage(e.to_string()))?;
         // A wrong word, a wrong folder and a missing pointer look the same, and
         // reveal nothing about which it is (S25).
-        let Some((circle, keys)) = found else {
-            return Err(Error::BadEncoding(
-                "these words open nothing in that folder: check each word and its order, and that it is the right folder",
-            ));
+        let (circle, keys) = match found {
+            Some(kibiina_sync::Pointer::Circle(circle, keys)) => (circle, keys),
+            Some(kibiina_sync::Pointer::Replaced) => return Err(Error::BadEncoding(OLD_WORDS)),
+            None => {
+                return Err(Error::BadEncoding(
+                    "these words open nothing in that folder: check each word and its order, and that it is the right folder",
+                ));
+            }
         };
         self.store.kv_set("circle", &circle.0)?;
         self.circle = Some(Circle::new(circle));
@@ -434,8 +521,83 @@ impl Profile {
     ) -> Result<RestorePlan, Error> {
         let plan = self.restore_plan(phrase)?;
         self.restore_adopt(&plan, store)?;
-        self.pull_everything(store)?;
+        self.restore_read(&plan, store)?;
         Ok(plan)
+    }
+
+    /// Read the whole log from the store, then check that these words are the
+    /// circle's *current* recovery words. A card that was replaced reads the
+    /// circle but is refused here, so a passing restore test always means the
+    /// newest card works.
+    pub fn restore_read(
+        &mut self,
+        plan: &RestorePlan,
+        store: &dyn BlindStore,
+    ) -> Result<(), Error> {
+        self.pull_everything(store)?;
+        self.restore_check(plan)
+    }
+
+    /// Are these the circle's current recovery words, going by the log held now?
+    pub fn restore_check(&self, plan: &RestorePlan) -> Result<(), Error> {
+        let current = self
+            .need_circle()?
+            .state()
+            .members
+            .get(&plan.signer.device_id())
+            .is_some_and(|m| m.recovery && !m.is_removed());
+        if current {
+            Ok(())
+        } else {
+            Err(Error::BadEncoding(OLD_WORDS))
+        }
+    }
+
+    /// Ask to be the next device to restore. The recovery member signs one
+    /// `member.add` per restoring device, and two devices signing at the same
+    /// seq would fork its log and shut it out (G-030). So each takes a numbered
+    /// claim from the store first, with put-if-absent, which only one can win.
+    /// Returns the claim to put, or `None` when another device holds a fresh
+    /// claim for this seq: wait, read the log again and ask again. A claim that
+    /// is older than 15 minutes with no entry behind it is abandoned.
+    pub fn restore_claim(
+        &self,
+        plan: &RestorePlan,
+        store: &dyn BlindStore,
+        now: u64,
+    ) -> Result<Option<(String, Vec<u8>)>, Error> {
+        let next = self.need_circle()?.log().head_seq(&plan.signer.device_id()) + 1;
+        let stem = format!("{}claim-{next:08x}-", plan.prefix);
+        let io = |e: kibiina_sync::StoreError| Error::Storage(e.to_string());
+        let mut newest: Option<(u32, String)> = None;
+        for name in store.list(&stem).map_err(io)? {
+            let attempt = name
+                .strip_prefix(&stem)
+                .and_then(|r| r.strip_suffix(".claim"))
+                .and_then(|a| u32::from_str_radix(a, 16).ok());
+            if let Some(a) = attempt {
+                if newest.as_ref().is_none_or(|(b, _)| a > *b) {
+                    newest = Some((a, name));
+                }
+            }
+        }
+        let attempt = match newest {
+            None => 0,
+            Some((a, name)) => {
+                let made = store
+                    .get(&name)
+                    .map_err(io)?
+                    .and_then(|b| b.get(..8).and_then(|x| <[u8; 8]>::try_from(x).ok()))
+                    .map_or(0, u64::from_be_bytes);
+                if now.saturating_sub(made) <= self.claim_stale_ms {
+                    return Ok(None);
+                }
+                a + 1
+            }
+        };
+        let mut body = now.to_be_bytes().to_vec();
+        body.extend_from_slice(&random32()[..8]);
+        Ok(Some((format!("{stem}{attempt:04x}.claim"), body)))
     }
 
     fn report(&self) -> Result<RestoreReport, Error> {
@@ -457,11 +619,32 @@ impl Profile {
         store: &dyn BlindStore,
     ) -> Result<RestoreReport, Error> {
         let plan = self.fetch_from_words(phrase, store)?;
-        let report = self.restore_finish(&plan)?;
-        // Send our own news, the recovery member's entry and our pointer, so
-        // the circle is whole again.
-        self.sync_with(store)?;
-        Ok(report)
+        // Take a turn at the recovery member's log before writing to it (G-030).
+        for _ in 0..CLAIM_TRIES {
+            match self.restore_claim(&plan, store, now_ms())? {
+                Some((name, body))
+                    if store
+                        .put_if_absent(&name, &body)
+                        .map_err(|e| Error::Storage(e.to_string()))? =>
+                {
+                    let report = self.restore_finish(&plan)?;
+                    // Send our own news, the recovery member's entry and our
+                    // pointer, so the circle is whole again.
+                    self.sync_with(store)?;
+                    return Ok(report);
+                }
+                // Another device is restoring at this moment. Let it finish,
+                // read what it wrote, and ask again.
+                _ => {
+                    #[cfg(feature = "native")]
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    self.pull_everything(store)?;
+                }
+            }
+        }
+        Err(Error::BadEncoding(
+            "another device is restoring right now: wait a few minutes and try again",
+        ))
     }
 
     /// The last step of a restore, once the log has been read: the recovery
@@ -476,11 +659,9 @@ impl Profile {
             .state()
             .members
             .get(&rec_id)
-            .is_some_and(|m| m.recovery);
+            .is_some_and(|m| m.recovery && !m.is_removed());
         if !is_recovery {
-            return Err(Error::BadEncoding(
-                "the words belong to this circle's store but not to its recovery member",
-            ));
+            return Err(Error::BadEncoding(OLD_WORDS));
         }
         for role in [Role::Admin, Role::Writer] {
             let sealed = self
@@ -519,7 +700,7 @@ impl Profile {
         phrase: &str,
         store: &dyn BlindStore,
     ) -> Result<RestoreTest, Error> {
-        let started = std::time::Instant::now();
+        let started = now_ms();
         // A throwaway device that lives only in memory: nothing on disk to clean up.
         let outcome = (|| {
             let (seed, secret) = Profile::new_device_secrets();
@@ -552,7 +733,7 @@ impl Profile {
             restored_entries: got.len(),
             missing,
             extra,
-            seconds: started.elapsed().as_secs_f64(),
+            seconds: now_ms().saturating_sub(started) as f64 / 1000.0,
         };
         if result.equal {
             self.store.kv_set("restore_test", &now_ms().to_be_bytes())?;

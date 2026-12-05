@@ -810,3 +810,78 @@ fn a_control_head_that_is_not_a_control_entry_is_invalid() {
         Some(Status::Invalid("control head is not a control entry"))
     ));
 }
+
+#[test]
+fn g034_the_recovery_member_can_be_replaced_by_an_admin_and_the_old_one_is_closed_at_its_pin() {
+    let mut f = fixture();
+    let mut old = Dev::new(2); // the fixture's recovery member (same seed)
+    assert_eq!(old.id(), f.recovery.id());
+    let newer = Dev::new(40);
+    let c = Control::RecoveryReplace {
+        device: newer.id(),
+        agreement: newer.agreement,
+        pin: 0,
+    };
+    let replace = f.ctl(c);
+    // What the old words sign after the pin never counts, even with a flattering head.
+    let late = old.control(
+        f.circle,
+        &Control::StoreConfig { sealed: vec![1] },
+        0,
+        Some(f.head),
+    );
+    let mut c = f.replica();
+    feed(&mut c, &[&f.genesis, &replace]);
+    assert_eq!(c.status(&replace.id), Some(Status::Valid));
+    let st = c.state();
+    assert!(st.members[&newer.id()].recovery && !st.members[&newer.id()].is_removed());
+    assert!(st.members[&old.id()].is_removed());
+    assert_eq!(
+        st.active_admins(),
+        1,
+        "the owner is still the only admin that counts"
+    );
+    assert_never_counts(&mut c, &late);
+    // A second replacement closes the first replacement in turn.
+    let third = Dev::new(41);
+    let again = f.ctl(Control::RecoveryReplace {
+        device: third.id(),
+        agreement: third.agreement,
+        pin: 0,
+    });
+    feed(&mut c, &[&again]);
+    assert_eq!(c.status(&again.id), Some(Status::Valid));
+    assert!(c.state().members[&newer.id()].is_removed());
+    assert!(c.state().members[&third.id()].recovery);
+}
+
+#[test]
+fn g034_a_writer_cannot_replace_the_recovery_member_and_nobody_can_reuse_a_member() {
+    let mut fm = farm();
+    let newer = Dev::new(42);
+    let rogue = fm.lost.control(
+        fm.f.circle,
+        &Control::RecoveryReplace {
+            device: newer.id(),
+            agreement: newer.agreement,
+            pin: 0,
+        },
+        0,
+        Some(fm.add_lost.id),
+    );
+    let mut c = fm.f.replica();
+    feed(&mut c, &[&fm.f.genesis, &fm.add_lost, &fm.add_other]);
+    assert_never_counts(&mut c, &rogue);
+    assert!(!c.state().members.contains_key(&newer.id()));
+    // Naming a device that is already a member as the new recovery member is invalid.
+    let reuse = fm.f.ctl(Control::RecoveryReplace {
+        device: fm.other.id(),
+        agreement: fm.other.agreement,
+        pin: 0,
+    });
+    feed(&mut c, &[&reuse]);
+    assert!(matches!(
+        c.status(&reuse.id),
+        Some(Status::Invalid("already a member"))
+    ));
+}

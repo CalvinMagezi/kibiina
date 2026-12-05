@@ -42,8 +42,18 @@ async function ready(d) {
 }
 
 const storeNames = () => {
+  // The store writes through temporary files that vanish while we look, so skip them and anything that is gone.
   const walk = (dir, base = "") =>
-    readdirSync(dir).flatMap((n) => (statSync(join(dir, n)).isDirectory() ? walk(join(dir, n), `${base}${n}/`) : [`${base}${n}`]));
+    readdirSync(dir)
+      .filter((n) => !n.startsWith(".tmp-"))
+      .flatMap((n) => {
+        try {
+          return statSync(join(dir, n)).isDirectory() ? walk(join(dir, n), `${base}${n}/`) : [`${base}${n}`];
+        } catch (e) {
+          if (e.code === "ENOENT") return [];
+          throw e;
+        }
+      });
   return walk(env.storeDir);
 };
 const chunkNames = () => storeNames().filter((n) => n.startsWith("blobs/"));

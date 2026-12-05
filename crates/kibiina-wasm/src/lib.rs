@@ -434,6 +434,61 @@ impl Engine {
         ))
     }
 
+    /// Restore step 3, after the log has been read: are these still the
+    /// circle's current recovery words? Fails in plain words if they were replaced.
+    #[wasm_bindgen(js_name = restoreCheck)]
+    pub fn restore_check(&self) -> Result<(), JsError> {
+        let plan = self
+            .plan
+            .as_ref()
+            .ok_or_else(|| err("call restoreBegin first"))?;
+        self.profile.restore_check(plan).map_err(err)
+    }
+
+    /// Restore step 3b: ask for a turn at the recovery member's log (G-030). Hand
+    /// over a fresh listing of the recovery directory and its `.claim` files.
+    /// Returns `[name, bytes]` to put with put-if-absent, or null to wait.
+    #[wasm_bindgen(js_name = restoreClaim)]
+    pub fn restore_claim(
+        &self,
+        names: Vec<String>,
+        file_names: Vec<String>,
+        files: Array,
+    ) -> Result<JsValue, JsError> {
+        let plan = self
+            .plan
+            .as_ref()
+            .ok_or_else(|| err("call restoreBegin first"))?;
+        let store = ListedStore::new();
+        for n in &names {
+            store.list_name(n);
+        }
+        for (n, f) in file_names.iter().zip(files.iter()) {
+            store.add_file(n, bytes_of(&f));
+        }
+        match self
+            .profile
+            .restore_claim(plan, &store, js_now())
+            .map_err(err)?
+        {
+            None => Ok(JsValue::NULL),
+            Some((name, body)) => {
+                let row = Array::new();
+                row.push(&name.into());
+                row.push(&Uint8Array::from(body.as_slice()));
+                Ok(row.into())
+            }
+        }
+    }
+
+    /// The recovery words were lost while devices survive: make new ones.
+    /// Returns the eight new words, shown once. Needs an admin device.
+    #[wasm_bindgen(js_name = replaceRecovery)]
+    pub fn replace_recovery(&mut self) -> Result<Array, JsError> {
+        let words = self.profile.replace_recovery().map_err(err)?;
+        Ok(words.iter().map(|w| JsValue::from_str(w)).collect())
+    }
+
     /// Prove the words rebuild the circle, from a listing and files that cover
     /// the whole store. Writes nothing. Returns JSON.
     #[wasm_bindgen(js_name = restoreTest)]

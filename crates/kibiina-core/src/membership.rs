@@ -21,6 +21,7 @@ pub const KIND_PIN: &str = "member.pin";
 pub const KIND_ROLE: &str = "role.change";
 pub const KIND_ROTATE: &str = "epoch.rotate";
 pub const KIND_STORE: &str = "store.config";
+pub const KIND_RECOVERY: &str = "recovery.replace";
 
 /// At most this many admins besides the recovery member (spec 02, v0 limit).
 pub const MAX_ADMINS: usize = 3;
@@ -75,6 +76,14 @@ pub enum Control {
     },
     StoreConfig {
         sealed: Vec<u8>,
+    },
+    /// Make new recovery words count and the old ones stop: the old recovery
+    /// member is closed with a pin and a new one takes its place (G-034).
+    RecoveryReplace {
+        device: DeviceId,
+        agreement: [u8; 32],
+        /// Last seq of the old recovery member the admin has seen.
+        pin: u64,
     },
 }
 
@@ -150,6 +159,7 @@ impl Control {
             Control::RoleChange { .. } => KIND_ROLE,
             Control::Rotate { .. } => KIND_ROTATE,
             Control::StoreConfig { .. } => KIND_STORE,
+            Control::RecoveryReplace { .. } => KIND_RECOVERY,
         }
     }
 
@@ -226,6 +236,13 @@ impl Control {
             }
             Control::StoreConfig { sealed } => {
                 e.array(1).bytes(sealed);
+            }
+            Control::RecoveryReplace {
+                device,
+                agreement,
+                pin,
+            } => {
+                e.array(3).bytes(&device.0).bytes(agreement).uint(*pin);
             }
         }
         e.finish()
@@ -324,6 +341,14 @@ impl Control {
                 want(&mut d, 1)?;
                 Control::StoreConfig {
                     sealed: d.bytes(MAX_SEALED * 8)?.to_vec(),
+                }
+            }
+            KIND_RECOVERY => {
+                want(&mut d, 3)?;
+                Control::RecoveryReplace {
+                    device: DeviceId(d.bytes_exact::<32>()?),
+                    agreement: d.bytes_exact::<32>()?,
+                    pin: d.uint()?,
                 }
             }
             _ => return Err(Error::BadEncoding("unknown control kind")),
@@ -692,5 +717,28 @@ fn apply(st: &mut ControlState, c: Control) -> Status {
             Status::Valid
         }
         Control::StoreConfig { .. } => Status::Valid,
+        Control::RecoveryReplace {
+            device,
+            agreement,
+            pin,
+        } => {
+            if st.members.contains_key(&device) {
+                return Status::Invalid("already a member");
+            }
+            let Some(old) = st
+                .members
+                .values_mut()
+                .find(|m| m.recovery && !m.is_removed())
+            else {
+                return Status::Invalid("there is no recovery member to replace");
+            };
+            // What the old words signed up to the pin still counts. Nothing after.
+            old.removed_pin = Some(pin);
+            st.members.insert(
+                device,
+                new_member(agreement, "recovery", true, Role::Admin, Vec::new()),
+            );
+            Status::Valid
+        }
     }
 }

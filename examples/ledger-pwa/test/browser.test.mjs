@@ -245,3 +245,62 @@ test("S48: replay time of a year of records on this machine, and slowed to a che
   assert.ok(slow.ms < 120000, "opening a year of records must not take minutes");
   await a.context.close();
 });
+
+test("G-030 in the browser: two blank devices restoring at the same moment take turns and nothing forks", async () => {
+  const a = await device("owner-race");
+  const words = await startCircle(a);
+  await addRecord(a, "ledger.sale", "before the loss", "1");
+  await syncNow(a);
+  const b = await device("phone-one");
+  const c = await device("phone-two");
+  const results = await Promise.all(
+    [b, c].map((d) => d.page.evaluate((w) => window.__kibiina.restore(w).then((r) => r.entries, (e) => `failed: ${e.message}`), words.join(" "))),
+  );
+  assert.ok(results.every((r) => typeof r === "number"), `both restored: ${results}`);
+  await syncNow(a);
+  assert.equal(await a.page.evaluate(() => window.__kibiina.forkCount()), 0, "no fork anywhere");
+  const members = await a.page.evaluate(() => window.__kibiina.members().filter((m) => m.role === "admin").length);
+  assert.ok(members >= 3, `the owner and both restored devices are admins: ${members}`);
+  for (const d of [b, c]) {
+    await d.page.evaluate(() => window.__kibiina.sync());
+    assert.equal(await d.page.evaluate(() => window.__kibiina.forkCount()), 0);
+    assert.ok((await rows(d.page)).some((r) => r.includes("before the loss")));
+  }
+  for (const d of [a, b, c]) await d.context.close();
+});
+
+test("G-034 in the browser: lost words are replaced, the old card is refused, the new one works", async () => {
+  const a = await device("owner-words");
+  const oldWords = await startCircle(a);
+  await addRecord(a, "ledger.sale", "kept through the change", "1");
+  await syncNow(a);
+  await openDetails(a.page);
+  await a.page.check("#newwords-ok");
+  await a.page.click("#newwords");
+  await a.page.waitForSelector(".words li");
+  const newWords = await a.page.locator(".words li").allInnerTexts();
+  assert.equal(newWords.length, 8);
+  assert.notDeepEqual(newWords, oldWords);
+  await a.page.check("#written");
+  await a.page.click("#done");
+  await a.page.waitForSelector("#add");
+  await syncNow(a);
+
+  const old = await device("old-card");
+  const refused = await old.page.evaluate((w) => window.__kibiina.restore(w).then(() => "restored", (e) => e.message), oldWords.join(" "));
+  assert.match(refused, /old recovery words/);
+  assert.equal(await old.page.evaluate(() => window.__kibiina.hasCircle), false, "nothing was taken from the store");
+
+  const fresh = await device("new-card");
+  await openDetails(fresh.page);
+  await fresh.page.fill("#words", newWords.join(" "));
+  await fresh.page.click("#restore");
+  await fresh.page.waitForSelector("#add", { timeout: 60000 });
+  assert.ok((await rows(fresh.page)).some((r) => r.includes("kept through the change")));
+  // Other devices stop first: a heartbeat landing between the owner's sync and the listing would be a difference of the moment, not of the words.
+  await fresh.context.close();
+  await old.context.close();
+  const test = await a.page.evaluate((w) => window.__kibiina.restoreTest(w).then((r) => r, (e) => e.message), newWords.join(" "));
+  assert.equal(test.equal, true, JSON.stringify(test));
+  await a.context.close();
+});

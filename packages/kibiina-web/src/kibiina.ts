@@ -476,11 +476,40 @@ export class Kibiina {
     this.engine.restoreAdopt(names, files.names, files.files);
     await this.commit();
     await this.sync(); // read the whole log
+    this.engine.restoreCheck(); // refuses a card that was replaced
+    // Take a turn at the recovery member's log. Two devices restoring at once
+    // would fork it, so each puts a numbered claim that only one can win (G-030).
+    let waited = 0;
+    for (;;) {
+      const names = await store.list(prefix);
+      const claims = await this.fetchAll(store, names.filter((n) => n.endsWith(".claim")));
+      const claim = this.engine.restoreClaim(names, claims.names, claims.files);
+      if (claim && (await store.putIfAbsent(claim[0], claim[1]))) break;
+      if (++waited > 150) {
+        throw new KibiinaError("Another device is restoring right now. Wait a few minutes and try again.", "other");
+      }
+      // Someone else has the turn. Let them finish, read what they wrote, ask again.
+      await new Promise((r) => setTimeout(r, 2000));
+      await this.sync();
+    }
     const r = JSON.parse(this.engine.restoreFinish()) as { entries: number; newestMs: number | null };
     await this.commit();
     await this.sync(); // send our own add
     this.emit();
     return r;
+  }
+
+  /**
+   * The words were lost but devices survive: make new ones. The old words stop
+   * working, the key changes, and the new words are returned to show once.
+   */
+  async replaceRecovery(): Promise<{ words: string[] }> {
+    this.needWriter();
+    const words = this.engine.replaceRecovery();
+    await this.commit();
+    this.emit();
+    if (this.opts.store) await this.sync().catch(() => undefined);
+    return { words };
   }
 
   /** Prove the words rebuild the circle, writing nothing to the shared place. */

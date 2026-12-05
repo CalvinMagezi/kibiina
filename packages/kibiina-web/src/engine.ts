@@ -29,6 +29,9 @@ export interface RawEngine {
   importBundle(bytes: Uint8Array): string;
   restoreBegin(words: string): string;
   restoreAdopt(names: string[], fileNames: string[], files: Uint8Array[]): void;
+  restoreCheck(): void;
+  restoreClaim(names: string[], fileNames: string[], files: Uint8Array[]): [string, Uint8Array] | null;
+  replaceRecovery(): string[];
   restoreFinish(): string;
   restoreTest(words: string, names: string[], fileNames: string[], files: Uint8Array[]): string;
   blobSeal(bytes: Uint8Array): [string, [string, Uint8Array][]];

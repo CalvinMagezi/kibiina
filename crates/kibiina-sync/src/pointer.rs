@@ -42,11 +42,18 @@ fn seal(
     boxes.seal_to(recipient, &e.finish(), entropy)
 }
 
-fn open(
-    boxes: &dyn KeyAgreement,
-    secret: &[u8; 32],
-    bytes: &[u8],
-) -> Result<(CircleId, Keys), Error> {
+/// What a pointer file says once opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pointer {
+    /// The circle and every epoch key up to the file's epoch.
+    Circle(CircleId, Keys),
+    /// These recovery words were replaced. Written over the old words' directory
+    /// by whoever replaced them, so a restore with the old card says so at once,
+    /// before it has taken anything from the store.
+    Replaced,
+}
+
+fn open(boxes: &dyn KeyAgreement, secret: &[u8; 32], bytes: &[u8]) -> Result<Pointer, Error> {
     let plain = boxes.open_sealed(secret, bytes).ok_or(Error::OpenFailed)?;
     let mut d = Dec::new(&plain);
     if d.array()? != 2 {
@@ -54,7 +61,11 @@ fn open(
     }
     let circle = CircleId(d.bytes_exact::<32>()?);
     let n = d.array()?;
-    if n == 0 || n > 4096 {
+    if n == 0 {
+        d.end()?;
+        return Ok(Pointer::Replaced);
+    }
+    if n > 4096 {
         return Err(Error::BadEncoding("pointer key count"));
     }
     let mut keys = Keys::new();
@@ -66,7 +77,32 @@ fn open(
         keys.insert(Epoch(epoch), d.bytes_exact::<32>()?);
     }
     d.end()?;
-    Ok((circle, keys))
+    Ok(Pointer::Circle(circle, keys))
+}
+
+/// The name that sorts after every real pointer, so a restore meets it first.
+pub fn tombstone_name(tag: &str) -> String {
+    format!("{tag}/ffffffff.ptr")
+}
+
+/// Mark old recovery words as replaced, in the directory they would look in.
+/// Sealed to the old public key like any pointer, so only the old words can
+/// read it, and it holds no key. Returns whether a file was written.
+pub fn publish_tombstone(
+    store: &dyn BlindStore,
+    hasher: &dyn Hasher,
+    boxes: &dyn KeyAgreement,
+    old_recovery_public: &[u8; 32],
+    circle: &CircleId,
+    entropy: &dyn Entropy,
+) -> Result<bool, StoreError> {
+    let mut e = Enc::new();
+    e.array(2).bytes(&circle.0).array(0);
+    let name = tombstone_name(&recovery_tag(hasher, old_recovery_public));
+    store.put_if_absent(
+        &name,
+        &boxes.seal_to(old_recovery_public, &e.finish(), entropy),
+    )
 }
 
 /// Write the pointer for the newest epoch we hold, unless it is already there.
@@ -99,7 +135,7 @@ pub fn find_pointer(
     boxes: &dyn KeyAgreement,
     secret: &[u8; 32],
     public: &[u8; 32],
-) -> Result<Option<(CircleId, Keys)>, StoreError> {
+) -> Result<Option<Pointer>, StoreError> {
     let tag = recovery_tag(hasher, public);
     let mut names = store.list(&format!("{tag}/"))?;
     names.sort();

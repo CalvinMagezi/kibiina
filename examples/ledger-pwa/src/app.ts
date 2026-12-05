@@ -156,6 +156,10 @@ function mountLedger(): void {
       <label for="rq">Their code</label><textarea id="rq" placeholder="kib1-req-..."></textarea>
       <label for="role">What they may do</label><select id="role"><option value="writer">Add and read records</option><option value="contributor">Add old records only</option><option value="reader">Read only</option></select>
       <button id="invite" type="button">Make an invite</button><div class="code" id="invout" hidden></div>
+      <h2>The recovery card was lost</h2>
+      <p>If every device still works, make new words. The old card stops working and the key changes.</p>
+      <label class="check"><input type="checkbox" id="newwords-ok"> I will write the new words down and destroy the old card</label>
+      <button id="newwords" type="button" class="quiet">Make new words</button>
       <h2>A device was lost</h2>
       <label for="gone">Which one</label><select id="gone"></select>
       <button id="remove" type="button" class="quiet">Take it out</button></details>`;
@@ -194,6 +198,14 @@ function mountLedger(): void {
     out.hidden = false;
     out.textContent = code;
     if (k["opts"].store) await k.sync();
+  });
+  $("newwords").onclick = () => run(async () => {
+    if (!($("newwords-ok") as HTMLInputElement).checked) {
+      notice("Tick the box first: the new words are shown once.", true);
+      return;
+    }
+    const { words } = await k.replaceRecovery();
+    showWords = words;
   });
   $("remove").onclick = () => run(async () => {
     const v = ($("gone") as HTMLSelectElement).value;

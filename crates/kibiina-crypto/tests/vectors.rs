@@ -610,6 +610,11 @@ fn membership_vectors() -> Vec<(String, String)> {
         Control::StoreConfig {
             sealed: vec![1, 2, 3],
         },
+        Control::RecoveryReplace {
+            device: d(8),
+            agreement: [9; 32],
+            pin: 4,
+        },
     ];
     let sealed_by_dev = |v: &Vec<(DeviceId, Vec<u8>)>| {
         J::A(
@@ -709,6 +714,16 @@ fn membership_vectors() -> Vec<(String, String)> {
                 Control::StoreConfig { sealed } => {
                     J::O(vec![("kind", s(c.kind())), ("sealed_hex", hx(sealed))])
                 }
+                Control::RecoveryReplace {
+                    device,
+                    agreement,
+                    pin,
+                } => J::O(vec![
+                    ("kind", s(c.kind())),
+                    ("device_hex", hx(&device.0)),
+                    ("agreement_hex", hx(agreement)),
+                    ("pin", J::N(*pin)),
+                ]),
             })
             .collect(),
     );

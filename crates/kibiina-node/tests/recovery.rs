@@ -9,7 +9,7 @@ use kibiina_backup::Level;
 use kibiina_core::role::Role;
 use kibiina_node::Profile;
 use kibiina_node::checkpoint::{Checkpoint, verify};
-use kibiina_sync::DirBlindStore;
+use kibiina_sync::{BlindStore, DirBlindStore};
 
 static N: AtomicU32 = AtomicU32::new(0);
 const DAY: u64 = 86_400_000;
@@ -485,4 +485,173 @@ fn only_the_device_that_made_a_checkpoint_can_prove_it() {
     let mut w = world("checkpoint2");
     let cp = w.owner.checkpoint().unwrap();
     assert!(w.manager.proof(&cp).is_err());
+}
+
+fn now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+#[test]
+fn g030_two_blank_devices_restoring_at_once_take_turns_and_never_fork_the_recovery_member() {
+    let mut w = world("g030");
+    let store = DirBlindStore::new(w.folder.clone());
+    let mut a = Profile::open(&w.t.path("blank-a"), "new laptop").unwrap();
+    let mut b = Profile::open(&w.t.path("blank-b"), "new phone").unwrap();
+    let pa = a.restore_plan(&w.words).unwrap();
+    let pb = b.restore_plan(&w.words).unwrap();
+    for (p, plan) in [(&mut a, &pa), (&mut b, &pb)] {
+        p.restore_adopt(plan, &store).unwrap();
+        p.restore_read(plan, &store).unwrap();
+    }
+    // Both ask for a turn before either has taken it: the same seq, the same name.
+    let ca = a
+        .restore_claim(&pa, &store, now())
+        .unwrap()
+        .expect("a turn is free");
+    let cb = b
+        .restore_claim(&pb, &store, now())
+        .unwrap()
+        .expect("a turn looks free to b too");
+    assert_eq!(ca.0, cb.0);
+    // The store lets only one win.
+    assert!(store.put_if_absent(&ca.0, &ca.1).unwrap(), "a wins");
+    assert!(
+        !store.put_if_absent(&cb.0, &cb.1).unwrap(),
+        "b loses and must not write"
+    );
+    // From now on b is told to wait, not to write.
+    assert!(b.restore_claim(&pb, &store, now()).unwrap().is_none());
+    a.restore_finish(&pa).unwrap();
+    a.sync_with(&store).unwrap();
+    // b reads what a wrote, then takes the next turn.
+    b.restore_read(&pb, &store).unwrap();
+    let cb2 = b
+        .restore_claim(&pb, &store, now())
+        .unwrap()
+        .expect("the next turn is free");
+    assert_ne!(cb2.0, ca.0);
+    assert!(store.put_if_absent(&cb2.0, &cb2.1).unwrap());
+    b.restore_finish(&pb).unwrap();
+    b.sync_with(&store).unwrap();
+    // Everyone agrees: no fork, both devices are members, the recovery log has two entries.
+    w.owner.sync().unwrap();
+    a.sync_with(&store).unwrap();
+    for p in [&w.owner, &a, &b] {
+        assert_eq!(p.fork_count().unwrap(), 0);
+    }
+    let members = w.owner.members().unwrap();
+    for p in [&a, &b] {
+        assert!(
+            members
+                .iter()
+                .any(|(d, _, role)| *d == p.device_id() && role == "admin")
+        );
+    }
+    assert_eq!(w.owner.state_hash().unwrap(), b.state_hash().unwrap());
+}
+
+#[test]
+fn g030_a_turn_taken_and_abandoned_is_given_up_after_a_while() {
+    let w = world("g030b");
+    let store = DirBlindStore::new(w.folder.clone());
+    let mut a = Profile::open(&w.t.path("blank-a"), "new laptop").unwrap();
+    let mut b = Profile::open(&w.t.path("blank-b"), "new phone").unwrap();
+    let pa = a.restore_plan(&w.words).unwrap();
+    let pb = b.restore_plan(&w.words).unwrap();
+    for (p, plan) in [(&mut a, &pa), (&mut b, &pb)] {
+        p.restore_adopt(plan, &store).unwrap();
+        p.restore_read(plan, &store).unwrap();
+    }
+    let ca = a.restore_claim(&pa, &store, now()).unwrap().unwrap();
+    assert!(store.put_if_absent(&ca.0, &ca.1).unwrap());
+    // a's battery dies. b waits while the claim is fresh, and takes over when it is not.
+    assert!(b.restore_claim(&pb, &store, now()).unwrap().is_none());
+    b.set_claim_stale_ms_for_tests(1000);
+    let later = now() + 5000;
+    let cb = b
+        .restore_claim(&pb, &store, later)
+        .unwrap()
+        .expect("the old claim is abandoned");
+    assert!(cb.0.ends_with("-0001.claim"), "{}", cb.0);
+    assert!(store.put_if_absent(&cb.0, &cb.1).unwrap());
+    b.restore_finish(&pb).unwrap();
+}
+
+#[test]
+fn g034_lost_words_are_replaced_while_devices_survive_and_the_old_card_stops_working() {
+    let mut w = world("g034");
+    let old = w.words.clone();
+    let new_words = w.owner.replace_recovery().unwrap();
+    assert_eq!(new_words.len(), 8);
+    let new = new_words.join(" ");
+    assert_ne!(new, old);
+    // The new key reaches everyone, and the store learns about the new card.
+    w.owner.sync().unwrap();
+    w.manager.sync().unwrap();
+    w.manager
+        .add("farm.note", "written after the replacement")
+        .unwrap();
+    w.manager.sync().unwrap();
+    w.owner.sync().unwrap();
+    assert!(texts(&w.owner).contains(&"written after the replacement".to_string()));
+    let roles: Vec<String> = w
+        .owner
+        .members()
+        .unwrap()
+        .into_iter()
+        .map(|(_, _, r)| r)
+        .collect();
+    assert_eq!(
+        roles.iter().filter(|r| *r == "recovery").count(),
+        1,
+        "one recovery member counts"
+    );
+    assert_eq!(
+        roles.iter().filter(|r| *r == "removed").count(),
+        1,
+        "the old one is closed"
+    );
+
+    // The old card is refused at once, before it takes anything from the store.
+    let mut blank = Profile::open(&w.t.path("blank-old"), "new laptop").unwrap();
+    let e = blank
+        .restore_from_folder(&old, &w.folder)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("old recovery words"), "{e}");
+    assert!(blank.circle().is_none(), "no partial state");
+    // The new card brings everything back, including what was written after.
+    let mut blank = Profile::open(&w.t.path("blank-new"), "new laptop").unwrap();
+    blank.restore_from_folder(&new, &w.folder).unwrap();
+    assert!(texts(&blank).contains(&"written after the replacement".to_string()));
+    // The restore test passes with the new words and says no to the old ones.
+    let store = DirBlindStore::new(w.folder.clone());
+    w.owner.sync().unwrap(); // the restored device added itself: take that in first
+    assert!(w.owner.restore_test(&new, &store).unwrap().equal);
+    assert!(w.owner.restore_test(&old, &store).is_err());
+    // A second replacement works the same way.
+    let third = w.owner.replace_recovery().unwrap().join(" ");
+    w.owner.sync().unwrap();
+    assert!(w.owner.restore_test(&third, &store).unwrap().equal);
+    assert!(w.owner.restore_test(&new, &store).is_err());
+}
+
+#[test]
+fn g034_only_an_admin_can_replace_the_words() {
+    let mut w = world("g034b");
+    // The manager's iPad is a writer: its attempt is written but never counts.
+    let e = w.manager.replace_recovery().unwrap_err().to_string();
+    assert!(!e.is_empty());
+    let roles: Vec<String> = w
+        .manager
+        .members()
+        .unwrap()
+        .into_iter()
+        .map(|(_, _, r)| r)
+        .collect();
+    assert_eq!(roles.iter().filter(|r| *r == "recovery").count(), 1);
+    assert!(!roles.iter().any(|r| r == "removed"));
 }

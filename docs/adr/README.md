@@ -22,5 +22,6 @@ says it supersedes the old one.
 | 0014 | Recovery by eight words, a pointer in the store, a test that writes nothing | accepted |
 | 0015 | The browser build: WebAssembly in memory, JavaScript for storage and network | accepted |
 | 0016 | Photos of records: sealed on the device first, sent in the background | accepted |
+| 0017 | Restore takes a numbered turn, and lost words can be replaced | accepted |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

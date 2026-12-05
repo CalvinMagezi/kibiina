@@ -35,11 +35,27 @@ Option A (default):
 1. The person enters the words and names where the circle's blind store is (the **locator** from the recovery card).
 2. The device derives the recovery keys. The lookup tag is the first 16 bytes, in hex, of `H("circle/v0/recovery-locate", recovery_agreement_public)`. It lists `<tag>/` in the store and opens the newest `<epoch as 8 hex>.ptr` that opens. The pointer is a sealed box to the recovery member's public agreement key holding the circle id and every epoch key up to that epoch. Any device that learns a new epoch key writes the matching pointer, so the pointer is kept current without the words. Files that do not open are skipped.
 3. The device generates a **new** device key. It never reuses an old one.
-4. The recovery member signs a `member.add` for the new device (admin if the circle has room for another admin, otherwise writer) and uploads it. Other replicas accept it because the recovery member is an admin. The recovery member's own log grows by that entry. Two blank devices restoring at once would fork it (G-030).
-5. It syncs every segment and rebuilds its state.
-6. An existing admin SHOULD later remove the devices that were lost, with a pin.
+4. The device takes a turn first. The recovery member signs one `member.add` per restoring device, so its log grows by one entry each time, and two devices signing at the same seq would fork it. So each device asks the store for a numbered **claim**: it puts `<tag>/claim-<next seq as 8 hex>-<attempt as 4 hex>.claim` with put-if-absent, holding the time in milliseconds and 8 random bytes. Only one device wins the name. The others read the log again until the winner's entry appears, and then take the next number. A claim older than 15 minutes with no entry behind it is abandoned, and the next device tries attempt + 1.
+5. The recovery member signs a `member.add` for the new device (admin if the circle has room for another admin, otherwise writer) and uploads it. Other replicas accept it because the recovery member is an admin.
+6. It syncs every segment and rebuilds its state.
+7. An existing admin SHOULD later remove the devices that were lost, with a pin.
 
 Option B (considered, not default): require one surviving admin to approve the new device. Safer against stolen words, but fails when no admin survives. Q2 decides whether to offer it as a setting.
+
+## When the words are lost
+
+If every device is lost and the words with them, nothing can be done. If the
+words are lost but a device that is an admin still works, make new ones at once:
+
+1. The admin makes new words, so a new recovery member, and writes `recovery.replace` (02). The old recovery member is closed at its pin.
+2. The admin changes the epoch key and seals it to everyone who is left, the new recovery member included.
+3. The next sync writes the new pointer, and a **tombstone** `<old tag>/ffffffff.ptr` sealed to the old recovery key and holding no key. A restore with the old card finds it first and says so, before taking anything from the store.
+4. The old card is refused everywhere: by the tombstone, and by every replica's reading of the log, since the old member's entries above the pin never count.
+
+This protects what is written after the change. It does not take back what
+the old words could already read. If the words were **stolen** rather than lost,
+and the thief can read the store, everything up to the key change is exposed.
+Say so plainly to the person making new words.
 
 ## The recovery card
 

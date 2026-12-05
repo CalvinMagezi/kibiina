@@ -130,6 +130,8 @@ pub struct Profile {
     pub(crate) folder: Option<PathBuf>,
     /// Argon2 settings for the recovery phrase. Production unless a test says otherwise.
     pub(crate) argon: kibiina_crypto::recovery::Argon,
+    /// How old a restore claim must be to count as abandoned.
+    pub(crate) claim_stale_ms: u64,
 }
 
 impl Profile {
@@ -180,6 +182,7 @@ impl Profile {
             keys: Keys::new(),
             folder: None,
             argon: kibiina_crypto::recovery::PRODUCTION,
+            claim_stale_ms: 15 * 60 * 1000,
         };
         p.load()?;
         Ok(p)
@@ -231,6 +234,11 @@ impl Profile {
         }
         self.circle = Some(c);
         Ok(())
+    }
+
+    /// How old a restore claim must be to count as abandoned. A setting for tests.
+    pub fn set_claim_stale_ms_for_tests(&mut self, ms: u64) {
+        self.claim_stale_ms = ms;
     }
 
     /// Make the database file complete on its own, as before copying it.
@@ -576,10 +584,10 @@ impl Profile {
             .members
             .iter()
             .map(|(d, m)| {
-                let role = if m.recovery {
-                    "recovery".to_string()
-                } else if m.is_removed() {
+                let role = if m.is_removed() {
                     "removed".to_string()
+                } else if m.recovery {
+                    "recovery".to_string()
                 } else {
                     m.current_role().as_str().to_string()
                 };

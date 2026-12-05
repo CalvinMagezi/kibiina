@@ -34,6 +34,7 @@ fingerprint, not only the label, must be shown to the person who approves (G-023
 | `member.pin` | device id, a higher pin, with a reason. Raises the newest pin of that device: its removal pin, or the floor of its newest role | admin |
 | `role.change` | device id, new role, allowed kinds, `pin`: last seq of that device the admin has seen | admin |
 | `epoch.rotate` | new epoch number, new key sealed to every remaining member | admin |
+| `recovery.replace` | new recovery device id, its agreement key, `pin`: last seq of the old recovery member the admin has seen | admin |
 | `store.config` | blind store settings sealed under the epoch key (credentials are circle data, never repo data) | admin |
 
 Control entries are ordinary entries of class `control`. They are encrypted
@@ -91,8 +92,9 @@ the deterministic order of 03 (clock, author, seq). Two rules settle conflicts:
 
 1. A removal beats an add or a role change of the same device when neither entry's `control_head` includes the other.
 2. A removal or demotion that would leave no admin other than the recovery member is invalid on every replica (S20). The replica treats it as invalid, not as an error to surface.
-3. Removal is permanent. A removed device is not added back. A new device key is the way back, and it is a new member.
-4. The recovery member cannot be removed or demoted.
+3. A `recovery.replace` closes the current recovery member at its pin and makes the named device the new one, with the admin role and the `recovery` flag. The new device must not already be a member. What the old member signed up to its pin counts, nothing after. There is always exactly one current recovery member.
+4. Removal is permanent. A removed device is not added back. A new device key is the way back, and it is a new member.
+5. The recovery member cannot be removed or demoted. It can only be replaced.
 
 v0 limit: at most three non-recovery admins per circle, the owner included. Larger
 groups need a better rule and a new ADR.

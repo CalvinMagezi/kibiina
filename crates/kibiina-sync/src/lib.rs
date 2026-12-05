@@ -15,7 +15,9 @@ pub mod segment;
 
 pub use blind::{BlindStore, DirBlindStore, MemBlindStore, StoreError, validate_name};
 pub use folder::{Keys, SyncReport, ingest_batch, pull, push};
-pub use pointer::{find_pointer, pointer_name, publish_pointer, recovery_tag};
+pub use pointer::{
+    Pointer, find_pointer, pointer_name, publish_pointer, publish_tombstone, recovery_tag,
+};
 pub use segment::{
     Segment, SegmentName, author_tag, circle_tag, decode_segment, encode_segment, parse_segment,
 };
