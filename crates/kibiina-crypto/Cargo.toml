@@ -21,6 +21,13 @@ hkdf = { version = "=0.12.4", default-features = false }
 hmac = { version = "=0.12.1", default-features = false }
 subtle = { version = "=2.6.1", default-features = false }
 kibiina-backup = { path = "../kibiina-backup" }
+# The hub road's secure channel (ADR-0023). Off in the browser build.
+snow = { version = "=0.10.3", default-features = false, features = ["std", "default-resolver", "use-chacha20poly1305", "use-sha2", "use-curve25519", "use-getrandom"], optional = true }
+
+[features]
+default = []
+# Noise IKpsk0 channel for the hub road: `kibiina_crypto::channel`.
+channel = ["dep:snow"]
 
 # In a browser the operating system's random source is the Web Crypto API.
 [target.'cfg(target_arch = "wasm32")'.dependencies]

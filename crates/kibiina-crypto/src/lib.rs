@@ -9,6 +9,8 @@
 //! * Signatures: Ed25519, checked with the strict verifier.
 //! * Sealing: XChaCha20-Poly1305 with a 24-byte nonce.
 
+#[cfg(feature = "channel")]
+pub mod channel;
 pub mod mac;
 pub mod recovery;
 

@@ -14,4 +14,4 @@ pub mod listed;
 pub mod profile;
 pub mod recover;
 
-pub use profile::{Created, Profile, Row, set_clock};
+pub use profile::{Created, HubRoster, Profile, Row, set_clock};

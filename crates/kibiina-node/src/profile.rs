@@ -111,6 +111,14 @@ pub struct Created {
     pub words: Vec<String>,
 }
 
+/// The devices a hub should serve, from the circle log (`Profile::hub_roster`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubRoster {
+    pub version: u64,
+    /// `(agreement public key, is an admin)`.
+    pub devices: Vec<([u8; 32], bool)>,
+}
+
 /// One row of `list`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
@@ -592,6 +600,38 @@ impl Profile {
                 ),
             })
             .collect())
+    }
+
+    /// This device's agreement secret. The hub road uses it as the device's
+    /// key in the secure channel, so the key a hub sees is the key the circle
+    /// log lists for this device (ADR-0023). It stays on the device.
+    pub fn agreement_secret(&self) -> [u8; 32] {
+        self.device.secret
+    }
+
+    /// The public half, as recorded in the circle log.
+    pub fn agreement_public(&self) -> [u8; 32] {
+        self.device.agreement
+    }
+
+    /// Who a hub should talk to, worked out from the control log: every member
+    /// that has not been removed, with whether it is an admin. The recovery
+    /// member is included as an ordinary member, so a blank device holding the
+    /// eight words can still reach the hub to restore. The version is the number
+    /// of control entries held, which only grows, so a hub can tell a newer
+    /// roster from an old one without a clock.
+    pub fn hub_roster(&self) -> Result<HubRoster, Error> {
+        let state = self.need_circle()?.state();
+        let devices = state
+            .members
+            .values()
+            .filter(|m| !m.is_removed())
+            .map(|m| (m.agreement, !m.recovery && m.current_role() == Role::Admin))
+            .collect();
+        Ok(HubRoster {
+            version: state.status.len() as u64,
+            devices,
+        })
     }
 
     /// Members as `(device, label, role words)`.

@@ -27,5 +27,6 @@ says it supersedes the old one.
 | 0019 | Post-quantum: a suite id now, a hybrid key wrap, signed checkpoints that last | proposed |
 | 0020 | The explainer page may carry its own pictures and video | accepted, amends 0018 |
 | 0021 | The hub: a blind store over HTTP, in the command, with proofs and no TLS stack | proposed |
+| 0023 | The hub's secure road: an encrypted channel, and a key for each device that follows the circle | proposed, amends 0021 |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

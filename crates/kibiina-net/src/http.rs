@@ -71,7 +71,7 @@ pub trait Timed {
     fn set_read_limit(&self, d: Duration) -> io::Result<()>;
 }
 
-impl Timed for BufReader<std::net::TcpStream> {
+impl Timed for BufReader<crate::wire::Wire> {
     fn set_read_limit(&self, d: Duration) -> io::Result<()> {
         self.get_ref()
             .set_read_timeout(Some(d.max(Duration::from_millis(1))))

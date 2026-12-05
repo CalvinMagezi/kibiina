@@ -73,7 +73,7 @@ farmer's relative on a cheap phone, not for engineers.
 | `crates/kibiina-crypto` | The only crate with crypto dependencies (ADR-0006) |
 | `crates/kibiina-store` | The `Store` trait, an in-memory store and the SQLite store |
 | `crates/kibiina-sync` | Blind stores, sealed segments, the folder road (push and pull) |
-| `crates/kibiina-net` | The hub (a blind store served over HTTP, `docs/HUB.md`) and its client. `std` only, no TLS (ADR-0021) |
+| `crates/kibiina-net` | The hub (a blind store served over HTTP, `docs/HUB.md`) and its client. `std` plus the Noise channel of ADR-0023, no TLS (ADR-0021) |
 | `crates/kibiina-node` | What one device does: keys, profile, invites, bundles, sync. The CLI is a thin layer over it |
 | `crates/kibiina-testkit` | Shared test helpers with throwaway keys |
 | `crates/kibiina-backup` | The recovery phrase (word list, encoding) and the health rules |

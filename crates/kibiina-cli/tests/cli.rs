@@ -253,20 +253,24 @@ fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
             break;
         }
     }
-    assert!(link.starts_with("http://"), "{said}");
+    // The line is the secure road's: the hub's public key, a colon, the secret.
+    assert!(link.starts_with("khub://"), "{said}");
     assert!(said.contains("Only this device can reach it"), "{said}");
     let token = link
-        .trim_start_matches("http://")
+        .trim_start_matches("khub://")
         .split('@')
         .next()
         .unwrap()
+        .split_once(':')
+        .unwrap()
+        .1
         .to_string();
-    assert!(token.len() >= 32 && !said.contains("0.0.0.0"), "{said}");
+    assert!(token.len() == 64 && !said.contains("0.0.0.0"), "{said}");
     // The key is in a file only its owner can read.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(base.join("hubhome/hub.token"))
+        let mode = std::fs::metadata(base.join("hubhome/hub.channel"))
             .unwrap()
             .permissions()
             .mode();
@@ -331,13 +335,8 @@ fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
         b"herd list"
     );
 
-    // A stranger with the wrong key is refused in plain words.
-    let wrong = link.replace(&token, "0000000000000000000000000000000000000000");
-    let (code, out, _) = kibiina(&["link", &wrong, "--home", &p("stranger")]);
-    assert_eq!(code, Some(0));
-    assert!(out.contains("did not accept this device's token"), "{out}");
-
-    // The words restore a blank device from the hub alone, and the restore test passes.
+    // The words restore a blank device from the hub alone, through the
+    // recovery member's key (a blank device is not on the hub's list), and the restore test passes.
     let phrase = words.join(" ");
     let (code, out, err) = kibiina_in(&["restore-test", "--home", &home_a], &phrase);
     assert_eq!(code, Some(0), "{out} {err}");
@@ -347,6 +346,19 @@ fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
     assert!(out.contains("Got it back"), "{out}");
     let (_, list, _) = kibiina(&["list", "--home", &blank]);
     assert!(list.contains("bought feed"), "{list}");
+
+    // Strangers last: a few wrong hellos shut their address out for a minute,
+    // and every device here is on 127.0.0.1.
+    // A stranger with the wrong secret gets no answer, and is told in plain
+    // words that the link or the list is wrong. The link itself is saved.
+    let wrong = link.replace(&token, &"00".repeat(32));
+    let (code, out, _) = kibiina(&["link", &wrong, "--home", &p("stranger")]);
+    assert_eq!(code, Some(0));
+    assert!(out.contains("secure hello"), "{out}");
+    // The right line from a device the circle does not list gets the same.
+    let (code, out, _) = kibiina(&["link", &link, "--home", &p("stranger2")]);
+    assert_eq!(code, Some(0));
+    assert!(out.contains("secure hello"), "{out}");
 
     drop(hub);
     // With the hub gone, a sync says so and does not lose anything.
