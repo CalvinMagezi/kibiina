@@ -11,6 +11,8 @@
 #   --label TEXT     a plain name for the device (no people, no places)
 #   --records N      records for the first pass (default 200)
 #   --big N          records for the longer pass (default 500, 0 or --quick skips it)
+#   --build TEXT     the commit or tag this command was built from (or set KIBIINA_BUILD).
+#                    Every build says 0.0.0, so this is how builds are told apart
 #   --out DIR        where the results file goes (default lab-results/ in the clone)
 #
 # What it does, in order, with the time each part takes:
@@ -31,14 +33,16 @@ records=200
 big=500
 label=""
 out=""
+build="${KIBIINA_BUILD:-}"
 while [ $# -gt 0 ]; do
   case "$1" in
     --label) [ $# -ge 2 ] || { echo "lab-run: --label needs a name" >&2; exit 64; }; label="$2"; shift 2 ;;
     --records) [ $# -ge 2 ] || { echo "lab-run: --records needs a number" >&2; exit 64; }; records="$2"; shift 2 ;;
     --big) [ $# -ge 2 ] || { echo "lab-run: --big needs a number" >&2; exit 64; }; big="$2"; shift 2 ;;
     --quick) big=0; shift ;;
+    --build) [ $# -ge 2 ] || { echo "lab-run: --build needs the commit or tag" >&2; exit 64; }; build="$2"; shift 2 ;;
     --out) [ $# -ge 2 ] || { echo "lab-run: --out needs a folder" >&2; exit 64; }; out="$2"; shift 2 ;;
-    -h | --help) sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "lab-run: unknown option $1 (try --help)" >&2; exit 64 ;;
   esac
 done
@@ -184,6 +188,18 @@ say
 version="$("$bin" --version 2>&1 | head -n 1)"
 bin_sha="$(sha_of "$bin")"
 bin_size="$(wc -c < "$bin" | tr -d ' ')"
+# Which code is this? A source build from the bootstrap script or a clone knows its commit.
+if [ -z "$build" ]; then
+  for d in "${KIBIINA_SRC:-${XDG_DATA_HOME:-$HOME/.local/share}/kibiina/src}" "$root"; do
+    if [ -d "$d/.git" ] && command -v git >/dev/null 2>&1; then
+      build="$(git -C "$d" rev-parse --short=12 HEAD 2>/dev/null)"
+      [ -n "$build" ] && { build="$build (git checkout; say so with --build if the command was built elsewhere)"; break; }
+    fi
+  done
+fi
+[ -n "$build" ] || build="not said: pass --build <commit or tag>"
+doctor_out=""
+case " $(printf '%s' "$("$bin" help 2>&1)") " in *" doctor "*) doctor_out="$("$bin" doctor --home "$work/doctor-home" 2>&1)" ;; esac
 s="$(now_ms)"; i=0
 while [ "$i" -lt 5 ]; do i=$((i + 1)); "$bin" --version >/dev/null 2>&1; done
 e="$(now_ms)"; startup_ms=$(((e - s) / 5))
@@ -267,16 +283,26 @@ put ""
 put "| What | Value |"
 put "|------|-------|"
 put "| version | $version |"
-put "| sha256 | $bin_sha |"
+put "| built from | $build |"
+put "| sha256 of this file | $bin_sha |"
 put "| size | $bin_size bytes |"
 put "| start-up (mean of 5 runs of --version) | $startup_ms ms |"
 put "| commands | $cmds |"
 put "| has hub, link | $(has hub), $(has link) |"
 put "| has check (trusted open), verify | $(has check), $(has verify) |"
 put ""
-put "The sha256 is how two builds are told apart: every build says 0.0.0 (G-171)."
-put "All three devices must show the same one, or the cross-device steps prove nothing."
+put "Every build says 0.0.0 (G-191), so \"built from\" is how builds are told apart."
+put "All three devices must show the same commit or tag, or the cross-device steps prove"
+put "nothing. The sha256 differs between chips and is only for checking one file."
 put ""
+if [ -n "$doctor_out" ]; then
+  put "## kibiina doctor (on an empty home, so the circle line is expected)"
+  put ""
+  put "~~~text"
+  printf '%s\n' "$doctor_out" >> "$body"
+  put "~~~"
+  put ""
+fi
 put "## Parts"
 put ""
 put "~~~text"

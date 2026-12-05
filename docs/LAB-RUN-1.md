@@ -22,50 +22,91 @@ words. Put nothing real in them (`SECURITY.md`).
 
 ## What is on main, and what is not
 
-The commands depend on which pull requests have landed when the release is tagged.
-`lab-run.sh` prints which of these the build has, so the results say it.
-At the time of writing:
+The commands depend on which pull requests have landed in the build you test.
+`lab-run.sh` prints which of these the build has, so the results say it. At the
+time of writing (check the Pull requests tab, it moves fast):
 
 | Pull request | What it adds | Commands it brings |
 |--------------|--------------|--------------------|
-| 8 (merged) | folder keeper, hub loop, `docs/LAB.md` plan | `keep`, `fetch`, `sync --every` |
-| 10 (merged) | install road: release workflow, `install.sh`, device check | `kibiina-device-check` |
-| 20 (open) | the hub: HTTP blind store, `link` | `hub`, `link` |
-| 19 (merged) | a suite id on every key and sealed box (format version 1) | none (format) |
-| 21 (merged) | suite 2, X-Wing hybrid sealed box. New circles use it | `request --out`, `invite @file` |
-| 24 (open) | post-quantum second signature on checkpoints | none (format) |
+| 8, 10 (merged) | folder keeper, hub loop, install road, device check | `keep`, `fetch`, `sync --every`, `kibiina-device-check` |
+| 19, 21 (merged) | a suite id on every key and box, then suite 2 (X-Wing hybrid). New circles use it | `request --out`, `invite @file` |
+| 24 (merged) | post-quantum second signature on checkpoints | none |
+| 30 (merged) | setup and doctor, codes as files, `bootstrap.sh` | `setup`, `doctor` |
+| 39 (merged) | signed releases, the installer checks the signature | `install.sh --sums --sig` |
+| 20, 38 (open) | the hub, and its secure road with a key per device | `hub`, `link` |
 | 27 (open) | trusted snapshot for fast open | `check` |
-| 29 (open) | Android guide `docs/ANDROID.md`, installer message for 32-bit | none |
+| 29 (open) | Android guide `docs/ANDROID.md` | none |
 
-Rule: **all three devices must run the same build.** Every build says
-`0.0.0`, so the results file records the command's sha256 (G-171). If the
-three differ, stop and fix that first. A circle made by one build may not open on
+Rule: **all three devices must run the same commit or tag.** Every build says
+`0.0.0` (G-191), so the results record where the build came from. If the
+three differ, stop and fix that first: a circle made by one build may not open on
 a build with a different format, and pull requests 19 and 21 have just changed it.
 
 ## Morning checklist
 
-About 90 minutes with a coffee. Devices can run in parallel from step 3.
-Replace `<owner>/<repo>` with this repository.
+About 90 minutes with a coffee, or 2 hours if the phone builds from source.
+Devices can run in parallel from step 3. Replace `<owner>/<repo>` with this
+repository.
 
-### 1. The one step only the maintainer does: tag the release
+### 1. Choose the road, and the commit
 
-Merge what you want in the build first (the table above). A tag makes a
-**draft** release with four files. Nothing here pushes a tag.
+Merge this kit and any pull request you want in the build first. Then pick one.
+
+**Road A, from source at one commit. Needs no tag and no key. Use this for run 1.**
+It builds the same code on all three devices, and the build is the install test.
+Find the commit once, then use that same commit on every device:
+
+```sh
+git ls-remote https://github.com/<owner>/<repo> refs/heads/main     # the first column
+```
+
+**Road B, from release files. The one step only the maintainer does.** It also tests the
+release files, and gives the Intel Mac file its first run, but the workflow
+refuses a tag until the release key exists (`docs/RELEASING.md`, step 0: two
+commands and a pull request that commits the public half). Nothing here pushes a tag.
 
 ```sh
 git checkout main && git pull
 git tag v0.0.0-lab.1 && git push origin v0.0.0-lab.1
 ```
 
-Wait for the `release` run to go green (about 15 minutes, Actions tab). Open the
-draft, read it, and leave it a draft. A draft is not public, so installing by
-`curl` will not work on it. Download the files instead (step 2). If you would
-rather not tag, use "Build from source" in step 2. It tests the same code but
-not the release files.
+Wait for the `release` run to go green (about 15 minutes, Actions tab). The draft
+is not public, so install from downloaded files, as in step 2. Signing the draft
+(`scripts/sign-sums.sh`) is not needed for this run: `--unsigned-ok` installs the
+files you downloaded yourself.
 
 ### 2. Get the command onto each device
 
-Pick the file for the device (`uname -sm` says which):
+**Road A**, on every device, with the same `<commit>`:
+
+```sh
+time (curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/scripts/bootstrap.sh \
+  | KIBIINA_REPO=<owner>/<repo> sh -s -- --from-source --ref <commit>)
+export PATH="$HOME/.local/bin:$PATH"       # or the line it prints
+kibiina --version                          # kibiina 0.0.0
+```
+
+It checks what is missing (a C compiler, git, Rust) and says how to get it. It asks
+before it installs Rust. Write down the `real` time it prints: nobody has timed a
+source build on a phone (G-068). The scripts of the kit are in the source copy it
+leaves, `~/.local/share/kibiina/src/scripts/lab/`, so step 3 is already done.
+
+On the Galaxy A32 first read `docs/ANDROID.md` (Termux from F-Droid, `uname -m`,
+`termux-wake-lock`, the 32-bit case). A source build there is 20 to 60 minutes and may be
+killed for memory: that is a result, record it. If the phone gets a release file
+instead (Road B), carry it as a document, not a photo.
+
+**Road B**, on the Mac you work at, signed in to the GitHub command line:
+
+```sh
+mkdir -p ~/lab1 && cd ~/lab1
+gh release download v0.0.0-lab.1 --repo <owner>/<repo>
+sh install.sh --unsigned-ok --file kibiina-0.0.0-lab.1-aarch64-apple-darwin.tar.gz
+export PATH="$HOME/.local/bin:$PATH"
+kibiina --version
+```
+
+The files for each device (`uname -sm` says which):
 
 | Device | File | `uname -sm` |
 |--------|------|-------------|
@@ -73,35 +114,15 @@ Pick the file for the device (`uname -sm` says which):
 | Intel Mac | `kibiina-0.0.0-lab.1-x86_64-apple-darwin.tar.gz` | `Darwin x86_64` |
 | Galaxy A32 (Termux, 64-bit) | `kibiina-0.0.0-lab.1-aarch64-unknown-linux-musl.tar.gz` | `Linux aarch64` |
 
-The Intel Mac file is cross-built and has never been run, so this is its first
-test. On the Mac you are working at, with the GitHub command line signed in:
+Carry `install.sh` and the file to the other devices (AirDrop, a USB disk, `adb push`)
+and run the same install line with their file name. Tell `lab-run.sh` the tag in
+step 4 with `--build v0.0.0-lab.1`.
 
-```sh
-mkdir -p ~/lab1 && cd ~/lab1
-gh release download v0.0.0-lab.1 --repo <owner>/<repo>
-sh install.sh --file kibiina-0.0.0-lab.1-aarch64-apple-darwin.tar.gz \
-  --sha256 "$(cut -d' ' -f1 kibiina-0.0.0-lab.1-aarch64-apple-darwin.tar.gz.sha256)"
-export PATH="$HOME/.local/bin:$PATH"
-kibiina --version        # kibiina 0.0.0
-```
+If install fails, that is the first result. Copy the error and `uname -srm`.
 
-For the Intel Mac, carry `install.sh`, its tarball and the `.sha256` file
-(AirDrop, a USB disk or a shared folder) and run the same two commands with the
-Intel name. For the phone, follow `docs/ANDROID.md` (the Android guide owns that
-path): Termux from F-Droid, then the same `install.sh --file`, with the tarball
-and `install.sh` moved over by `adb push` or sent as documents. Send them as
-documents, not photos.
+### 3. Get the kit (only on Road B)
 
-Build from source instead (no tag needed, slower): `docs/INSTALL.md`, Route 3.
-On any device: time it (`time cargo install --locked --path crates/kibiina-cli`)
-and write the minutes in the results file.
-
-If install fails, that is the first result. Copy the error and `uname -a`
-with the computer name removed.
-
-### 3. Get the kit (a few kilobytes, no clone)
-
-On each device:
+On Road A the kit came with the source copy. On Road B, on each device:
 
 ```sh
 mkdir -p ~/kibiina-kit/scripts/lab && cd ~/kibiina-kit
@@ -110,14 +131,13 @@ for f in lab-run.sh lab-pair.sh dogfood-smoke.sh; do
 done
 ```
 
-If the kit is not on `main` yet, replace `main` with the branch that holds it.
-On the phone, `pkg install curl` first if `curl` is missing.
+It is a few kilobytes, no clone. On the phone, `pkg install curl` first if needed.
 
 ### 4. Run the one-device part (no typing)
 
 ```sh
-cd ~/kibiina-kit
-sh scripts/lab/lab-run.sh
+cd ~/.local/share/kibiina/src     # Road A. Road B: cd ~/kibiina-kit
+sh scripts/lab/lab-run.sh                       # Road B: add --build v0.0.0-lab.1
 ```
 
 It names the device from the hardware, runs the device check twice (200 and
@@ -221,7 +241,7 @@ run exists to replace them.
 
 A write costs one full open of the history, so loading records with `kibiina add`
 in a loop gets slower as the history grows: 10 ms per record at 250 records and
-49 ms at 1,000 on the reference machine (G-170). That is why the second pass is
+49 ms at 1,000 on the reference machine (G-190). That is why the second pass is
 500 records and not 5,000.
 
 Expected output, in short:
@@ -260,7 +280,7 @@ known failures. This page adds only what the run needs.
 - Do not fix it on the spot, except to carry on. Copy the output. Run `kibiina doctor`
   and paste what it says: it checks the device and says what is wrong.
 - Put it in a Device report issue, or in `docs/GAPS.md` as the next gap
-  number, with the step, the device and the build sha256.
+  number, with the step, the device and the build (commit or tag).
 - A wrong or missing number is a result. An undetected wrong answer (the
   fingerprints differ and every step said `ok`) is the worst result: say so first.
 
