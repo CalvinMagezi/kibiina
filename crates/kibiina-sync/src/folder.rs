@@ -433,27 +433,31 @@ fn ingest_all(
             e.header.seq,
         )
     });
+    // One rebuild of the membership state at the end, not one per control entry.
     let mut waiting_segments: BTreeSet<usize> = BTreeSet::new();
-    loop {
-        let before = pending.len();
-        let mut next = Vec::new();
-        waiting_segments.clear();
-        for (i, e) in pending {
-            match circle.ingest(crypto, now_ms, e.clone()) {
-                Ok(Ingested::Duplicate) => report.duplicates += 1,
-                Ok(_) => report.stored += 1,
-                Err(Error::NonContiguous { .. }) => {
-                    waiting_segments.insert(i);
-                    next.push((i, e));
+    pending = circle.batch(|circle| {
+        loop {
+            let before = pending.len();
+            let mut next = Vec::new();
+            waiting_segments.clear();
+            for (i, e) in pending {
+                match circle.ingest(crypto, now_ms, e.clone()) {
+                    Ok(Ingested::Duplicate) => report.duplicates += 1,
+                    Ok(_) => report.stored += 1,
+                    Err(Error::NonContiguous { .. }) => {
+                        waiting_segments.insert(i);
+                        next.push((i, e));
+                    }
+                    Err(err) => *report.rejected.entry(err.kind()).or_default() += 1,
                 }
-                Err(err) => *report.rejected.entry(err.kind()).or_default() += 1,
+            }
+            pending = next;
+            if pending.is_empty() || pending.len() == before {
+                break;
             }
         }
-        pending = next;
-        if pending.is_empty() || pending.len() == before {
-            break;
-        }
-    }
+        pending
+    });
     report.held += pending.len() as u32;
     for (i, (name, _)) in incoming.iter().enumerate() {
         if !waiting_segments.contains(&i) {

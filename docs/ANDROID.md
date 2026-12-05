@@ -126,16 +126,31 @@ last lines: `Installed: kibiina 0.0.0 in /data/data/com.termux/files/usr/bin`.
 
 ### 1.3 Route B: build from source (no release needed, slow)
 
+This is the default road of `docs/LAB-RUN-1.md`. `scripts/bootstrap.sh` checks
+for git, a C compiler and Rust, says what is missing, then builds. In Termux:
+
 ```sh
 pkg install rust clang git
-git clone https://github.com/<owner>/<repo> kibiina
-cd kibiina
-time cargo install --locked --path crates/kibiina-cli -j2
+export CARGO_BUILD_JOBS=2
+time sh -c 'curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/scripts/bootstrap.sh \
+  | KIBIINA_REPO=<owner>/<repo> sh -s -- --from-source --prefix "$PREFIX" --ref <the commit LAB-RUN-1 names>'
 ```
 
-`-j2` keeps memory use down. Expect 20 to 60 minutes or more, and maybe a line
+Or from a clone, which is the same thing without the download:
+
+```sh
+git clone https://github.com/<owner>/<repo> kibiina && cd kibiina
+time CARGO_BUILD_JOBS=2 sh scripts/bootstrap.sh --from-source --prefix "$PREFIX"
+```
+
+Without the script, the plain command is
+`cargo install --locked --path crates/kibiina-cli -j2`.
+
+Two build jobs keep memory use down. Expect 20 to 60 minutes or more, and maybe a line
 that says `Killed` on 4 GB (the system ran out of memory). If it is killed,
-run the same command again: Cargo keeps what it finished. Write down the
+run it again, but `cargo install` builds in a temporary folder, so it may start over.
+To keep progress, build in the clone with `cargo build --release -p kibiina-cli -j2` and copy
+`target/release/kibiina` to `$PREFIX/bin`. Write down the
 `time` result and the free memory (`grep MemTotal /proc/meminfo`). This is the
 first measured source build on a phone (G-068, G-122). Keep the screen on and
 the charger in.
