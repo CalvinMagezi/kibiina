@@ -90,18 +90,25 @@ fn two_replicas_converge_through_a_store_and_the_second_push_is_empty() {
 
 #[test]
 fn in_segment_entry_overhead_for_a_100_byte_payload() {
-    let (f, a) = owner_with(100);
-    let store = MemBlindStore::new();
-    do_push(&a, &f, &store).unwrap();
-    let total: usize = store
-        .names()
-        .iter()
-        .map(|n| store.get(n).unwrap().unwrap().len())
-        .sum();
-    let per_entry = total as f64 / 101.0;
+    // The genesis carries two public keys and two sealed keys, about 5 KB with the
+    // hybrid suite (ADR-0019), paid once per circle. The budget is for every
+    // entry after it, so measure the marginal cost between two sizes.
+    let stored = |n: usize| -> usize {
+        let (f, a) = owner_with(n);
+        let store = MemBlindStore::new();
+        do_push(&a, &f, &store).unwrap();
+        store
+            .names()
+            .iter()
+            .map(|name| store.get(name).unwrap().unwrap().len())
+            .sum()
+    };
+    let (small, large) = (stored(100), stored(200));
+    let per_entry = (large - small) as f64 / 100.0;
     println!(
-        "S47 in a segment: {per_entry:.1} bytes per entry, {:.1} added to a 100-byte payload",
-        per_entry - 100.0
+        "S47 in a segment: {per_entry:.1} bytes per entry, {:.1} added to a 100-byte payload; the circle's start cost {} bytes",
+        per_entry - 100.0,
+        small - 100 * per_entry as usize
     );
     assert!(
         per_entry - 100.0 <= 140.0,
