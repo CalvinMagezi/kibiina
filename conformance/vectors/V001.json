@@ -2,10 +2,10 @@
   "id": "V001",
   "purpose": "Canonical CBOR of a minimal header",
   "note": "Keys and secrets in this file are throwaway test values.",
-  "format_version": 0,
+  "format_version": 1,
   "inputs": {
     "header": {
-      "v": 0,
+      "v": 1,
       "circle_hex": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
       "author_hex": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
       "seq": 1,
@@ -20,6 +20,6 @@
     }
   },
   "expected": {
-    "header_hex": "8b005820c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c158208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c01f60001820000f6616b00"
+    "header_hex": "8b015820c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c158208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c01f60001820000f6616b00"
   }
 }

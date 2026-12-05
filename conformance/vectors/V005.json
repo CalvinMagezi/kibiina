@@ -2,14 +2,14 @@
   "id": "V005",
   "purpose": "Seal and open a payload under a throwaway epoch key",
   "note": "Keys and secrets in this file are throwaway test values.",
-  "format_version": 0,
+  "format_version": 1,
   "inputs": {
     "epoch_key_hex": "1111111111111111111111111111111111111111111111111111111111111111",
     "nonce_hex": "242424242424242424242424242424242424242424242424",
-    "aad_header_hex": "8b005820c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c158208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c025820cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd0101821b0000018bcfe56800035820abababababababababababababababababababababababababababababababab6e6661726d2e6d696c6b5f73616c6501",
+    "aad_header_hex": "8b015820c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c158208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c025820cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd0101821b0000018bcfe56800035820abababababababababababababababababababababababababababababababab6e6661726d2e6d696c6b5f73616c6501",
     "payload_hex": "6d696c6b203132206c6974726573"
   },
   "expected": {
-    "sealed_hex": "6e25b9025a0e06a3ac9da4655719de9343f4ec17a5b1e3662c6806730eba"
+    "sealed_hex": "6e25b9025a0e06a3ac9da4655719d83db0ca04ba26182d130509c1dbad25"
   }
 }

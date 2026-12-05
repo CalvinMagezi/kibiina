@@ -1,4 +1,6 @@
-# Vectors to produce in M1
+# Vectors
+
+The files here are format version 1. Format 0 (no suite ids) is no longer read. Its vectors are in git history at commit `477768a` (ADR-0019). The table below is the list for the current set.
 
 | Id | Purpose | Kind |
 |----|---------|------|
@@ -22,6 +24,8 @@
 | V018 | Two entries at the same seq with different ids | negative: fork |
 | V019 | Flipped bit in ciphertext | negative: open |
 | V020 | Header changed but ciphertext kept | negative: associated data |
+
+V012 now uses format version 2 as the unknown one. V025 to V027 came with the suite id and the hybrid wrap (ADR-0019): an unknown suite or a wrong key length is rejected (V025), a sealed box of each suite starts with its suite byte (V026), and V027 holds the X-Wing draft's own test vectors, copied unchanged.
 
 M2 added V021 (control payloads), V022 (circle id) and V023 (one membership story with verdicts; the second reader does not implement the rules yet). Later milestones add vectors for segment names and bundles
 (M3), recovery key derivation and the recovery pointer (M4), and checkpoints
