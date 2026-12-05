@@ -485,23 +485,24 @@ impl Profile {
         let mut seen = std::collections::BTreeSet::new();
         let keys = self.keys.clone();
         let c = self.circle_mut()?;
-        kibiina_sync::pull(c, store, &keys, &suite.crypto(), now_ms(), &mut seen)
-            .map_err(|e| Error::Storage(e.to_string()))?;
+        let pulled = kibiina_sync::pull(c, store, &keys, &suite.crypto(), now_ms(), &mut seen);
+        // Keep what arrived even if the link broke part way (G-150).
         self.store.seen_add(&seen.into_iter().collect::<Vec<_>>())?;
         self.persist_new()?;
+        pulled.map_err(|e| Error::Storage(e.to_string()))?;
         while self.refresh_keys()? {
             let keys = self.keys.clone();
             let c = self.circle_mut()?;
-            kibiina_sync::pull(
+            let pulled = kibiina_sync::pull(
                 c,
                 store,
                 &keys,
                 &suite.crypto(),
                 now_ms(),
                 &mut std::collections::BTreeSet::new(),
-            )
-            .map_err(|e| Error::Storage(e.to_string()))?;
+            );
             self.persist_new()?;
+            pulled.map_err(|e| Error::Storage(e.to_string()))?;
         }
         Ok(())
     }

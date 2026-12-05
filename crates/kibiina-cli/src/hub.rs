@@ -432,7 +432,7 @@ pub fn roads(p: &Profile, home: &Path) -> Result<Vec<Road>, String> {
         });
     }
     if out.is_empty() {
-        return Err("no shared place is set. Use --folder <folder>, or link a hub with `kibiina link <address>`".into());
+        return Err("no shared folder is set on this device yet. Say where it is: kibiina sync --folder <the shared folder>, or link a hub: kibiina link <the line the hub printed>".into());
     }
     Ok(out)
 }
