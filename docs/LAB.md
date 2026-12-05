@@ -160,7 +160,7 @@ A shared folder still works, and a device may use both (`kibiina sync` does
 both). The first real run of the hub on a phone and on a home Wi-Fi, with a
 cut link on purpose (switch Wi-Fi off in the middle of a sync, then on), is
 experiment L1-1 below. Record the bytes `kibiina sync` says it used, and how
-the phone behaves when its screen is off (G-071).
+the phone behaves when its screen is off (G-081).
 
 ### Dogfood: a notes folder in a circle
 

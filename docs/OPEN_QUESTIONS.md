@@ -41,7 +41,7 @@ Owner: **C** is the maintainer. **B** is the build session.
 | Q30 | Budget for the first small hardware: sensors, a board, a cable | C | none (Q20). Salvage from spare devices is for learning only | BRIEF-04 F |
 | Q31 | When does key delivery move to a hybrid with a post-quantum scheme, and who audits the implementation (G-059) | C and B | write the ADR and measure the cost now. Do not switch for the farm pilot. Decide before the estate holds anything that must stay private for years | before M7 |
 | Q32 | How are released files signed: which offline key, which scheme (a hash-based signature such as SLH-DSA, or Ed25519 as the web bundle uses today, or both) and where the key lives (G-067, G-069) | C and B | checksums only, and build from source for anyone who needs more, until answered. Needs an ADR beside ADR-0006 | RELEASING |
-| Q33 | Hub access: one shared key per hub, or a key per device that the admin can revoke (G-072) | C and B | one shared key, rotated by deleting `hub.token`. Revisit when the estate has staff who come and go, or before a hub is reachable beyond one Wi-Fi | ADR-0020 |
+| Q33 | Hub access: one shared key per hub, or a key per device that the admin can revoke (G-082) | C and B | one shared key, rotated by deleting `hub.token`. Revisit when the estate has staff who come and go, or before a hub is reachable beyond one Wi-Fi | ADR-0020 |
 
 ## How to answer one
 

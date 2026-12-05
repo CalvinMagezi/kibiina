@@ -10,7 +10,7 @@ mounted share, a usb disk. Most phones have none of those. With a hub, the
 phone needs one line.
 
 Status: built and tested on one machine (G-058). Not yet run on a phone or over
-a real poor link (G-071). Other open gaps: G-070 to G-077. Decision record: `docs/adr/0020-the-hub.md`.
+a real poor link (G-081). Other open gaps: G-080 to G-087. Decision record: `docs/adr/0020-the-hub.md`.
 
 ## Use it
 
@@ -62,7 +62,7 @@ carries on with the other.
 
 What it does not do yet: encrypt the road itself (the contents are already
 ciphertext, but names, sizes and times are visible to someone on the same
-Wi-Fi), give each device its own key (G-072), or answer a browser (G-073).
+Wi-Fi), give each device its own key (G-082), or answer a browser (G-083).
 Across the internet, put it behind a tunnel or a VPN you already trust.
 
 ## For a poor road
@@ -95,19 +95,19 @@ missing header is `-`. The exact rules are at the top of
 | `PUT /<name>` in pieces | add `X-Kibiina-Total` and `X-Kibiina-Offset`. 202 with `X-Kibiina-Have` until the last piece, 409 with `X-Kibiina-Have` when the offset is not where the hub is. A zero length piece asks where the hub is |
 
 There is no delete and no overwrite. Replay of a request can only repeat
-something idempotent (G-074).
+something idempotent (G-084).
 
 ## Running it on a phone or an old laptop
 
 - Linux, Mac, Termux: `kibiina hub --lan --every 60` in a terminal, or under the system's service manager. The key can come from `KIBIINA_HUB_TOKEN` so no file is needed.
 - `--dir` chooses where the sealed files live (default `<home>/hub-store`). `--max-bytes` sets the limit, 0 for none.
-- To change the key, delete `<home>/hub.token`, restart, and link every device again. This is the only way to cut a device off today (G-072).
-- Battery saving on Android can stop a phone hub. That is exactly what Lab 0 L0-5 measures (G-071).
+- To change the key, delete `<home>/hub.token`, restart, and link every device again. This is the only way to cut a device off today (G-082).
+- Battery saving on Android can stop a phone hub. That is exactly what Lab 0 L0-5 measures (G-081).
 
 ## What this is the base for
 
 Hosting an app's files and delivering a release to a device are both "a named
 sealed file, fetched by a device that holds the key". The hub already stores
 and serves those. What is not here, and is not approved: signed releases
-served to browsers (secure context, G-073), automatic update, and anything
+served to browsers (secure context, G-083), automatic update, and anything
 that is not write-once (BRIEF-04 phases C to F).

@@ -23,7 +23,7 @@ person install a second runtime, will not be used.
 4. **The key never crosses the road.** Each request carries an HMAC of its method, target, length, digest, total and offset (`docs/HUB.md`). Someone watching the Wi-Fi cannot forge or alter a request. We do not add a nonce or a clock: every call is idempotent, so a replay repeats something harmless, and a cheap phone with a wrong date can still talk to the hub. Browsers cannot make this proof without script help, so the hub accepts the plain `Bearer` form on loopback or when told to.
 5. **No open mode, no open port by default.** A key is always needed. `kibiina hub` binds loopback. `--lan` is the act of opening the network, and the command says what that means.
 6. **Quotas and limits are part of the first version:** bytes held, bytes per object, connections, time per read, lock-out after repeated wrong proofs, and staged uploads that expire.
-7. **One shared key per hub** for now (G-072, Q33). Removing a device from the circle does not remove its access to the hub. It still cannot read anything, and the circle's own rules still decide who may write entries. Rotating the key is the cut-off.
+7. **One shared key per hub** for now (G-082, Q33). Removing a device from the circle does not remove its access to the hub. It still cannot read anything, and the circle's own rules still decide who may write entries. Rotating the key is the cut-off.
 
 ## Consequences
 
@@ -38,5 +38,5 @@ If a person must use the hub across the internet without a tunnel, add TLS
 through a pinned, audited stack, or a proxy we document. If one key per hub is
 wrong for the estate (staff come and go), do Q33. If anything starts to depend
 on the hub being non-idempotent (a delete, an app upload that replaces), the
-proof needs a nonce (G-074). If the hub stops being blind (it starts reading
+proof needs a nonce (G-084). If the hub stops being blind (it starts reading
 entries to be clever), stop and write a new ADR: that is ADR-0004.

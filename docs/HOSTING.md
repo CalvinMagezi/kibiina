@@ -30,7 +30,7 @@ contract it speaks is in `packages/kibiina-web/src/http-store.ts`:
 For devices that run the command (laptops, Termux phones), `kibiina hub` serves
 the same three calls, with proofs instead of a plain token, quotas, resumable
 pieces and cheap listings (`docs/HUB.md`, ADR-0020). It is the store of choice
-for the native road. A browser page cannot use it yet (G-073), so the Node
+for the native road. A browser page cannot use it yet (G-083), so the Node
 reference store below stays the browser's stand-in.
 
 ### Running the reference store safely (G-060)
