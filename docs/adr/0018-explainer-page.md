@@ -20,7 +20,7 @@ first") are more likely to stay long enough if they can see the idea first.
 2. **It stays honest.** Every claim on the page comes from a file in this repository. Anything not built is labelled "proposed" or "not done". The page repeats the README warning that Kibiina is experimental and unreviewed. A new feature on the page needs the doc that states it.
 3. **It obeys the rules the project already holds.** No outside requests (the page sets a policy that forbids them), no personal or instance details, no binary files (the one font is inlined as text), plain words, no dashes. `node site/check.mjs` enforces the checkable parts and runs inside `./scripts/check.sh`.
 4. **It must be cheap for the people it is about.** One file, with a budget set in `site/check.mjs` (72 KB, 32 KB gzipped at the time of writing). It works with no script, reads on a cheap phone, and saves as a single file that can be sent through a chat.
-5. **Hosting is still the maintainers' decision** (rule 10, `docs/HOSTING.md`). Nothing here deploys the page.
+5. **Hosting is still the maintainers' decision** (rule 10, `docs/HOSTING.md`). Nothing here deploys the page. Update, 2026-12-05: the maintainer chose GitHub Pages, and `.github/workflows/pages.yml` publishes `site/` from `main`.
 
 ## Consequences
 
