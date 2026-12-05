@@ -90,6 +90,8 @@ jobs:
     timeout-minutes: 45
     permissions:
       contents: write # uploads files to the draft release, tags only
+      id-token: write # lets the attestation step ask for a short-lived signing certificate, tags only
+      attestations: write # stores the build record for each tarball, tags only
     strategy:
       fail-fast: false
       matrix:
@@ -115,6 +117,15 @@ jobs:
           TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: ./scripts/package.sh --target "$TARGET" --version "$VERSION" --out dist
+      # A signed record of which workflow and commit made each tarball. It is a second line
+      # beside the maintainer's signature: scripts/sign-sums.sh checks it before signing.
+      # Pinned to a full commit hash, taken from the action's own repository with
+      # `git ls-remote --tags https://github.com/actions/attest-build-provenance v4.2.2`.
+      - name: Record how the tarball was built
+        if: github.ref_type == 'tag'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
       - name: The Linux build is static
         if: contains(matrix.target, 'linux-musl')
         env:
@@ -144,9 +155,31 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
 
+  # Builds one target twice from the same commit, in folders with different names, and compares
+  # the bytes. No signed checksums are made if the two differ (docs/RELEASING.md).
+  repro:
+    name: Same bytes from two folders
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-musl
+      - name: Install musl-gcc (static Linux builds)
+        run: sudo apt-get -o Acquire::Retries=5 update -q && sudo apt-get -o Acquire::Retries=5 install -y -q musl-tools
+      - name: Build twice and compare
+        run: ./scripts/repro-check.sh --target x86_64-unknown-linux-musl
+
   finish:
     name: Checksums and installer
-    needs: [prepare, build]
+    needs: [prepare, build, repro]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 10
