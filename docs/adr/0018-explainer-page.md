@@ -1,6 +1,6 @@
 # ADR-0018: One explainer page, kept inside the repository
 
-Status: proposed 2026-12-05. Asked for by the maintainer in a project thread. It becomes accepted when the pull request that adds `site/` is merged. Amends point 6 of ADR-0011.
+Status: accepted 2026-12-05. Asked for and approved by the maintainer in a project thread: it is an explainer, not marketing, because Kibiina is not a product being sold, and they want to share it with developer friends. Amends point 6 of ADR-0011.
 
 ## Context
 
