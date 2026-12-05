@@ -46,7 +46,7 @@ pub const SNAPSHOT_KEY: &str = "snapshot/v1";
 /// The version of the ingest rules the note vouches for. Raise it whenever a
 /// change to the seven checks, or to who may write what, means entries that
 /// passed before might not pass now. A note from another number is ignored.
-pub const RULES: u32 = 1;
+pub const RULES: u32 = 2;
 /// A slice of `1 / AUDIT_DIV` of the entries is checked again on every open, so
 /// every signature is rechecked within this many opens.
 pub const AUDIT_DIV: u64 = 32;

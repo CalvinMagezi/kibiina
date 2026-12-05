@@ -1,9 +1,10 @@
 # 03. Entry format
 
-Status: proposed. First conformance vectors (V001 to V009, V011 to V020) are
+Status: proposed. Conformance vectors (V001 to V009, V011 to V026) are
 committed in `conformance/vectors/`, so the layout below is now pinned for
-format version 0. A change is a new vector set and an ADR. V010 (segment
-envelope) arrives with spec 05 in M3.
+format version 1. A change is a new vector set and an ADR. Format version 0 had
+no suite ids (ADR-0019). It was retired before any data that matters existed
+(ADR-0007), so no reader is kept for it, and its vectors stay in git history, as they were at commit `477768a`. V010 (segment envelope) arrives with spec 05 in M3.
 
 ## Encoding
 
@@ -20,7 +21,7 @@ stop at a version it does not know.
 
 | Position | Field | Type | Notes |
 |----------|-------|------|-------|
-| 0 | `v` | uint | Format version. 0 for now |
+| 0 | `v` | uint | Format version. 1 for now. A reader stops at any other value (check 1) |
 | 1 | `circle` | 32 bytes | Circle id. Bound into the encryption too, so an entry cannot move circles |
 | 2 | `author` | 32 bytes | Device id |
 | 3 | `seq` | uint | Starts at 1, no gaps |

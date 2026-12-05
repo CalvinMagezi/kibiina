@@ -13,6 +13,7 @@ use crate::error::Error;
 use crate::ids::{DeviceId, EntryId, Epoch};
 use crate::log::Log;
 use crate::role::{KIND_HEARTBEAT, Role};
+use crate::suite::{AGREEMENT_WIRE_LEN, agreement_from_wire, agreement_to_wire};
 
 pub const KIND_CREATE: &str = "circle.create";
 pub const KIND_ADD: &str = "member.add";
@@ -130,6 +131,11 @@ fn put_by_device(e: &mut Enc, v: &[(DeviceId, Vec<u8>)]) {
     }
 }
 
+/// An agreement key on the wire: the suite byte, then the key (ADR-0019).
+fn get_agreement(d: &mut Dec) -> Result<[u8; 32], Error> {
+    agreement_from_wire(&d.bytes_exact::<AGREEMENT_WIRE_LEN>()?)
+}
+
 fn get_by_device(d: &mut Dec) -> Result<Vec<(DeviceId, Vec<u8>)>, Error> {
     let n = d.array()?;
     if n > MAX_SEALED_LIST {
@@ -176,9 +182,9 @@ impl Control {
             } => {
                 e.array(5)
                     .text(tag)
-                    .bytes(creator_agreement)
+                    .bytes(&agreement_to_wire(creator_agreement))
                     .bytes(&recovery.0);
-                e.bytes(recovery_agreement);
+                e.bytes(&agreement_to_wire(recovery_agreement));
                 put_by_device(&mut e, sealed_keys);
             }
             Control::Add {
@@ -191,7 +197,7 @@ impl Control {
             } => {
                 e.array(6)
                     .bytes(&device.0)
-                    .bytes(agreement)
+                    .bytes(&agreement_to_wire(agreement))
                     .uint(role_code(*role));
                 e.text(label);
                 put_kinds(&mut e, allowed_kinds);
@@ -242,7 +248,10 @@ impl Control {
                 agreement,
                 pin,
             } => {
-                e.array(3).bytes(&device.0).bytes(agreement).uint(*pin);
+                e.array(3)
+                    .bytes(&device.0)
+                    .bytes(&agreement_to_wire(agreement))
+                    .uint(*pin);
             }
         }
         e.finish()
@@ -263,16 +272,16 @@ impl Control {
                 want(&mut d, 5)?;
                 Control::Create {
                     tag: d.text(MAX_LABEL)?.to_string(),
-                    creator_agreement: d.bytes_exact::<32>()?,
+                    creator_agreement: get_agreement(&mut d)?,
                     recovery: DeviceId(d.bytes_exact::<32>()?),
-                    recovery_agreement: d.bytes_exact::<32>()?,
+                    recovery_agreement: get_agreement(&mut d)?,
                     sealed_keys: get_by_device(&mut d)?,
                 }
             }
             KIND_ADD => {
                 want(&mut d, 6)?;
                 let device = DeviceId(d.bytes_exact::<32>()?);
-                let agreement = d.bytes_exact::<32>()?;
+                let agreement = get_agreement(&mut d)?;
                 let role = role_from(d.uint()?)?;
                 let label = d.text(MAX_LABEL)?.to_string();
                 let allowed_kinds = get_kinds(&mut d)?;
@@ -347,7 +356,7 @@ impl Control {
                 want(&mut d, 3)?;
                 Control::RecoveryReplace {
                     device: DeviceId(d.bytes_exact::<32>()?),
-                    agreement: d.bytes_exact::<32>()?,
+                    agreement: get_agreement(&mut d)?,
                     pin: d.uint()?,
                 }
             }

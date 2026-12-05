@@ -20,6 +20,8 @@ pub enum Error {
     Fork { author: DeviceId, seq: u64 },
     /// The format version is not one this code reads (check 1).
     UnknownVersion(u64),
+    /// A key or sealed box names a suite this code does not know (ADR-0019).
+    UnknownSuite(u8),
     /// The entry belongs to another circle (check 2).
     WrongCircle,
     /// The claimed id is not the hash of the header and ciphertext (check 3).
@@ -49,6 +51,7 @@ impl Error {
         match self {
             Error::BadEncoding(_) => "BadEncoding",
             Error::UnknownVersion(_) => "UnknownVersion",
+            Error::UnknownSuite(_) => "UnknownSuite",
             Error::WrongCircle => "WrongCircle",
             Error::BadId => "BadId",
             Error::BadSignature => "BadSignature",
@@ -84,6 +87,7 @@ impl fmt::Display for Error {
                 )
             }
             Error::UnknownVersion(v) => write!(f, "unknown format version {v}"),
+            Error::UnknownSuite(s) => write!(f, "unknown suite {s}"),
             Error::WrongCircle => write!(f, "entry belongs to another circle"),
             Error::BadId => write!(f, "entry id does not match its contents"),
             Error::BadSignature => write!(f, "signature does not verify"),

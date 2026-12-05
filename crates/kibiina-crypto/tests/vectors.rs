@@ -75,7 +75,7 @@ fn vector(id: &str, purpose: &str, inputs: J, expected: J) -> (String, String) {
             "note",
             s("Keys and secrets in this file are throwaway test values."),
         ),
-        ("format_version", J::N(0)),
+        ("format_version", J::N(1)),
         ("inputs", inputs),
         ("expected", expected),
     ]);
@@ -89,6 +89,7 @@ fn err_name(e: &Error) -> &'static str {
     match e {
         Error::BadEncoding(_) => "BadEncoding",
         Error::UnknownVersion(_) => "UnknownVersion",
+        Error::UnknownSuite(_) => "UnknownSuite",
         Error::WrongCircle => "WrongCircle",
         Error::BadId => "BadId",
         Error::BadSignature => "BadSignature",
@@ -106,7 +107,7 @@ fn err_name(e: &Error) -> &'static str {
 
 fn check_no(e: &Error) -> u64 {
     match e {
-        Error::BadEncoding(_) | Error::UnknownVersion(_) => 1,
+        Error::BadEncoding(_) | Error::UnknownVersion(_) | Error::UnknownSuite(_) => 1,
         Error::WrongCircle => 2,
         Error::BadId => 3,
         Error::BadSignature => 4,
@@ -345,10 +346,10 @@ fn all_vectors() -> Vec<(String, String)> {
         "BadEncoding",
     ));
     let mut b = encode_header(&min);
-    b[1] = 1;
+    b[1] = 2;
     v.push(header_negative(
         "V012",
-        "Unknown format version",
+        "Unknown format version (2). Format 0 had no suite ids and is not read either",
         &b,
         "UnknownVersion",
     ));
@@ -439,6 +440,7 @@ fn all_vectors() -> Vec<(String, String)> {
     ));
 
     v.extend(membership_vectors());
+    v.extend(suite_vectors());
     v.push(recovery_vector());
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
@@ -446,7 +448,7 @@ fn all_vectors() -> Vec<(String, String)> {
 
 fn header_json(h: &Header) -> J {
     J::O(vec![
-        ("v", J::N(0)),
+        ("v", J::N(1)),
         ("circle_hex", hx(&h.circle.0)),
         ("author_hex", hx(&h.author.0)),
         ("seq", J::N(h.seq)),
@@ -884,6 +886,103 @@ fn membership_vectors() -> Vec<(String, String)> {
 
 /// V024: the recovery phrase and the keys it gives. At the production settings,
 /// so the vector also pins the Argon2id cost.
+/// V025 and V026: suite ids on keys and on sealed boxes (ADR-0019).
+fn suite_vectors() -> Vec<(String, String)> {
+    use kibiina_core::cbor::Enc;
+    use kibiina_core::crypto::KeyAgreement;
+    use kibiina_core::membership::Control;
+
+    let suite = Suite::default();
+    let mut out = Vec::new();
+
+    // V025: a control payload whose agreement key names a suite we do not
+    // know, or has no suite byte at all (the old 32 byte form), is rejected.
+    let device = [8u8; 32];
+    let payload = |agreement: &[u8]| {
+        let mut e = Enc::new();
+        e.array(3).bytes(&device).bytes(agreement).uint(4);
+        e.finish()
+    };
+    let mut unknown = vec![9u8];
+    unknown.extend_from_slice(&[9u8; 32]);
+    let mut known = vec![1u8];
+    known.extend_from_slice(&[9u8; 32]);
+    let cases = [
+        ("known suite 1 (accepted)", payload(&known), None),
+        (
+            "unknown suite 9",
+            payload(&unknown),
+            Some((
+                "UnknownSuite",
+                Control::decode("recovery.replace", &payload(&unknown)),
+            )),
+        ),
+        (
+            "no suite byte, 32 byte key",
+            payload(&[9u8; 32]),
+            Some((
+                "BadEncoding",
+                Control::decode("recovery.replace", &payload(&[9u8; 32])),
+            )),
+        ),
+    ];
+    let mut inputs = Vec::new();
+    let mut verdicts = Vec::new();
+    for (why, bytes, want) in &cases {
+        let got = Control::decode("recovery.replace", bytes);
+        match want {
+            None => {
+                assert!(got.is_ok());
+                verdicts.push(s("accepted"));
+            }
+            Some((name, r)) => {
+                assert_eq!(err_name(&got.clone().unwrap_err()), *name);
+                assert_eq!(&got, r);
+                verdicts.push(s(name));
+            }
+        }
+        inputs.push(J::O(vec![("why", s(why)), ("payload_hex", hx(bytes))]));
+    }
+    out.push(vector(
+        "V025",
+        "A recovery.replace payload: the agreement key carries a suite byte. Suite 1 is read, an unknown suite and the old suite-less form are rejected",
+        J::O(vec![("kind", s("recovery.replace")), ("cases", J::A(inputs))]),
+        J::O(vec![("verdicts", J::A(verdicts))]),
+    ));
+
+    // V026: a sealed box starts with the suite byte. Throwaway secret.
+    let secret = [0x26u8; 32];
+    let public = suite.boxes.agreement_public(&secret);
+    let sealed = suite
+        .boxes
+        .seal_to(&public, b"epoch key", &TestEntropy::new(26));
+    assert_eq!(sealed[0], 1);
+    assert_eq!(
+        suite.boxes.open_sealed(&secret, &sealed).as_deref(),
+        Some(&b"epoch key"[..])
+    );
+    let mut bad = sealed.clone();
+    bad[0] = 9;
+    assert!(suite.boxes.open_sealed(&secret, &bad).is_none());
+    out.push(vector(
+        "V026",
+        "A sealed box starts with a suite byte (1 = X25519 sealed box). A box with another first byte never opens. Throwaway key",
+        J::O(vec![
+            ("agreement_secret_hex", hx(&secret)),
+            ("agreement_public_hex", hx(&public)),
+            ("sealed_hex", hx(&sealed)),
+            ("sealed_unknown_suite_hex", hx(&bad)),
+        ]),
+        J::O(vec![
+            ("suite_byte", J::N(1)),
+            ("plaintext_hex", hx(b"epoch key")),
+            ("unknown_suite_opens", s("false")),
+            ("sealed_len", J::N(sealed.len() as u64)),
+        ]),
+    ));
+    out
+}
+
 fn recovery_vector() -> (String, String) {
     use kibiina_core::crypto::KeyAgreement;
     use kibiina_crypto::recovery::{PRODUCTION, derive};

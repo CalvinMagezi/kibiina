@@ -49,7 +49,8 @@ In order of value to the farm:
 - [ ] **Hide the words as they are typed** (G-035) in the command line.
 - [ ] **Smaller library** (G-040). About seventeen calls today. Cut it to what the farm app uses.
 - [x] **Per-author storage cap** (G-022). Done for entries that do not count (ADR-0022). Live writers are G-096.
-- [ ] **Post-quantum key delivery** (G-059, Q31). Write the ADR and measure a hybrid wrap before data that must stay private for years goes in.
+- [x] **Suite id in the format** (G-064, ADR-0019 point 1). Format version 1: a suite byte on every agreement key and sealed box. Format 0 is not read.
+- [ ] **Post-quantum key delivery, the hybrid wrap** (G-059, G-061, G-062, G-070, Q31, ADR-0019 point 2). Measured: ML-KEM adds 42 to 88 KB to the browser build. Next: pick the library after its review state is checked (G-070), then the hybrid suite 2, with the request code as a file or a QR. Then signed checkpoints (G-063).
 - [ ] The spike left over from BRIEF-01 (G-015): p2panda against our log, with numbers. Low priority now that the minimal log works.
 
 ## 4. The second layer: research for another session
