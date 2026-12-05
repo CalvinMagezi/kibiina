@@ -18,6 +18,11 @@ work="${KIBIINA_FUZZ_DIR:-${TMPDIR:-/tmp}/kibiina-fuzz}"
 rss="${KIBIINA_FUZZ_RSS_MB:-2048}"
 cmd="${1:-help}"
 
+# Name the target ourselves. A prebuilt cargo-fuzz (the CI one is) can default to a musl
+# target, where the sanitizer will not build ("incompatible with statically linked libc").
+host="$(rustc +nightly -vV 2>/dev/null | sed -n 's/^host: //p')"
+host="${host:-x86_64-unknown-linux-gnu}"
+
 targets() { (cd "$crate/fuzz/fuzz_targets" && ls | sed 's/\.rs$//'); }
 
 need() {
@@ -45,7 +50,7 @@ one() {
     local t="$1" secs="$2"
     mkdir -p "$work/corpus/$t" "$work/artifacts/$t"
     echo "== $t: $secs s"
-    (cd "$crate" && cargo +nightly fuzz run "$t" "$work/corpus/$t" "$seed/$t" \
+    (cd "$crate" && cargo +nightly fuzz run --target "$host" "$t" "$work/corpus/$t" "$seed/$t" \
         -- -artifact_prefix="$work/artifacts/$t/" \
         -max_total_time="$secs" -rss_limit_mb="$rss" -timeout=10 -max_len=65536 -print_final_stats=0)
 }
@@ -69,7 +74,7 @@ all)
     ;;
 replay)
     need
-    (cd "$crate" && cargo +nightly fuzz run "${2:?target}" "${3:?file}" -- -runs=1)
+    (cd "$crate" && cargo +nightly fuzz run --target "$host" "${2:?target}" "${3:?file}" -- -runs=1)
     ;;
 keep)
     t="${2:?target name}"
