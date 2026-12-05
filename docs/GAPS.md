@@ -73,6 +73,7 @@ first session does not rediscover them.
 | G-050 | RUSTSEC-2026-0620 in curve25519-dalek 4.1.3. Only the nightly AVX-512 backend is affected and we build with stable. Ignored with a reason until the dalek crates move | medium | accepted | `deny.toml`, `.cargo/audit.toml` |
 | G-051 | The private denylist job passed with no secret set, ran only after merge, and nothing scanned commit messages, identities or ref names. Fixed in CI and hooks. A pull request that edits the workflow itself can still weaken it, so review `.github/` changes by hand | high | fixed | `.github/workflows/check.yml`, `scripts/` |
 | G-052 | The second reader fails V015 and V016 on a laptop with Python 3.15 and no `cryptography` package, on `main` too. CI passes both. Not yet looked into | low | open | `conformance/check_vectors.py` |
+| G-053 | Limits of the scans, found in review. The Claude command guard is best effort (`bash -c`, backticks and git config tricks get past it). A mailbox name ending in a benign word after a non-ASCII letter is treated as benign | low | accepted | `scripts/` |
 | G-019 | A pending entry (key missing) is stored in the chain before its payload opens. If its key later arrives but the payload does not open, the entry stays pending forever and the author's later entries pile up behind it. Needs a rule in M2 (hold, or mark bad and report) | medium | open | spec 03 check 7 |
 | G-020 | S57: `cargo audit` and `cargo deny` were not in CI. Wired as the supply chain job | medium | fixed | `.github/workflows/check.yml`, `deny.toml` |
 

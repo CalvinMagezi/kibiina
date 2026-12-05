@@ -30,8 +30,8 @@ xox[abprs]-[0-9A-Za-z-]{10,}
 -----BEGIN [A-Z ]*PRIVATE KEY-----
 AIza[0-9A-Za-z_-]{35}
 
-!/Users/(user|username|you|example|runner|Shared|Public)([^A-Za-z0-9_-]|$)
-!/home/(user|username|you|example|runner|gha-runner|ubuntu|git|linuxbrew)([^A-Za-z0-9_-]|$)
+!/Users/(user|username|you|example|runner|Shared|Public)([^A-Za-z0-9_.-]|\.([^A-Za-z0-9]|$)|$)
+!/home/(user|username|you|example|runner|gha-runner|ubuntu|git|linuxbrew)([^A-Za-z0-9_.-]|\.([^A-Za-z0-9]|$)|$)
 !/(Users|home)/<[^>]*>
 !/(Users|home)/\$[{A-Za-z]
 !/(Users|home)/\*

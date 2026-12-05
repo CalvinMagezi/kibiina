@@ -8,7 +8,8 @@
 # hook uses it). --history scans every line ever added, plus commit messages, author
 # and committer identities and ref names, in every branch ($SCAN_REVS narrows the
 # revisions). --message scans a commit message, --text any other text, comments included.
-# Photos, databases, bundles and key files are refused outside brand assets.
+# Anything git sees as binary is refused outside brand assets, as are env, key
+# and log files.
 #
 # Patterns: the in-repo baseline (scripts/personal-data-baseline.txt), plus an
 # optional extra denylist (extended regexes, one per line) from the file
@@ -34,6 +35,42 @@ blocked() {
     shopt -u nocasematch
     return "$rc"
 }
+# The blob itself is read, so no .gitattributes entry or late NUL byte hides a binary.
+has_nul() { [ "$(git cat-file blob "$1" | tr -dc '\000' | wc -c)" -gt 0 ]; }
+# Reads "git --raw -z" records and prints "blob<TAB>path" for each added file.
+raw_blobs() {
+    local meta path sha mode
+    while IFS= read -r -d '' meta; do
+        meta="${meta#$'\n'}"
+        [[ "$meta" == :* ]] || continue
+        IFS= read -r -d '' path
+        read -r _ mode _ sha _ <<< "$meta"
+        case "$mode" in 000000 | 160000) continue ;; esac
+        printf '%s\t%s\n' "$sha" "$path"
+    done
+}
+# Prints why each "blob<TAB>path" line on stdin may not be committed.
+refused_files() {
+    local sha path
+    while IFS=$'\t' read -r sha path; do
+        if blocked "$path"; then
+            echo "file type not allowed: $path"
+        elif ! [[ "$path" =~ $BLOCKED_OK ]] && has_nul "$sha"; then
+            echo "binary file not allowed: $path"
+        fi
+    done
+}
+# Line numbers of stdin that match either pattern list, with one engine for every mode.
+match_lines() {
+    local input="$work/input" rc
+    cat > "$input"
+    : > "$work/found"
+    rc=0; grep -naEf "$base" "$input" >> "$work/found" || rc=$?
+    [ "$rc" -le 1 ] || die "grep failed (status $rc)"
+    rc=0; grep -naiEf "$extra" "$input" >> "$work/found" || rc=$?
+    [ "$rc" -le 1 ] || die "grep failed (status $rc)"
+    cut -d: -f1 "$work/found" | sort -n -u
+}
 message=""
 comments=1
 history=0
@@ -51,10 +88,9 @@ die() { echo "personal-data-scan: $*" >&2; exit 2; }
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-deny="$work/deny"
 
 # Patterns only: skip comments, blanks and the "!" benign lines.
-patterns() { grep -vE '^(#|!|%|[[:space:]]*$)' "$1" || [ $? -eq 1 ]; }
+patterns() { tr -d '\r' < "$1" | grep -vE '^(#|!|%|[[:space:]]*$)' || [ $? -eq 1 ]; }
 # Baseline patterns match as written (secret shapes are case sensitive). The
 # private denylist (names, places) matches ignoring case.
 base="$work/base"
@@ -65,9 +101,6 @@ patterns "$BASELINE" > "$base"
     if [ -n "${PERSONAL_DENYLIST:-}" ]; then printf '%s\n' "$PERSONAL_DENYLIST" | patterns /dev/stdin; fi
 } > "$extra"
 [ -s "$base" ] || die "no patterns loaded"
-# One file for awk: a letter says how each pattern matches.
-{ sed 's/^/B/' "$base"; sed 's/^/X/' "$extra"; } > "$deny"
-
 benign_re=$({ grep -E '^!' "$BASELINE" || [ $? -eq 1 ]; } | sed 's/^!//' | paste -sd'|' -)
 [ -n "$benign_re" ] || benign_re='^$'
 # A control character as the sed delimiter, so patterns may contain any printable character.
@@ -76,7 +109,7 @@ d=$'\001'
 bounded_re=$({ grep -E '^%' "$BASELINE" || [ $? -eq 1 ]; } | sed 's/^%//' | paste -sd'|' -)
 [ -n "$bounded_re" ] || bounded_re='^$'
 strip_benign() {
-    sed -E -e "s${d}(^\+?|[^A-Za-z0-9._%+-])(${bounded_re})${d}\1${d}g" -e "s${d}(${benign_re})${d}${d}g"
+    sed -E -e "s${d}(^\+?|[^A-Za-z0-9._%+'-])(${bounded_re})${d}\1${d}g" -e "s${d}(${benign_re})${d}${d}g"
 }
 
 if [ -n "$message" ]; then
@@ -100,31 +133,28 @@ if [ "$history" -eq 1 ]; then
     # Added lines only, attributed to the commit and file they were added in.
     # SCAN_REVS is split on purpose: it holds several git revision arguments.
     read -r -a revs <<< "${SCAN_REVS:---all}"
-    hits=$({
+    {
         git log "${revs[@]}" --format='@@commit %h%n+%an <%ae>%n+%cn <%ce>%n%w(0,1,1)%B' | sed 's/^ /+ /'
         gitq log "${revs[@]}" -p --diff-merges=first-parent --text --no-textconv --no-ext-diff --no-color --format='@@commit %h' -U0
         printf '@@commit refs\n'
         if [ -z "${SCAN_REVS:-}" ]; then
             git for-each-ref --format='%(refname:short)%0a%(taggername) %(taggeremail)%0a%(contents)' | sed 's/^/+/'
         fi
-        } | strip_benign |
-        awk -v denyfile="$deny" '
-            BEGIN { while ((getline l < denyfile) > 0) { kind[++n] = substr(l, 1, 1); pats[n] = substr(l, 2); if (kind[n] == "X") pats[n] = tolower(pats[n]) } }
+        printf '@@commit names\n'
+        gitq log "${revs[@]}" -m --no-renames --name-only --format= | sort -u | sed 's/^/+/'
+    } | tr '\000' ' ' | strip_benign |
+        awk -v labels="$work/labels" '
             /^@@commit / { commit = $2; file = "commit metadata"; header = 0; next }
             /^diff --git / { header = 1; next }
             /^@@ / { header = 0; next }
             header { if (/^\+\+\+ /) file = substr($0, 7); next }
-            /^\+/ {
-                for (i = 1; i <= n; i++) if ((kind[i] == "B" ? $0 : tolower($0)) ~ pats[i]) { seen[file " (commit " commit ")"] = 1; break }
-            }
-            END { for (k in seen) print k }' | sort)
-    # The patch text cannot show a binary file, so added and renamed paths are checked too.
-    added=$(gitq log "${revs[@]}" -m --no-renames --diff-filter=A --name-only --format=)
-    while IFS= read -r file; do
-        if blocked "$file"; then
-            hits+="${hits:+$'\n'}file type not allowed in history: $file"
-        fi
-    done < <(printf '%s\n' "$added" | sort -u)
+            /^\+/ { print substr($0, 2); print file " (commit " commit ")" > labels }' > "$work/added"
+    : >> "$work/labels"
+    match_lines < "$work/added" > "$work/numbers"
+    hits=$(awk 'NR == FNR { want[$1] = 1; next } FNR in want' "$work/numbers" "$work/labels" | sort -u)
+    gitq log "${revs[@]}" -m --no-renames --raw --no-abbrev -z --format= | raw_blobs | sort -u > "$work/blobs"
+    refused=$(refused_files < "$work/blobs")
+    if [ -n "$refused" ]; then hits+="${hits:+$'\n'}$refused"; fi
     if [ -n "$hits" ]; then
         printf 'personal data added in history:\n%s\n' "$hits"
         echo "personal-data-scan: history matches" >&2
@@ -136,23 +166,36 @@ fi
 
 hits=0
 if [ "$staged" -eq 1 ]; then
-    list() { git diff --cached --name-only -z --diff-filter=ACMR -- . ':!Cargo.lock' ':!*.lock'; }
+    list() { git diff --cached --name-only -z --diff-filter=ACMRT -- . ':!Cargo.lock' ':!*.lock'; }
     content() { git show ":$1"; }
+    against=HEAD
+    git rev-parse -q --verify HEAD >/dev/null || against=$(git hash-object -t tree /dev/null)
 else
     list() { git ls-files -z -- . ':!Cargo.lock' ':!*.lock'; }
     content() { cat -- "$1"; }
+    # Compared with the empty tree, so every file in the index is listed.
+    against=$(git hash-object -t tree /dev/null)
 fi
+git diff --cached --raw --no-abbrev -z --no-renames --diff-filter=AMT "$against" | raw_blobs > "$work/blobs"
+refused=$(refused_files < "$work/blobs")
+if [ -n "$refused" ]; then
+    printf '%s\n' "$refused"
+    hits=1
+fi
+# File names are published too.
+gitq diff --cached --name-only --no-renames --diff-filter=AMT "$against" > "$work/names"
+named=$(strip_benign < "$work/names" | match_lines | wc -l)
+if [ "$named" -gt 0 ]; then
+    echo "personal data in $((named)) file name(s)"
+    hits=$((hits + 1))
+fi
+
 while IFS= read -r -d '' file; do
     if [ -f "$ALLOW" ] && grep -qxF -- "$file" "$ALLOW"; then continue; fi
     if [ "$staged" -eq 0 ] && [ ! -f "$file" ]; then continue; fi
-    if blocked "$file"; then
-        echo "file type not allowed: $file"
-        hits=$((hits + 1))
-        continue
-    fi
     # Allowed brand images have no text to scan.
     if [[ "$file" =~ $BLOCKED_OK ]]; then continue; fi
-    cleaned=$(content "$file" | strip_benign)
+    cleaned=$(content "$file" | tr '\000' ' ' | strip_benign)
     # grep: 0 = matches, 1 = none, 2+ = error. An empty denylist file matches nothing.
     a=""; b=""
     a=$(printf '%s\n' "$cleaned" | grep -nIEf "$base") || { rc=$?; [ "$rc" -eq 1 ] || die "grep failed on $file (status $rc)"; a=""; }
