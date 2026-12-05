@@ -35,6 +35,7 @@ and tests pass. Consumers still set the order of work (ADR-0007): no marketing
 site, no registry name hunts, no extra language SDKs, no brand work (ADR-0011).
 
 - **Gates before any pull request:** `./scripts/check.sh` must pass. It runs the personal-data scan, format check, clippy with warnings denied, all tests, doc tests and the docs lint.
+- **Before you `git add` anything, run `./scripts/preflight.sh`.** It shows whether the scan would refuse what `git add -A` stages (a downloaded wheel, an archive, a photo, a database), checks your unpushed commits and the gap, question and ADR numbers. It matters most where the hooks do not load (a project thread, a second clone). A pushed branch cannot be cleaned: a stray binary means deleting the branch. Download tools and fixtures outside the repository, never `pip download` or `curl -O` inside it, and add files by name, not with `git add -A`. Take the next free number for a gap, question or ADR only after fetching `origin/main`, and use the range your brief gives you: `scripts/lint-ids.py` fails the second branch to land.
 - **Install the hook once per clone:** `./scripts/install-hooks.sh`. It checks commits, commit messages and pushes for personal data and secrets, and formats staged Rust files. A push to this public repository is publication: never skip a hook. Cloud sessions install the hooks from `.claude/settings.json`. Do not commit photos, databases, logs, bundles or any other binary file. The one exception is page media in `site/media/`, listed by hash in `site/media/SHA256SUMS` (ADR-0020). Start cloud sessions on this repository alone: with several repositories, or inside a project thread, these hooks do not load. If a scan fails on a pushed branch, delete the branch, open no pull request and tell the maintainer.
 - **Disk space.** The developer's laptop fills up. Run `./scripts/disk-check.sh` before any build. Stop if free space is under 20 GB. Prefer `cargo check` and `cargo nextest run -p <crate>` over full builds. Keep any spike's build output out of the workspace and delete it when done. Do not install large toolchains (Android NDK, emulators) without asking.
 - **One branch per task, small commits.** Do not commit or push unless asked. If asked, end commit messages with the attribution lines the session supplies.
@@ -73,6 +74,7 @@ farmer's relative on a cheap phone, not for engineers.
 | `crates/kibiina-crypto` | The only crate with crypto dependencies (ADR-0006) |
 | `crates/kibiina-store` | The `Store` trait, an in-memory store and the SQLite store |
 | `crates/kibiina-sync` | Blind stores, sealed segments, the folder road (push and pull) |
+| `crates/kibiina-net` | The hub (a blind store served over HTTP, `docs/HUB.md`) and its client. `std` plus the Noise channel of ADR-0023, no TLS (ADR-0021) |
 | `crates/kibiina-node` | What one device does: keys, profile, invites, bundles, sync. The CLI is a thin layer over it |
 | `crates/kibiina-testkit` | Shared test helpers with throwaway keys |
 | `crates/kibiina-backup` | The recovery phrase (word list, encoding) and the health rules |

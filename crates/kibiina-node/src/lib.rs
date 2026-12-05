@@ -11,7 +11,8 @@ pub mod health;
 #[cfg(feature = "native")]
 pub mod keep;
 pub mod listed;
+pub mod peek;
 pub mod profile;
 pub mod recover;
 
-pub use profile::{Created, Profile, Row, set_clock};
+pub use profile::{Created, HubRoster, Profile, Row, set_clock};

@@ -51,6 +51,15 @@ describe("the contract", () => {
     assert.equal((await fetch(`${base}/missing`)).status, 404);
   });
 
+  it("lists only the names after a given one, for a device that is caught up", async () => {
+    const { base } = await start();
+    for (const n of ["a/1.seg", "a/2.seg", "a/3.seg", "b/1.seg"]) await put(base, n, "x");
+    const list = async (q) => (await fetch(`${base}/?list=${q}`)).json();
+    assert.deepEqual(await list("a/&after=a/1.seg"), ["a/2.seg", "a/3.seg"]);
+    assert.deepEqual(await list("a/&after=a/3.seg"), []);
+    assert.deepEqual(await list("a/"), ["a/1.seg", "a/2.seg", "a/3.seg"]);
+  });
+
   it("refuses a write that does not say put-if-absent, and bad names", async () => {
     const { base } = await start();
     assert.equal((await fetch(`${base}/x`, { method: "PUT", body: "x" })).status, 400);
@@ -92,6 +101,16 @@ describe("safe by default", () => {
     assert.equal(await status(`attacker.example:${port}`), 403);
     assert.equal(await status(`localhost:${port}`), 200);
     assert.equal(await status(`127.0.0.1:${port}`), 200);
+  });
+
+  it("tells the browser to remember its permission check for two hours", async () => {
+    const { base } = await start();
+    const pre = await fetch(`${base}/x`, {
+      method: "OPTIONS",
+      headers: { origin: "http://127.0.0.1:8080", "access-control-request-method": "PUT" },
+    });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get("access-control-max-age"), "7200");
   });
 
   it("keeps a tokenless store away from pages of other sites", async () => {

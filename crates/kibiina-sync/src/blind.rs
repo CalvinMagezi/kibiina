@@ -39,6 +39,37 @@ pub trait BlindStore {
 
     /// Every name that starts with `prefix`, sorted.
     fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError>;
+
+    /// The names that start with `prefix` and sort after `after`, sorted. A store
+    /// that can answer this without sending the names before `after` saves a
+    /// slow link most of a listing (G-151). The default lists everything and
+    /// filters, so every store stays correct.
+    fn list_after(&self, prefix: &str, after: &str) -> Result<Vec<String>, StoreError> {
+        Ok(self
+            .list(prefix)?
+            .into_iter()
+            .filter(|n| n.as_str() > after)
+            .collect())
+    }
+}
+
+/// A borrowed store is a store, so two devices can share one in a test.
+impl<T: BlindStore + ?Sized> BlindStore for &T {
+    fn put_if_absent(&self, name: &str, bytes: &[u8]) -> Result<bool, StoreError> {
+        (**self).put_if_absent(name, bytes)
+    }
+
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        (**self).get(name)
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        (**self).list(prefix)
+    }
+
+    fn list_after(&self, prefix: &str, after: &str) -> Result<Vec<String>, StoreError> {
+        (**self).list_after(prefix, after)
+    }
 }
 
 const MAX_NAME_LEN: usize = 200;
@@ -98,13 +129,26 @@ impl BlindStore for DirBlindStore {
             .parent()
             .ok_or_else(|| StoreError::BadName(name.to_string()))?;
         fs::create_dir_all(dir)?;
-        let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp = dir.join(format!(".tmp-{}-{n}", std::process::id()));
-        {
-            let mut f = fs::File::create(&tmp)?;
-            f.write_all(bytes)?;
-            f.sync_all()?;
+        // A name made fresh and never opened through a link, so a file planted
+        // beside the segments cannot make us write somewhere else (G-133).
+        let (tmp, mut f) = loop {
+            let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let tmp = dir.join(format!(".tmp-{}-{n}", std::process::id()));
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&tmp)
+            {
+                Ok(f) => break (tmp, f),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.into()),
+            }
+        };
+        if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e.into());
         }
+        drop(f);
         let linked = fs::hard_link(&tmp, &target);
         let _ = fs::remove_file(&tmp);
         match linked {

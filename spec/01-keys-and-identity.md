@@ -44,6 +44,7 @@ with it.
 | `circle/v0/segment-tag` | Segment name tags |
 | `circle/v0/recovery-locate` | Where a blank device looks for the recovery pointer. Over the whole public key with its suite byte |
 | `circle/v0/wrap-key` | The key that seals a plaintext under a suite 2 shared secret |
+| `circle/v0/checkpoint-pq-seed` | The seed of a device's ML-DSA checkpoint key, from its signing seed |
 | `circle/v0/recovery-keys` | Deriving the recovery key pair. The Argon2id salt, and with `/sign` and `/agree` the two HKDF info strings |
 | `circle/v0/blob-key` | Per-blob encryption key, nonces, content hash and the blob directory tag (spec 07) |
 | `circle/v0/blob-chunk` | The name of a sealed blob chunk |

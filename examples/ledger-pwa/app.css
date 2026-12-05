@@ -15,8 +15,8 @@ label{display:block;color:var(--muted);font-size:.9rem}
 table{width:100%;border-collapse:collapse}td,th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top;font-size:.95rem}
 .words{columns:2;font-size:1.4rem;font-weight:700;list-style:none;padding:12px 12px 12px 36px;border:3px solid var(--ink);border-radius:8px}
 .words li::marker{color:var(--muted);font-weight:400}
-#notice,#update{background:var(--card);border-left:6px solid var(--blue);padding:8px 12px;margin:8px 0;border-radius:4px}
-#notice.bad{border-color:var(--bad)}.code{word-break:break-all;font-family:ui-monospace,monospace;font-size:.85rem;background:var(--card);padding:8px;border-radius:8px}
+#notice,#update,#insecure{background:var(--card);border-left:6px solid var(--blue);padding:8px 12px;margin:8px 0;border-radius:4px}
+#notice.bad,#insecure{border-color:var(--bad)}.code{word-break:break-all;font-family:ui-monospace,monospace;font-size:.85rem;background:var(--card);padding:8px;border-radius:8px}
 details{margin:12px 0}summary{cursor:pointer;color:var(--blue);padding:8px 0}.me{font-weight:700}
 label.check{display:flex;gap:8px;align-items:center}label.check input{width:auto;min-height:0;margin:0}
 img.thumb{display:block;max-width:96px;max-height:96px;border-radius:6px;border:1px solid var(--line);cursor:zoom-in;margin:4px 0}img.thumb.full{max-width:100%;max-height:none;cursor:default}.sending{color:var(--warn);font-size:.85rem}

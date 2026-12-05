@@ -3,6 +3,7 @@ use std::process::Command;
 fn kibiina(args: &[&str]) -> (Option<i32>, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_kibiina"))
         .args(args)
+        .env("KIBIINA_HINTS", "1")
         .output()
         .expect("the kibiina binary runs");
     (
@@ -119,6 +120,7 @@ fn kibiina_in(args: &[&str], input: &str) -> (Option<i32>, String, String) {
     use std::process::Stdio;
     let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
         .args(args)
+        .env("KIBIINA_HINTS", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -215,17 +217,469 @@ fn the_words_on_the_card_bring_everything_back_through_the_command_line() {
     assert!(list.contains("milk was high"), "{list}");
 
     // A checkpoint and its proof are checked by someone who has no circle at all.
-    let (_, out, _) = kibiina(&["checkpoint", "--home", &home]);
-    let cp = out
+    // The checkpoint travels as a file: with the post-quantum signature it is long.
+    let cp_file = p("checkpoint.txt");
+    let (code, out, err) = kibiina(&["checkpoint", "--home", &home, "--out", &cp_file]);
+    assert_eq!(code, Some(0), "{err}");
+    let fingerprint: String = out
         .lines()
-        .find(|l| l.starts_with("kib1-chk-"))
-        .expect("a checkpoint code")
-        .to_string();
+        .find_map(|l| l.strip_prefix("Its long-term key, for your partner to keep: "))
+        .expect("the key is printed")
+        .split(' ')
+        .collect();
+    assert_eq!(fingerprint.len(), 64);
+    let at_cp = format!("@{cp_file}");
     kibiina(&["add", "farm.note", "later", "--home", &home]);
     let proof = p("proof.bin");
-    assert_eq!(kibiina(&["proof", &cp, &proof, "--home", &home]).0, Some(0));
-    let (code, out, err) = kibiina(&["verify", &cp, &proof]);
+    assert_eq!(
+        kibiina(&["proof", &at_cp, &proof, "--home", &home]).0,
+        Some(0)
+    );
+    let (code, out, err) = kibiina(&["verify", &at_cp, &proof]);
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("Good."), "{out}");
+    assert!(out.contains("a quantum computer cannot forge"), "{out}");
+    assert!(out.contains(&format!("--pin {fingerprint}")), "{out}");
+    // With the right pin it passes. With another key's pin it is refused.
+    let (code, out, _) = kibiina(&["verify", &at_cp, &proof, "--pin", &fingerprint]);
+    assert_eq!(code, Some(0));
+    assert!(out.contains("matches the key you pinned"), "{out}");
+    let (code, _, err) = kibiina(&["verify", &at_cp, &proof, "--pin", &"ab".repeat(32)]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("pinned"), "{err}");
     let _ = std::fs::remove_dir_all(&base);
+}
+
+fn kibiina_env(
+    args: &[&str],
+    input: &str,
+    home_env: &std::path::Path,
+) -> (Option<i32>, String, String) {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+        .args(args)
+        .env("KIBIINA_HINTS", "1")
+        .env("HOME", home_env)
+        .env("KIBIINA_LABEL", "test-machine")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the kibiina binary runs");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+        String::from_utf8_lossy(&out.stderr).into_owned(),
+    )
+}
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let base = std::env::temp_dir().join(format!("kibiina-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    base
+}
+
+/// A new device is let in by carrying two files, with no code typed or pasted.
+/// Also the old dead end: joining with no folder, then fixing it.
+#[test]
+fn a_device_is_let_in_by_files_and_a_missing_folder_is_explained() {
+    let base = scratch("files");
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home_a, home_b, folder) = (p("a"), p("b"), p("shared"));
+    let (req, inv) = (p("request.txt"), p("invite.txt"));
+
+    assert_eq!(
+        kibiina(&["init", "farm", "--home", &home_a, "--folder", &folder]).0,
+        Some(0)
+    );
+
+    let (code, out, err) = kibiina(&[
+        "request", "--home", &home_b, "--label", "laptop B", "--out", &req,
+    ]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Wrote the request"), "{out}");
+    assert!(out.contains("This device is "), "{out}");
+    assert!(
+        !out.contains("kib1-req-"),
+        "the code goes to the file, not the screen: {out}"
+    );
+    let request = std::fs::read_to_string(&req).unwrap();
+    assert!(request.starts_with("kib1-req-"));
+
+    // The codes the wrong way round are named, not just refused.
+    let (code, _, err) = kibiina(&["invite", &format!("@{inv}"), "--home", &home_a]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("could not read"), "{err}");
+
+    let (code, out, err) = kibiina(&[
+        "invite",
+        &format!("@{req}"),
+        "--home",
+        &home_a,
+        "--out",
+        &inv,
+    ]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Wrote it to"), "{out}");
+    assert!(out.contains("Letting in \"laptop B\""), "{out}");
+    assert!(err.contains("kibiina sync"), "a next step is said: {err}");
+    let invite = std::fs::read_to_string(&inv).unwrap();
+    assert!(invite.starts_with("kib1-inv-"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for f in [&req, &inv] {
+            let mode = std::fs::metadata(f).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "{f} is private");
+        }
+    }
+    let (code, _, err) = kibiina(&["join", &req, "--home", &home_b]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("a request code, not an invite code"), "{err}");
+    assert_eq!(kibiina(&["sync", "--home", &home_a]).0, Some(0));
+
+    // A wrapped invite on standard input works, and the home stays private.
+    let wrapped: String = invite
+        .trim()
+        .as_bytes()
+        .chunks(60)
+        .map(|c| String::from_utf8_lossy(c).into_owned())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (code, out, err) = kibiina_in(&["join", "-", "--home", &home_b], &wrapped);
+    assert_eq!(code, Some(0), "{err}");
+    // No folder yet: it says exactly what to type, and that works.
+    assert!(out.contains("does not know the shared folder"), "{out}");
+    assert!(err.contains("kibiina sync --folder"), "{err}");
+    let (code, _, err) = kibiina(&["sync", "--home", &home_b]);
+    assert_eq!(code, Some(1));
+    assert!(!err.contains("bad encoding"), "{err}");
+    assert!(err.contains("kibiina sync --folder"), "{err}");
+    let (code, _, err) = kibiina(&["sync", "--folder", &folder, "--home", &home_b]);
+    assert_eq!(code, Some(0), "{err}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&home_b).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o700, "the home is closed to other people");
+    }
+}
+
+#[test]
+fn the_guided_setup_starts_a_circle_and_lets_a_second_device_in() {
+    let base = scratch("setup");
+    let home = base.join("user");
+    let synced = home.join("Dropbox");
+    std::fs::create_dir_all(&synced).unwrap();
+    let (a, b) = (
+        base.join("a").to_string_lossy().into_owned(),
+        base.join("b").to_string_lossy().into_owned(),
+    );
+
+    // First device: 1 (start), device name, circle name, folder 1, no card.
+    let (code, out, err) = kibiina_env(&["setup", "--home", &a], "1\nlaptop\nfarm\n1\nn\n", &home);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    assert!(out.contains("THE EIGHT WORDS"), "{out}");
+    assert!(home.join("Dropbox/kibiina").is_dir());
+
+    // Second device: 2 (join, step one), name, folder 1. It makes a request file and stops.
+    let (code, out, err) = kibiina_env(&["setup", "--home", &b], "2\nphone\n1\n", &home);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    let request = home.join("kibiina-request-phone.txt");
+    assert!(request.is_file(), "{out}");
+
+    // First device again: now it is in a circle, so it offers to let a device in.
+    let answer = format!("1\n{}\ny\n", request.display());
+    let (code, out, err) = kibiina_env(&["setup", "--home", &a], &answer, &home);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    assert!(out.contains("already in the circle \"farm\""), "{out}");
+    let invite = std::fs::read_dir(&home)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("kibiina-invite-")
+        })
+        .expect("an invite file was written");
+
+    // Second device finishes through setup: 3 (I have the invite), folder 1, the file.
+    let answer = format!("3\n1\n{}\n", invite.display());
+    let (code, out, err) = kibiina_env(&["setup", "--home", &b], &answer, &home);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    // An empty input must not hang or invent an answer.
+    let (code, _, err) = kibiina_env(
+        &["setup", "--home", &base.join("c").to_string_lossy()],
+        "",
+        &home,
+    );
+    assert_eq!(code, Some(1));
+    assert!(err.contains("no answer"), "{err}");
+    let (_, members, _) = kibiina(&["members", "--home", &b]);
+    assert!(members.contains("phone"), "{members}");
+}
+
+#[test]
+fn doctor_says_what_to_fix_and_changes_nothing() {
+    let base = scratch("doctor");
+    let (home, folder) = (
+        base.join("a").to_string_lossy().into_owned(),
+        base.join("shared").to_string_lossy().into_owned(),
+    );
+    let (code, out, _) = kibiina(&["doctor", "--home", &home]);
+    assert_eq!(code, Some(1));
+    assert!(out.contains("not in a circle"), "{out}");
+    assert!(out.contains("kibiina setup"), "{out}");
+
+    kibiina(&["init", "farm", "--home", &home, "--folder", &folder]);
+    kibiina(&["sync", "--home", &home]);
+    let (code, out, _) = kibiina(&["doctor", "--home", &home]);
+    assert_eq!(code, Some(1), "the words are untested: {out}");
+    assert!(out.contains("in the circle \"farm\""), "{out}");
+    assert!(out.contains("is there and can be read"), "{out}");
+    assert!(out.contains("restore-test"), "{out}");
+
+    std::fs::remove_dir_all(&folder).unwrap();
+    let (_, out, _) = kibiina(&["doctor", "--home", &home]);
+    assert!(out.contains("is not there right now"), "{out}");
+}
+
+#[test]
+fn small_kindnesses() {
+    let base = scratch("kind");
+    let home = base.join("a").to_string_lossy().into_owned();
+    // Options before the command work.
+    kibiina(&["init", "farm", "--home", &home]);
+    let (code, out, _) = kibiina(&["--home", &home, "list"]);
+    assert_eq!(code, Some(0));
+    assert!(out.contains("No records yet"), "{out}");
+    // An empty record is refused.
+    let (code, _, err) = kibiina(&["add", "farm.note", "--home", &home]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("nothing to save"), "{err}");
+    // Errors do not wear the word "encoding" when it is not about encoding.
+    let (_, _, err) = kibiina(&["list", "--home", &base.join("empty").to_string_lossy()]);
+    assert!(!err.contains("bad encoding"), "{err}");
+    // Help leads a new person to setup, and lists the commands that exist.
+    let (_, out, _) = kibiina(&["help"]);
+    assert!(out.contains("kibiina setup"), "{out}");
+    for c in ["doctor", "new-words", "completions", "keep", "fetch"] {
+        assert!(out.contains(c), "help lists {c}");
+    }
+    let (code, out, _) = kibiina(&["completions", "bash"]);
+    assert_eq!(code, Some(0));
+    assert!(out.contains("complete") && out.contains("setup"), "{out}");
+}
+
+/// A script that joins stderr to stdout and takes the last line as the code
+/// (as `scripts/device-smoke.sh` does) must still get the code.
+#[test]
+fn next_steps_stay_out_of_a_script_that_reads_the_last_line() {
+    let base = scratch("quiet");
+    let (a, b) = (
+        base.join("a").to_string_lossy().into_owned(),
+        base.join("b").to_string_lossy().into_owned(),
+    );
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+            .args(args)
+            .output()
+            .unwrap();
+        let mut all = String::from_utf8_lossy(&out.stdout).into_owned();
+        all.push_str(&String::from_utf8_lossy(&out.stderr));
+        all
+    };
+    run(&["init", "farm", "--home", &a]);
+    let req = run(&["request", "--home", &b]);
+    assert!(
+        req.lines().last().unwrap().starts_with("kib1-req-"),
+        "{req}"
+    );
+    assert!(!req.contains("Next:"), "{req}");
+}
+
+/// A hub started by the command, three devices that share no folder, a
+/// restore from the hub, and the refusals a stranger gets.
+#[test]
+fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    struct Stop(std::process::Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let base = std::env::temp_dir().join(format!("kibiina-cli-hub-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (hub_home, home_a, home_b, blank) = (p("hubhome"), p("a"), p("b"), p("blank"));
+
+    // On loopback and a free port by default: no open port on the network.
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+        .args(["hub", "--home", &hub_home, "--listen", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let hub = Stop(child);
+    let mut link = String::new();
+    let mut said = String::new();
+    while let Some(Ok(l)) = lines.next() {
+        said.push_str(&l);
+        said.push('\n');
+        if let Some(rest) = l.trim().strip_prefix("kibiina link ") {
+            link = rest.to_string();
+            break;
+        }
+    }
+    // The line is the secure road's: the hub's public key, a colon, the secret.
+    assert!(link.starts_with("khub://"), "{said}");
+    assert!(said.contains("Only this device can reach it"), "{said}");
+    let token = link
+        .trim_start_matches("khub://")
+        .split('@')
+        .next()
+        .unwrap()
+        .split_once(':')
+        .unwrap()
+        .1
+        .to_string();
+    assert!(token.len() == 64 && !said.contains("0.0.0.0"), "{said}");
+    // The key is in a file only its owner can read.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(base.join("hubhome/hub.channel"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o077,
+            0,
+            "the token file is open to others: {mode:o}"
+        );
+    }
+
+    let (code, out, err) = kibiina(&["init", "farm", "--home", &home_a, "--hub", &link]);
+    assert_eq!(code, Some(0), "{err}");
+    let words: Vec<String> = out
+        .lines()
+        .filter_map(|l| {
+            let (n, w) = l.trim().split_once(". ")?;
+            (n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) && !w.contains(' '))
+                .then(|| w.to_string())
+        })
+        .collect();
+    assert_eq!(words.len(), 8, "{out}");
+    kibiina(&["add", "farm.note", "bought", "feed", "--home", &home_a]);
+    let (code, out, err) = kibiina(&["sync", "--home", &home_a]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("This used about"), "{out}");
+    // The address is kept without the key.
+    let (_, status, _) = kibiina(&["status", "--home", &home_a]);
+    assert!(!status.contains(&token));
+    assert!(
+        !std::fs::read(base.join("a/state.db"))
+            .unwrap()
+            .windows(token.len())
+            .any(|w| w == token.as_bytes())
+    );
+
+    // The second device is linked with the one pasted line, then joins.
+    let (_, out, _) = kibiina(&["request", "--home", &home_b, "--label", "farm phone"]);
+    let request = out.lines().last().unwrap().to_string();
+    let (_, out, _) = kibiina(&["invite", &request, "--home", &home_a]);
+    let invite = out.lines().last().unwrap().to_string();
+    let (code, out, err) = kibiina(&["link", &link, "--home", &home_b]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Reached the hub"), "{out}");
+    assert_eq!(kibiina(&["join", &invite, "--home", &home_b]).0, Some(0));
+    kibiina(&["sync", "--home", &home_a]);
+    assert_eq!(kibiina(&["sync", "--home", &home_b]).0, Some(0));
+    let (_, list, _) = kibiina(&["list", "--home", &home_b]);
+    assert!(list.contains("bought feed"), "{list}");
+
+    // Kept files travel the same road.
+    let src = p("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(base.join("src/notes.txt"), b"herd list").unwrap();
+    assert_eq!(kibiina(&["keep", &src, "--home", &home_a]).0, Some(0));
+    kibiina(&["sync", "--home", &home_a]);
+    kibiina(&["sync", "--home", &home_b]);
+    let out_dir = p("fetched");
+    let (code, _, err) = kibiina(&["fetch", &out_dir, "--home", &home_b]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(
+        std::fs::read(base.join("fetched/notes.txt")).unwrap(),
+        b"herd list"
+    );
+
+    // The words restore a blank device from the hub alone, through the
+    // recovery member's key (a blank device is not on the hub's list), and the restore test passes.
+    let phrase = words.join(" ");
+    let (code, out, err) = kibiina_in(&["restore-test", "--home", &home_a], &phrase);
+    assert_eq!(code, Some(0), "{out} {err}");
+    assert!(out.contains("PASSED"), "{out}");
+    let (code, out, err) = kibiina_in(&["restore", "--home", &blank, "--hub", &link], &phrase);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Got it back"), "{out}");
+    let (_, list, _) = kibiina(&["list", "--home", &blank]);
+    assert!(list.contains("bought feed"), "{list}");
+
+    // Strangers last: a few wrong hellos shut their address out for a minute,
+    // and every device here is on 127.0.0.1.
+    // A stranger with the wrong secret gets no answer, and is told in plain
+    // words that the link or the list is wrong. The link itself is saved.
+    let wrong = link.replace(&token, &"00".repeat(32));
+    let (code, out, _) = kibiina(&["link", &wrong, "--home", &p("stranger")]);
+    assert_eq!(code, Some(0));
+    assert!(out.contains("secure hello"), "{out}");
+    // The right line from a device the circle does not list gets the same.
+    let (code, out, _) = kibiina(&["link", &link, "--home", &p("stranger2")]);
+    assert_eq!(code, Some(0));
+    assert!(out.contains("secure hello"), "{out}");
+
+    drop(hub);
+    // With the hub gone, a sync says so and does not lose anything.
+    let (code, _, err) = kibiina(&["sync", "--home", &home_a]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("cannot reach the hub"), "{err}");
+    let (_, list, _) = kibiina(&["list", "--home", &home_a]);
+    assert!(list.contains("bought feed"), "{list}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// Any command opens a home, and that used to fix the device's name for good.
+#[test]
+fn a_label_given_later_still_names_a_device_that_has_not_joined() {
+    let base = scratch("label");
+    let (a, b) = (
+        base.join("a").to_string_lossy().into_owned(),
+        base.join("b").to_string_lossy().into_owned(),
+    );
+    kibiina(&["init", "farm", "--home", &a]);
+    // The first thing a new person types is not always `request`.
+    let (code, _, _) = kibiina(&["status", "--home", &b]);
+    assert_eq!(code, Some(1));
+    let (_, out, _) = kibiina(&["request", "--home", &b, "--label", "farm iPad"]);
+    let request = out.lines().last().unwrap().to_string();
+    let (_, out, _) = kibiina(&["invite", &request, "--home", &a]);
+    assert!(out.contains("Letting in \"farm iPad\""), "{out}");
 }
