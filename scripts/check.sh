@@ -34,6 +34,9 @@ if command -v node >/dev/null 2>&1; then
   echo "== probe script syntax"
   node --check apps/hosting-probe/probe.js
   node --check apps/hosting-probe/sw.js
+  echo "== explainer page"
+  node site/check.mjs
+  node --check site/sw.js
 fi
 
 echo "all gates green"
