@@ -21,3 +21,21 @@ pub use pointer::{
 pub use segment::{
     Segment, SegmentName, author_tag, circle_tag, decode_segment, encode_segment, parse_segment,
 };
+
+/// Private parsers, opened for `crates/kibiina-fuzz` and nothing else.
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzzing {
+    use kibiina_core::crypto::KeyAgreement;
+    use kibiina_core::error::Error;
+
+    pub use crate::pointer::Pointer;
+
+    pub fn open_pointer(
+        boxes: &dyn KeyAgreement,
+        secret: &[u8; 32],
+        bytes: &[u8],
+    ) -> Result<Pointer, Error> {
+        crate::pointer::open(boxes, secret, bytes)
+    }
+}

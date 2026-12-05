@@ -11,6 +11,10 @@ publish.workspace = true
 [dependencies]
 kibiina-core = { path = "../kibiina-core" }
 
+[features]
+# Opens a private parser to crates/kibiina-fuzz. Never for production.
+fuzzing = []
+
 [dev-dependencies]
 kibiina-crypto = { path = "../kibiina-crypto" }
 kibiina-testkit = { path = "../kibiina-testkit" }

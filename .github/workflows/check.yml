@@ -229,10 +229,33 @@ jobs:
       - name: Run the browser scenarios
         run: NODE_PATH="$(npm root -g)" ./scripts/web-test.sh
 
+  # Coverage guided fuzzing, a few seconds per target. The long runs are local
+  # (docs/FUZZING.md). Nightly Rust is needed only here and only for this job.
+  fuzz:
+    name: Fuzz smoke (every parser, 15 s each)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            .
+            crates/kibiina-fuzz/fuzz
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-fuzz
+      - run: ./scripts/fuzz.sh smoke 15
+
   all-green:
     # Named by event, so the push run (the branch's own scanner) cannot satisfy the required check.
     name: ${{ github.event_name == 'pull_request' && 'All required checks' || 'All checks (push)' }}
-    needs: [personal-data, personal-data-denylist, secrets, supply-chain, workflow-lint, gates, packaging, web]
+    needs: [personal-data, personal-data-denylist, secrets, supply-chain, workflow-lint, gates, packaging, web, fuzz]
     if: always()
     runs-on: ubuntu-latest
     steps:

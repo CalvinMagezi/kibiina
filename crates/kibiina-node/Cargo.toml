@@ -19,6 +19,8 @@ kibiina-sync = { path = "../kibiina-sync" }
 default = ["native"]
 # Keys in a file and SQLite on disk. Off for the browser build.
 native = ["kibiina-store/sqlite"]
+# Opens a few private parsers to crates/kibiina-fuzz. Never for production.
+fuzzing = []
 
 [dev-dependencies]
 kibiina-testkit = { path = "../kibiina-testkit" }

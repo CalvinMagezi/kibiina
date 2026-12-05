@@ -1,0 +1,23 @@
+[package]
+name = "kibiina-fuzz"
+description = "Kibiina: fuzz targets and property tests for everything that reads bytes or text from outside. Not shipped."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+kibiina-backup = { path = "../kibiina-backup" }
+kibiina-core = { path = "../kibiina-core" }
+kibiina-crypto = { path = "../kibiina-crypto" }
+kibiina-node = { path = "../kibiina-node", features = ["fuzzing"] }
+kibiina-sync = { path = "../kibiina-sync", features = ["fuzzing"] }
+kibiina-testkit = { path = "../kibiina-testkit" }
+
+[dev-dependencies]
+proptest = { version = "1", default-features = false, features = ["std"] }
+
+[lints]
+workspace = true
