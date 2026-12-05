@@ -7,6 +7,10 @@
 *.key
 *.secret
 .vault/
+*.pem
+denylist
+.claude/settings.local.json
+.claude/worktrees/
 node_modules/
 dist/
 # Local scratch for the spike. Its build output is large; keep it out of git.

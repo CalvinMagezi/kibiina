@@ -37,3 +37,5 @@ AIza[0-9A-Za-z_-]{35}
 !@(example\.(com|org|net)|users\.noreply\.github\.com|localhost|domain\.tld)([^A-Za-z0-9_-]|$)
 !(noreply|no-reply|git|me|you|user|admin|name|email|alerts?|ops|security|hello|test|foo|someone)@[A-Za-z0-9.-]+
 !@anthropic\.com([^A-Za-z0-9_-]|$)
+!support@github\.com
+!settings\.local\.json

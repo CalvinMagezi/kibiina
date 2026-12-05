@@ -73,5 +73,27 @@ git add old.md && git commit -qm leak
 git rm -q old.md && git commit -qm remove
 expect_clean "$deny"
 LEAK="Zebra Farm" expect_hit --history "$deny"
+# Commit metadata and messages count as history.
+mkdir meta && cd meta
+git init -q .
+git config user.email "test@example.com"
+git config user.name "test"
+cp -R ../scripts .
+git add scripts && git commit -qm base
+expect_clean --history
+git commit -q --allow-empty -m "met the Zebra Farm owner"
+LEAK="Zebra Farm" expect_hit --history "$deny"
+git reset -q --hard HEAD~1
+GIT_AUTHOR_EMAIL="someone.real""@gmail.com" git commit -q --allow-empty -m id
+LEAK="someone.real""@gmail.com" expect_hit --history
+printf 'about Zebra Farm\n' > msg
+LEAK="Zebra Farm" expect_hit --message msg "$deny"
+printf 'fine\n# Zebra Farm in a comment\n' > msg
+expect_clean --message msg "$deny"
+
+# Files the scan cannot read are refused.
+printf 'x' > photo.jpg
+git add photo.jpg
+LEAK="no-text" expect_hit --staged
 rm -f "$deny"
 echo "personal-data-scan-test: ok"

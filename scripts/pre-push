@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# The repository is public, so a push is publication. Scan what is about to leave.
+set -euo pipefail
+DENYLIST="${KIBIINA_DENYLIST:-$HOME/.config/kibiina/denylist}"
+zero=0000000000000000000000000000000000000000
+while read -r _ sha remote_ref _; do
+    [ "$sha" = "$zero" ] && continue
+    ref_text=$(mktemp)
+    printf '%s\n' "$remote_ref" > "$ref_text"
+    bash scripts/personal-data-scan.sh --message "$ref_text" "$DENYLIST"
+    rm -f "$ref_text"
+    SCAN_REVS="$sha --not --remotes" bash scripts/personal-data-scan.sh --history "$DENYLIST"
+done

@@ -22,7 +22,7 @@ to remember for the people this is for, we will ask you to hold it.
 ```sh
 git clone https://github.com/<owner>/kibiina
 cd kibiina
-./scripts/install-hooks.sh    # once per clone: formats Rust, blocks personal data
+./scripts/install-hooks.sh    # once per clone: formats Rust, checks commits and pushes
 ./scripts/check.sh            # the gates; must pass before a pull request
 ```
 

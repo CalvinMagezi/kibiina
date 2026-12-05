@@ -1,0 +1,3 @@
+# curve25519-dalek 4.1.3 can compute a wrong result only in its AVX-512 backend, which needs a nightly compiler. Kibiina builds with stable. Drop when ed25519-dalek and x25519-dalek move to 5.1 or later (G-050).
+[advisories]
+ignore = ["RUSTSEC-2026-0620"]
