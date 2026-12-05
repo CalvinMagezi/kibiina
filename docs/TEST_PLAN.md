@@ -90,7 +90,7 @@ marked for later milestones are listed now so the design is judged against them.
 | S53 | Recovery card on a cold start | Someone who was not at setup restores with only the card | Restored within 30 minutes; every question they had is logged | human | M4 |
 | S54 | Names reveal nothing | Inspect a blind store listing | No circle, person or kind can be read from names, sizes aside | unit | M3 |
 | S55 | Metadata audit | Capture what a relay and a store see | It matches the table in `docs/THREAT_MODEL.md` exactly | lab | M5 |
-| S56 | Parser fuzz | One million random inputs per parser | No panic, no hang, no unbounded memory | unit | M3 |
+| S56 | Parser fuzz | One million random inputs per parser, plus a short smoke run in CI (`docs/FUZZING.md`) | No panic, no hang, no unbounded memory | unit | M3 |
 | S57 | Supply chain | `cargo audit`, `cargo deny`, no `unsafe` in our code | Clean, or each finding is explained in an ADR | unit | M1 |
 
 ## The quick set
