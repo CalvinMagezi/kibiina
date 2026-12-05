@@ -18,11 +18,11 @@ target="${KIBIINA_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
 version="0.0.0-packaging-test"
 
 echo "== shell scripts parse and lint"
-for f in scripts/install.sh scripts/device-smoke.sh scripts/package.sh scripts/packaging-test.sh; do
+for f in scripts/install.sh scripts/bootstrap.sh scripts/device-smoke.sh scripts/package.sh scripts/packaging-test.sh; do
   sh -n "$f" 2>/dev/null || bash -n "$f"
 done
 if command -v shellcheck >/dev/null 2>&1; then
-  shellcheck scripts/install.sh scripts/device-smoke.sh scripts/package.sh scripts/packaging-test.sh
+  shellcheck scripts/install.sh scripts/bootstrap.sh scripts/device-smoke.sh scripts/package.sh scripts/packaging-test.sh
 else
   echo "shellcheck is not installed: skipped"
 fi
@@ -86,6 +86,18 @@ test ! -e "$work/bin5/kibiina"
 echo "== an installer that does not know its repository says so"
 if sh scripts/install.sh --dir "$work/bin4" 2>"$work/err"; then
   echo "FAIL: installed with no source" >&2
+  exit 1
+fi
+grep -q "KIBIINA_REPO" "$work/err"
+
+echo "== the bootstrap plans its steps without changing anything"
+HOME="$work/boot-home" sh scripts/bootstrap.sh --dry-run --from-source >"$work/boot.out" </dev/null
+grep -q "dry run" "$work/boot.out"
+grep -q "would run: cargo install --locked" "$work/boot.out"
+test ! -e "$work/boot-home/.local/bin/kibiina"
+echo "== the bootstrap piped in with no repository says what to set"
+if (cd "$work" && HOME="$work/boot-home" sh <"$root/scripts/bootstrap.sh" 2>"$work/err"); then
+  echo "FAIL: the bootstrap ran with no idea where to fetch from" >&2
   exit 1
 fi
 grep -q "KIBIINA_REPO" "$work/err"

@@ -33,6 +33,20 @@ and follow the Linux steps, or build from source.
 
 To see which one you are: run `uname -sm`.
 
+## Route 0: the bootstrap (needs a connection once)
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/CalvinMagezi/kibiina/main/scripts/bootstrap.sh | KIBIINA_REPO=CalvinMagezi/kibiina sh
+```
+
+It picks the road for you: a published release if there is one (Route 1),
+otherwise a build from source (Route 3) with the prerequisites checked first.
+Add `--dry-run` to see what it would do, `--ref <commit>` to build exactly a
+commit you have read, `--prefix <folder>` to install somewhere else. It never
+uses root, installs Rust only if you say yes, and prints the line to put
+`kibiina` on your PATH. Then run `kibiina setup`, and `kibiina doctor` whenever
+something seems wrong. Bringing a second device in: `docs/ADD_A_DEVICE.md`.
+
 ## Route 1: from a release (needs a connection once)
 
 Releases live on the repository's Releases page. The `install.sh` attached to a
