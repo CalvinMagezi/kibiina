@@ -10,17 +10,21 @@
 
 pub mod blind;
 pub mod folder;
+pub mod meter;
 pub mod pointer;
 pub mod segment;
+pub mod simlink;
 
 pub use blind::{BlindStore, DirBlindStore, MemBlindStore, StoreError, validate_name};
-pub use folder::{Keys, SyncReport, ingest_batch, pull, push};
+pub use folder::{Keys, SyncReport, ingest_batch, pull, pull_delta, push, push_after};
+pub use meter::{Meter, MeteredStore};
 pub use pointer::{
     Pointer, find_pointer, pointer_name, publish_pointer, publish_tombstone, recovery_tag,
 };
 pub use segment::{
     Segment, SegmentName, author_tag, circle_tag, decode_segment, encode_segment, parse_segment,
 };
+pub use simlink::{LinkProfile, LinkStats, SimLink};
 
 /// Private parsers, opened for `crates/kibiina-fuzz` and nothing else.
 #[cfg(feature = "fuzzing")]

@@ -491,3 +491,168 @@ fn segments_split_at_a_key_change_and_each_is_sealed_under_its_own_epoch() {
     .unwrap();
     assert_eq!(full.log().len(), 7);
 }
+
+/// G-150: a link that dies part way through a catch-up keeps what it fetched.
+/// Before, nothing was ingested until every segment had arrived, so a link
+/// that could not carry the whole history in one go (a cut every 30 KB, say)
+/// never finished, however often it tried.
+#[test]
+fn a_cut_catch_up_keeps_what_it_fetched_and_the_retry_fetches_only_the_rest() {
+    struct Cut<'a> {
+        inner: &'a MemBlindStore,
+        left: Cell<usize>,
+    }
+    impl BlindStore for Cut<'_> {
+        fn put_if_absent(&self, n: &str, b: &[u8]) -> Result<bool, StoreError> {
+            self.inner.put_if_absent(n, b)
+        }
+        fn get(&self, n: &str) -> Result<Option<Vec<u8>>, StoreError> {
+            if self.left.get() == 0 {
+                return Err(StoreError::Io("link dropped".into()));
+            }
+            self.left.set(self.left.get() - 1);
+            self.inner.get(n)
+        }
+        fn list(&self, p: &str) -> Result<Vec<String>, StoreError> {
+            self.inner.list(p)
+        }
+    }
+    // 1,200 entries make three segments (500 + 500 + 200) from one author.
+    let (f, a) = owner_with(1_200);
+    let store = MemBlindStore::new();
+    do_push(&a, &f, &store).unwrap();
+    assert_eq!(store.names().len(), 3);
+
+    let mut b = blank(&f);
+    let mut seen = BTreeSet::new();
+    let cut = Cut {
+        inner: &store,
+        left: Cell::new(2),
+    };
+    assert!(do_pull(&mut b, &cut, &mut seen).is_err());
+    assert_eq!(seen.len(), 2, "the two segments that arrived are done");
+    assert!(b.log().len() >= 1_000, "and their entries are kept");
+
+    let r = do_pull(&mut b, &store, &mut seen).unwrap();
+    assert_eq!(r.fetched, 1, "the retry fetches only what is missing");
+    assert_eq!(hash(&a), hash(&b));
+}
+
+fn delta(
+    c: &mut Circle,
+    s: &dyn BlindStore,
+    seen: &mut BTreeSet<String>,
+    me: &kibiina_core::ids::DeviceId,
+) -> Result<SyncReport, StoreError> {
+    let suite = Suite::default();
+    kibiina_sync::pull_delta(c, s, &keys(), &suite.crypto(), NOW, seen, me)
+}
+
+/// G-151: a device that is caught up asks for the names after what it holds, not
+/// for the whole directory.
+#[test]
+fn a_delta_pull_lists_and_fetches_only_what_follows_what_we_hold() {
+    let (mut f, mut a) = owner_with(1_200);
+    let store = MemBlindStore::new();
+    do_push(&a, &f, &store).unwrap();
+    let mut b = blank(&f);
+    let mut seen = BTreeSet::new();
+    do_pull(&mut b, &store, &mut seen).unwrap();
+    // Three more entries make a fourth segment.
+    let suite = Suite::default();
+    let head = f.head;
+    for _ in 0..3 {
+        let e = f.owner.entry(
+            f.circle,
+            EntryClass::Data,
+            "farm.note",
+            &[2; 50],
+            0,
+            Some(head),
+        );
+        a.ingest(&suite.crypto(), NOW, e).unwrap();
+    }
+    do_push(&a, &f, &store).unwrap();
+
+    let me = f.recovery.id();
+    let metered = kibiina_sync::MeteredStore::new(&store);
+    let r = delta(&mut b, &metered, &mut seen, &me).unwrap();
+    let m = metered.meter();
+    assert_eq!(r.stored, 3);
+    assert_eq!(r.fetched, 1, "only the new segment");
+    assert_eq!(m.names_listed, 1, "and only its name was listed");
+    assert_eq!(hash(&a), hash(&b));
+
+    // Nothing new: nothing listed, nothing fetched.
+    let before = metered.meter();
+    let r = delta(&mut b, &metered, &mut seen, &me).unwrap();
+    assert_eq!((r.fetched, r.stored), (0, 0));
+    assert_eq!(metered.meter().since(&before).names_listed, 0);
+}
+
+/// An author the circle only learns of in this pull is read in a later round of
+/// the same call.
+#[test]
+fn a_delta_pull_reads_an_author_it_learns_of_from_what_it_just_fetched() {
+    let (mut f, mut a) = owner_with(5);
+    let store = MemBlindStore::new();
+    do_push(&a, &f, &store).unwrap();
+    let mut b = blank(&f);
+    let mut seen = BTreeSet::new();
+    do_pull(&mut b, &store, &mut seen).unwrap();
+
+    // The owner adds a writer, who writes three entries. Both reach the store.
+    let suite = Suite::default();
+    let writer = kibiina_testkit::Dev::new(5);
+    let mut writer = writer;
+    let add = f.add(&writer, kibiina_core::role::Role::Writer, &[]);
+    a.ingest(&suite.crypto(), NOW, add).unwrap();
+    for _ in 0..3 {
+        let e = writer.entry(
+            f.circle,
+            EntryClass::Data,
+            "farm.note",
+            &[3; 40],
+            0,
+            Some(f.head),
+        );
+        a.ingest(&suite.crypto(), NOW, e).unwrap();
+    }
+    for who in [f.owner.id(), writer.id()] {
+        push(
+            &a,
+            &who,
+            &store,
+            &keys(),
+            &suite.crypto(),
+            &TestEntropy::new(7),
+        )
+        .unwrap();
+    }
+    let r = delta(&mut b, &store, &mut seen, &f.recovery.id()).unwrap();
+    assert_eq!(r.rejected_total(), 0);
+    assert_eq!(hash(&a), hash(&b), "the writer's entries came in too");
+}
+
+/// `push_after` trusts what it is told is in the store. A segment lost below that
+/// point is found by a whole listing, which the node does once a day (G-151).
+#[test]
+fn push_after_trusts_the_caller_and_a_whole_listing_finds_a_lost_segment() {
+    let (f, a) = owner_with(1_100);
+    let store = MemBlindStore::new();
+    do_push(&a, &f, &store).unwrap();
+    store.lose(&store.names()[1].clone());
+    let suite = Suite::default();
+    let trusting = kibiina_sync::push_after(
+        &a,
+        &f.owner.id(),
+        &store,
+        &keys(),
+        &suite.crypto(),
+        &TestEntropy::new(8),
+        1_101,
+    )
+    .unwrap();
+    assert!(trusting.uploaded.is_empty());
+    assert_eq!(do_push(&a, &f, &store).unwrap().uploaded.len(), 1);
+}
