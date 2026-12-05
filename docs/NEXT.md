@@ -1,0 +1,71 @@
+# What to work on next
+
+Written 2026-12-05, after the browser build, photos of records, and the fixes
+for G-030 and G-034 (ADR-0017). Read `docs/HANDOVER.md` for the state of things
+and `docs/GAPS.md` for the reasons. This file is the short list of what comes
+next, in order, and who has to do each part.
+
+The test for every item: does it help a farm family with a cheap phone and a
+poor connection keep their records, and does it still hold when the estate
+grows? If an item does neither this quarter, it waits.
+
+## Where we are
+
+- Core, crypto, store, sync, node, recovery, health, removal, checkpoints and the command: built and tested. `./scripts/check.sh` is green.
+- The browser build (WebAssembly, TypeScript library, ledger testbed) passes eighteen scenarios in desktop Chromium, run by hand with `./scripts/web-test.sh`.
+- Not done: any run on Safari or an iPad, any run on a real phone, the farm's chosen store, the dogfood week, the cold-start run of the recovery card (S53).
+
+## 1. Needs a person and a device (a cloud session cannot do these)
+
+- [ ] **Safari and the iPad** (G-043, G-046, G-005, G-041). Run `apps/hosting-probe` and the ledger scenarios on the farm iPad. Include camera photos (HEIC, large files), the service worker, Web Locks and storage eviction. This is the biggest unknown left, so it goes first.
+- [ ] **Lab 0** (`docs/LAB.md`). Argon2 cost on the oldest phone (G-036), replay time on a cheap phone (G-027, G-037), uptime of the home laptop (Q19).
+- [ ] **S53, the cold start.** Someone who was not at setup restores from the paper card. Also watch for G-049 (a restore waiting on a dead turn) and G-033 (typing eight words once a month).
+- [ ] **S49 to S52 with real people**, the lost-device and lost-words drills, run by someone who did not build them.
+- [ ] **The dogfood week** on devices we already own.
+- [ ] **Repoint `main`** (done with this merge) and set the `PERSONAL_DENYLIST` Actions secret, so CI can check names.
+
+## 2. Decisions that wait on the maintainers
+
+- [ ] **Q3, the farm's first store.** A Drive folder, a free object bucket, or the home laptop behind a tunnel. Measure first (G-011 says Drive can hold two files of one name, so put-if-absent is not atomic there). Until chosen, the folder store and the reference HTTP store are all we have.
+- [ ] **Q21, the word users see:** "a kibiina" or "a circle".
+- [ ] **Q2, word count.** Eight by default. The bookkeeping app asked for six (66 bits, G-002).
+- [ ] **Q13, the security review.** Who reads it before resident data goes in.
+- [ ] Q5, Q6, Q15 to Q17 and Q22 to Q26 keep their defaults until answered.
+
+## 3. Work a cloud session can do now
+
+In order of value to the farm:
+
+- [ ] **The chosen store's adapter** once Q3 is answered (BRIEF-03). Do the capability check at start (G-012).
+- [ ] **Browser tests in CI** (G-042). Add a job that installs `wasm-bindgen-cli` 0.2.130 and Chromium and runs `./scripts/web-test.sh`. The job in `.github/workflows/check.yml` has never run on GitHub.
+- [ ] **`cargo audit` and `cargo deny` in CI** (G-020, S57).
+- [ ] **Open time** (G-027, G-037). Opening replays every entry: about 17 s per 20,000 on a cheap phone. A trusted snapshot of state, checked by a checkpoint, would cut it. Do this before a farm has a year of history.
+- [ ] **Health for devices that only read** (G-031) and **unsent photos as a health risk** (G-044). Both make "your data is safe" more honest.
+- [ ] **Admin-set picture budget** (G-045) and **delete a photo** (G-047).
+- [ ] **Hide the words as they are typed** (G-035) in the command line.
+- [ ] **Smaller library** (G-040). About seventeen calls today. Cut it to what the farm app uses.
+- [ ] **Per-author storage cap** (G-022).
+- [ ] The spike left over from BRIEF-01 (G-015): p2panda against our log, with numbers. Low priority now that the minimal log works.
+
+## 4. The second layer: research for another session
+
+Today one circle is a few devices sharing a store. The estate (`docs/ESTATE.md`)
+needs more than that. These are questions to answer with evidence before any
+code. Raise them, do not build them (ADR-0007: consumers set the order).
+
+- **An always-on hub** (Q23, G-013). A device at home that holds a full copy and acts as a blind store, so phones do not need to be online together. What does it cost in power, upkeep and trust? Does `docs/adr/0010` already cover it?
+- **A direct road between devices** (`kibiina-iroh`, G-013). Only if Lab 0 shows the shared store is too slow or too costly. We would have to run any relay ourselves.
+- **Read-only outsiders** (Q9, G-004). Investors, an accountant, a partner: a signed export, a view circle, or checkpoints only.
+- **Many circles for one estate** (Q22 to Q25). Farm, coffee, bookkeeping and sensors as separate circles, and what, if anything, links them. The default is none until a real second system exists.
+- **Other languages** (`kibiina-kotlin`, Q14). Only when the bookkeeping app needs an Android binding. PWA first.
+- **Erasure and customer data** (Q8, G-009). Required before any record about a customer goes in.
+
+For each, write down: the problem it solves for a person with little money, how
+many people it reaches, what it costs in minutes, bytes and things to remember,
+and what we can measure first.
+
+## Rules that still hold
+
+No invented cryptography. No consensus or tokens. `kibiina-core` stays pure.
+Nothing instance-specific in the repo, and the scan stays on. Every surprise goes
+to `docs/GAPS.md` before it is fixed.

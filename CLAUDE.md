@@ -20,7 +20,7 @@ The device lab (`docs/LAB.md`, Lab 0) can run today on devices we already own.
 
 ## Read in this order
 
-0. `docs/HANDOVER.md` if you are picking this up fresh: state, what a cloud session cannot do, what waits on the maintainers.
+0. `docs/HANDOVER.md` if you are picking this up fresh: state, what a cloud session cannot do, what waits on the maintainers. Then `docs/NEXT.md`, the ordered checklist.
 1. `docs/PRODUCT.md` for the problem and the bar, and `docs/ESTATE.md` for what it will serve.
 2. `docs/ARCHITECTURE.md` for the layers, and ADR-0007 to ADR-0010 for the founding decisions.
 3. `docs/PRIOR_ART.md` for what we borrow and what we skip, then `spec/README.md` and the spec files you touch.
