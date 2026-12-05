@@ -6,7 +6,7 @@ do yet. See ADR-0018 for why it exists and what it must never become.
 
 ## What it is
 
-- One page, `index.html`, with the style, the script, the logo and one font inlined. Pictures sit in `media/` and load as the reader reaches them (ADR-0020). Nothing is fetched from outside.
+- One page, `index.html`, with the style, the script, the logo and one font inlined. Pictures and one captioned video sit in `media/`; pictures load as the reader reaches them, the video only on play (ADR-0020). Nothing is fetched from outside.
 - Every file in `media/` is listed with its SHA-256 in `media/SHA256SUMS`, or the personal data scan refuses it.
 - It keeps a small log of what the visitor reads, chained with SHA-256 and sealed with AES-GCM in their own browser. It never leaves the tab. The "lost phone" scene near the end opens those sealed entries again and checks the chain, so the demonstration is a real check, not a recording.
 - It works with scripting off (the text is all there), with reduced motion (the lost phone scene shows its last state), and saved as a file with no network.
