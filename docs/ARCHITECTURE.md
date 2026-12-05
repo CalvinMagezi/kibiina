@@ -10,7 +10,7 @@ detail is in `spec/`. This page is the map.
 | App bundle | Static page, scripts, styles. Holds no data and no secrets | the consumer's repo, plus `apps/hosting-probe` here | the code only |
 | Circle | Who belongs, roles, keys, epochs | `kibiina-core` (M2) | members only |
 | Log | Signed, encrypted, append-only entries per device | `kibiina-core`, `kibiina-store` | members only |
-| Sync | Roads that move entries: folder, blind store, file bundle, later direct | `kibiina-sync` | ciphertext only |
+| Sync | Roads that move entries: folder, blind store, the hub over HTTP, file bundle, later direct | `kibiina-sync`, `kibiina-net` | ciphertext only |
 | Store and recovery | The local copy, blind backups, recovery words, health, restore test | `kibiina-store`, `kibiina-backup` | members only locally, ciphertext remotely |
 | Projection | A disposable local SQLite file folded from the log, which apps query. Rebuilt by replay when lost or when the schema changes (ADR-0008) | the consumer's reducer, behind a small driver trait | members only |
 

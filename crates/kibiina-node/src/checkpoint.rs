@@ -363,7 +363,11 @@ pub fn verify_pinned(
             "the proof does not match the checkpoint",
         ));
     }
-    if heads.iter().map(|(_, s, _)| s).sum::<u64>() != cp.count {
+    // A proof may claim any numbers, so add without wrapping or panicking.
+    let total = heads
+        .iter()
+        .try_fold(0u64, |sum, (_, seq, _)| sum.checked_add(*seq));
+    if total != Some(cp.count) {
         return Err(Error::BadEncoding(
             "the entry count does not match the checkpoint",
         ));
@@ -388,7 +392,10 @@ pub fn verify_pinned(
             let header_bytes = d.bytes(4096)?;
             let ct_hash = d.bytes_exact::<32>()?;
             let header = decode_header(header_bytes)?;
-            at += 1;
+            at = at.checked_add(1).ok_or(Error::BadChain {
+                author: *author,
+                seq: at,
+            })?;
             if header.author != *author
                 || header.seq != at
                 || header.prev != Some(prev)
@@ -409,4 +416,85 @@ pub fn verify_pinned(
         entries_since: since,
         durable,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kibiina_core::crypto::Signer;
+    use kibiina_crypto::Ed25519Signer;
+
+    /// A checkpoint signed by a throwaway key over exactly these heads.
+    fn signed_for(heads: &Heads, count: u64) -> Checkpoint {
+        let signer = Ed25519Signer::from_seed([5; 32]);
+        let circle = CircleId([9; 32]);
+        let root = heads_root(heads);
+        Checkpoint {
+            circle,
+            moment_ms: 1,
+            count,
+            root,
+            signer: signer.device_id(),
+            signature: signer.sign(&statement(&circle, 1, count, &root)),
+            pq: None,
+        }
+    }
+
+    fn proof_of(heads: &Heads) -> Vec<u8> {
+        let mut e = Enc::new();
+        e.array(2);
+        put_heads(&mut e, heads);
+        e.array(heads.len() as u64);
+        for (a, _, _) in heads {
+            e.array(2).bytes(&a.0).array(0);
+        }
+        e.finish()
+    }
+
+    /// G-172: heads whose numbers add past 64 bits used to panic a debug build
+    /// and wrap in a release build.
+    #[test]
+    fn a_proof_with_huge_numbers_is_refused_not_wrapped() {
+        let heads: Heads = vec![
+            (DeviceId([1; 32]), u64::MAX, EntryId([7; 32])),
+            (DeviceId([2; 32]), 5, EntryId([8; 32])),
+        ];
+        // The count a wrapping sum would give: 5 - 1.
+        let cp = signed_for(&heads, 4);
+        assert!(matches!(
+            verify(&cp, &proof_of(&heads)),
+            Err(Error::BadEncoding(_))
+        ));
+        let one: Heads = vec![(DeviceId([1; 32]), 3, EntryId([7; 32]))];
+        let cp = signed_for(&one, 3);
+        assert_eq!(verify(&cp, &proof_of(&one)).unwrap().entries_since, 0);
+    }
+
+    /// A chain that starts at the last possible seq has no next entry.
+    #[test]
+    fn a_chain_cannot_continue_past_the_last_seq() {
+        let heads: Heads = vec![(DeviceId([1; 32]), u64::MAX, EntryId([7; 32]))];
+        let cp = signed_for(&heads, u64::MAX);
+        let mut e = Enc::new();
+        e.array(2);
+        put_heads(&mut e, &heads);
+        e.array(1).array(2).bytes(&[1; 32]).array(1);
+        let header = kibiina_core::codec::encode_header(&kibiina_core::entry::Header {
+            circle: cp.circle,
+            author: DeviceId([1; 32]),
+            seq: 1,
+            prev: None,
+            epoch: kibiina_core::ids::Epoch(0),
+            class: kibiina_core::entry::EntryClass::Data,
+            hlc: kibiina_core::entry::Hlc::default(),
+            control_head: None,
+            kind: "k".into(),
+            schema: 0,
+        });
+        e.array(2).bytes(&header).bytes(&[0; 32]);
+        assert!(matches!(
+            verify(&cp, &e.finish()),
+            Err(Error::BadChain { .. })
+        ));
+    }
 }

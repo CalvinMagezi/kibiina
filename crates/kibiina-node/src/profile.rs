@@ -145,6 +145,8 @@ pub struct Profile {
     pub(crate) circle: Option<Circle>,
     pub(crate) keys: Keys,
     pub(crate) folder: Option<PathBuf>,
+    /// The address of a hub (no token in it), when this device uses one.
+    pub(crate) hub: Option<String>,
     /// Argon2 settings for the recovery phrase. Production unless a test says otherwise.
     pub(crate) argon: kibiina_crypto::recovery::Argon,
     /// How old a restore claim must be to count as abandoned.
@@ -198,6 +200,7 @@ impl Profile {
             circle: None,
             keys: Keys::new(),
             folder: None,
+            hub: None,
             argon: kibiina_crypto::recovery::PRODUCTION,
             claim_stale_ms: 15 * 60 * 1000,
         };
@@ -211,6 +214,9 @@ impl Profile {
             self.label = String::from_utf8_lossy(&l).into_owned();
         } else {
             self.store.kv_set("label", self.label.as_bytes())?;
+        }
+        if let Some(h) = self.store.kv_get("hub")? {
+            self.hub = Some(String::from_utf8_lossy(&h).into_owned());
         }
         if let Some(f) = self.store.kv_get("folder")? {
             self.folder = Some(PathBuf::from(String::from_utf8_lossy(&f).into_owned()));
@@ -277,6 +283,17 @@ impl Profile {
 
     pub fn folder(&self) -> Option<&Path> {
         self.folder.as_deref()
+    }
+
+    /// The hub this device syncs with, as `http://host:port` (never the token).
+    pub fn hub(&self) -> Option<&str> {
+        self.hub.as_deref()
+    }
+
+    pub fn set_hub(&mut self, address: &str) -> Result<(), Error> {
+        self.store.kv_set("hub", address.as_bytes())?;
+        self.hub = Some(address.to_string());
+        Ok(())
     }
 
     /// Change this device's name, but only while it is in no circle. Once it has

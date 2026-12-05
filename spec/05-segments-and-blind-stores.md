@@ -29,7 +29,7 @@ A segment holds one author's entries from `first_seq` to `last_seq`, inclusive.
 ```
 
 - `circle_tag` and `author_tag` are 16 lowercase hex characters: the first 8 bytes of `H("circle/v0/segment-tag", "circle", epoch_key, circle_id)` and of `H("circle/v0/segment-tag", "author", epoch_key, author_id)`. A store cannot link them to a circle or a person. After a key rotation new segments use new tags, and old directories stay readable: a reader lists the directory of every epoch key it holds.
-- `first_seq` and `last_seq` are 16-digit hex, so names sort in log order.
+- `first_seq` and `last_seq` are 16 lowercase hex digits, so names sort in log order. A name with capitals, a sign or another length is not a segment name and is ignored.
 - A segment is immutable. To compact many small segments, write one large segment with a wider range. Readers prefer the widest range and ignore ranges it covers. Old small segments MAY be removed later, never during a sync.
 - Inside a segment the circle id and author appear once. Each entry drops `seq` and `prev`: both follow from order and the name, and are checked again when the entry is ingested, because the id, and so the signature, depends on them. Only the first entry carries its `prev`. A `control_head` equal to the previous entry's is written as the integer 0. The genesis, whose header carries zeros for its circle, is restored from the entry's kind and seq. Measured: about 136 bytes added per entry with a 100-byte payload (budget 140, `docs/measurements.md`).
 
