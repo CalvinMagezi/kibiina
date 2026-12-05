@@ -27,6 +27,7 @@ Pick the line that sounds like you.
 | `INSTALL.md` | getting the command onto a device, checking it, running the tests |
 | `RELEASING.md` | how a release is made and what it does not yet promise |
 | `HOSTING.md` | where the static page and the blind store can live |
+| `LINK-BUDGET.md` | what a sync costs in bytes, time and shillings on weak and costly links, measured |
 | `THREAT_MODEL.md` | what Kibiina does and does not protect |
 | `GAPS.md` | everything surprising we found, numbered, with its status |
 | `OPEN_QUESTIONS.md` | decisions waiting on the maintainers, with defaults |

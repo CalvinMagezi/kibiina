@@ -41,6 +41,21 @@ pub trait BlindStore {
     fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError>;
 }
 
+/// A borrowed store is a store, so two devices can share one in a test.
+impl<T: BlindStore + ?Sized> BlindStore for &T {
+    fn put_if_absent(&self, name: &str, bytes: &[u8]) -> Result<bool, StoreError> {
+        (**self).put_if_absent(name, bytes)
+    }
+
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        (**self).get(name)
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        (**self).list(prefix)
+    }
+}
+
 const MAX_NAME_LEN: usize = 200;
 
 /// Names are `/`-separated segments of `a-z 0-9 . _ -`. No segment is empty

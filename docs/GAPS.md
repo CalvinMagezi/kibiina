@@ -117,3 +117,17 @@ first session does not rediscover them.
 ## Log
 
 (nothing found by running code yet)
+
+
+## Link budget gaps (`docs/LINK-BUDGET.md`)
+
+| ID | Gap | Severity | Status | Where decided |
+|----|-----|----------|--------|---------------|
+| G-150 | A pull that lost the link kept nothing it had already fetched, because segments were ingested only after the last one arrived. A catch-up larger than one run of the link never finished, however often it was tried | high | fixed | LINK-BUDGET, `folder.rs` pull, test in `folder_sync.rs` |
+| G-151 | An idle sync lists the whole circle directory, and a writing device lists it twice (pull, then push for its own log). Cost grows with history: 36 KB reader and 72 KB writer at 500 notes, every sync | medium | open | LINK-BUDGET proposal 1 |
+| G-152 | Every sync that has news writes one small segment, so a long-used circle is thousands of one-entry files. A catch-up is one request each: 507 requests, 4.4 minutes on EDGE, against 19.5 seconds for the same notes in one file. Spec 05 says readers prefer the widest range, but neither compaction nor the preference is built | medium | open | LINK-BUDGET proposal 2, spec 05 |
+| G-153 | A whole segment or photograph piece is one request, and neither a get nor a put can resume part way. On a link that drops every 30 KB an 85 KB segment or a 64 KB piece never arrives. At every 100 KB the 85 KB segment costs 210 KB wasted | high | open | LINK-BUDGET proposal 3 |
+| G-154 | The browser asks the store for permission before each call from another origin (the Authorization header and PUT force it). The reference store sets no `access-control-max-age`, so Chrome remembers for 5 seconds. Each preflight is a round trip, 300 ms on EDGE. Not measured yet | medium | open | LINK-BUDGET proposal 4, `tools/blind-server.mjs` |
+| G-155 | An empty idle sync costs 6.3 KB on the wire for 0.5 KB of payload (a handshake and three sets of headers). It also sends the recovery pointer body on every sync, which the store then refuses | low | open | LINK-BUDGET proposal 5 |
+| G-156 | The link model is unproven. It has not been compared with a real phone, a real network, `tc netem` or the hub (PR 20, not merged). TCP slow start, battery and HTTP/2 are not modelled | medium | open | LINK-BUDGET, LAB |
+| G-157 | No app can show data used, a wifi-only setting or a quiet mode when the balance is zero. `MeteredStore` now counts, but nothing reads it | low | open | LINK-BUDGET proposal 7 |
