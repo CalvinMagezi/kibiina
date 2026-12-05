@@ -266,10 +266,15 @@ pub fn pull(
                 report.fetched += 1;
                 match decode_segment(&bytes, &name, key, crypto.aead, crypto.hasher) {
                     Ok(seg) if seg.circle == cid => incoming.push((n, seg.entries)),
-                    _ => {
+                    // It opened under our key but names another circle: that never changes.
+                    Ok(_) => {
                         report.unreadable += 1;
                         seen.insert(n);
                     }
+                    // It did not open: cut short by a sync tool, damaged on the way, or
+                    // swapped by a store. Not remembered as dealt with, or that author's log
+                    // stops here for good (G-130). Asked again next time.
+                    Err(_) => report.unreadable += 1,
                 }
             }
         }
@@ -365,10 +370,15 @@ pub fn pull_delta(
                         report.fetched += 1;
                         match decode_segment(&bytes, &name, key, crypto.aead, crypto.hasher) {
                             Ok(seg) if seg.circle == cid => incoming.push((n, seg.entries)),
-                            _ => {
+                            // It opened under our key but names another circle: that never changes.
+                            Ok(_) => {
                                 report.unreadable += 1;
                                 seen.insert(n);
                             }
+                            // It did not open: cut short by a sync tool, damaged on the way, or
+                            // swapped by a store. Not remembered as dealt with, or that author's log
+                            // stops here for good (G-130). Asked again next time.
+                            Err(_) => report.unreadable += 1,
                         }
                     }
                 }
