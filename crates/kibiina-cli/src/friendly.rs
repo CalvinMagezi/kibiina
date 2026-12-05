@@ -34,8 +34,16 @@ pub fn plain(e: &kibiina_core::Error) -> String {
 }
 
 /// Say what to do next, in order. Goes to stderr.
+///
+/// Only when a person is looking: stderr is a terminal, or `KIBIINA_HINTS=1`.
+/// A script that joins stderr to stdout (`2>&1`) and reads the last line for a
+/// code must still get the code.
 pub fn next(steps: &[&str]) {
+    use std::io::IsTerminal;
     if steps.is_empty() {
+        return;
+    }
+    if !std::io::stderr().is_terminal() && std::env::var_os("KIBIINA_HINTS").is_none() {
         return;
     }
     eprintln!();

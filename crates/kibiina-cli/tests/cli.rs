@@ -3,6 +3,7 @@ use std::process::Command;
 fn kibiina(args: &[&str]) -> (Option<i32>, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_kibiina"))
         .args(args)
+        .env("KIBIINA_HINTS", "1")
         .output()
         .expect("the kibiina binary runs");
     (
@@ -119,6 +120,7 @@ fn kibiina_in(args: &[&str], input: &str) -> (Option<i32>, String, String) {
     use std::process::Stdio;
     let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
         .args(args)
+        .env("KIBIINA_HINTS", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -239,6 +241,7 @@ fn kibiina_env(
     use std::process::Stdio;
     let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
         .args(args)
+        .env("KIBIINA_HINTS", "1")
         .env("HOME", home_env)
         .env("KIBIINA_LABEL", "test-machine")
         .stdin(Stdio::piped())
@@ -459,4 +462,31 @@ fn small_kindnesses() {
     let (code, out, _) = kibiina(&["completions", "bash"]);
     assert_eq!(code, Some(0));
     assert!(out.contains("complete") && out.contains("setup"), "{out}");
+}
+
+/// A script that joins stderr to stdout and takes the last line as the code
+/// (as `scripts/device-smoke.sh` does) must still get the code.
+#[test]
+fn next_steps_stay_out_of_a_script_that_reads_the_last_line() {
+    let base = scratch("quiet");
+    let (a, b) = (
+        base.join("a").to_string_lossy().into_owned(),
+        base.join("b").to_string_lossy().into_owned(),
+    );
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+            .args(args)
+            .output()
+            .unwrap();
+        let mut all = String::from_utf8_lossy(&out.stdout).into_owned();
+        all.push_str(&String::from_utf8_lossy(&out.stderr));
+        all
+    };
+    run(&["init", "farm", "--home", &a]);
+    let req = run(&["request", "--home", &b]);
+    assert!(
+        req.lines().last().unwrap().starts_with("kib1-req-"),
+        "{req}"
+    );
+    assert!(!req.contains("Next:"), "{req}");
 }
