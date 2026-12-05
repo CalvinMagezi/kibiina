@@ -608,8 +608,15 @@ impl Engine {
 pub fn verify_proof(code: &str, proof: Vec<u8>) -> Result<String, JsError> {
     let cp = Checkpoint::from_code(code).map_err(err)?;
     let v = verify(&cp, &proof).map_err(err)?;
+    // "yes" only if a post-quantum signature was present and checked. This build
+    // leaves the check out to stay small, so it says "unchecked", never "yes".
+    let durable = match v.durable {
+        kibiina_node::checkpoint::Durable::Yes(_) => "yes",
+        kibiina_node::checkpoint::Durable::No => "no",
+        kibiina_node::checkpoint::Durable::Unchecked(_) => "unchecked",
+    };
     Ok(format!(
-        "{{\"authors\":{},\"entriesSince\":{}}}",
+        "{{\"authors\":{},\"entriesSince\":{},\"durable\":\"{durable}\"}}",
         v.authors_checked, v.entries_since
     ))
 }
