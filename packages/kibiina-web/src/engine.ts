@@ -19,6 +19,8 @@ export interface RawEngine {
   list(): string;
   members(): string;
   status(): string;
+  setWaiting(pieces: number, bytes: number, oldestMs: number): void;
+  checkEverything(): number;
   remove(who: string): string;
   setPlace(who: string, place: string): void;
   syncPrefixes(): string[];

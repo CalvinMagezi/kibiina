@@ -66,6 +66,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     ("status", "show copies, places and health", ""),
     (
+        "check",
+        "check every signature on this device now (opening is fast because it need not)",
+        "",
+    ),
+    (
         "restore",
         "get a circle back on a blank device, from the eight words",
         "",
@@ -329,7 +334,22 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 .map_err(e)?;
             println!("Noted: {} is at \"{}\".", short(&d), a.positional[1]);
         }
+        "check" => {
+            let t = std::time::Instant::now();
+            let o = p.check_everything().map_err(e)?;
+            println!(
+                "Checked all {} entries in {:.1} seconds. Every signature is good.",
+                o.entries,
+                t.elapsed().as_secs_f64()
+            );
+        }
         "status" => {
+            if let Some(folder) = p.folder().map(std::path::Path::to_path_buf) {
+                let store = kibiina_sync::DirBlindStore::new(folder);
+                if let Ok(w) = p.keep_waiting(&store) {
+                    p.set_waiting(w);
+                }
+            }
             let r = p.status().map_err(e)?;
             for row in &r.rows {
                 println!(
@@ -350,12 +370,46 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                     "RED: one accident from losing data, or no proof it can be restored"
                 }
             };
+            let readers = match r.health.read_only_copies {
+                0 => String::new(),
+                n => format!(", {n} of them read-only"),
+            };
             println!(
-                "{word} ({} fresh copies in {} places)",
+                "{word} ({} fresh copies{readers} in {} places)",
                 r.health.fresh_copies, r.health.locations
             );
             for why in &r.health.reasons {
                 println!("  - {why}");
+            }
+            let o = &r.opened;
+            if o.entries > 0 {
+                match o.how {
+                    kibiina_node::snapshot::OpenHow::Snapshot => println!(
+                        "Opened {} entries by its own note: {} signatures checked now, every one rechecked within {} opens (last full check {}).",
+                        o.entries,
+                        o.checked,
+                        kibiina_node::snapshot::AUDIT_DIV,
+                        when(Some(o.last_full_ms), r.now_ms)
+                    ),
+                    kibiina_node::snapshot::OpenHow::Full(why) => println!(
+                        "Opened {} entries, checking every signature ({why}).",
+                        o.entries
+                    ),
+                    kibiina_node::snapshot::OpenHow::Empty => {}
+                }
+                if o.changed_authors > 0 {
+                    println!(
+                        "  - {} devices' entries on this disk differ from the last check, so they were all checked again.",
+                        o.changed_authors
+                    );
+                }
+            }
+            for s in r.storage.iter().filter(|s| s.uncounted_bytes > 0) {
+                println!(
+                    "  - {} holds {} KiB here that does not count (not allowed to write that, or only heartbeats).",
+                    s.label,
+                    s.uncounted_bytes.div_ceil(1024)
+                );
             }
         }
         "restore" => {

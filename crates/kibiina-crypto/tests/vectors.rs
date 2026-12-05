@@ -98,6 +98,7 @@ fn err_name(e: &Error) -> &'static str {
         Error::Fork { .. } => "Fork",
         Error::AuthorQuarantined { .. } => "AuthorQuarantined",
         Error::NotPermitted => "NotPermitted",
+        Error::OverQuota { .. } => "OverQuota",
         Error::OpenFailed => "OpenFailed",
         Error::Storage(_) => "Storage",
         Error::NotImplemented(_) => "NotImplemented",

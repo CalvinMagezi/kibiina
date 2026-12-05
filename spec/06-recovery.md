@@ -104,12 +104,15 @@ An app SHOULD offer the test as one button and ask monthly.
 
 ## Health
 
-`kibiina-backup::evaluate` implements this today:
+`kibiina-backup::evaluate_with` implements this today:
 
-- A copy is **fresh** if its newest entry was seen to move within 14 days. A device that can write sends a one-entry heartbeat (kind `kibiina.heartbeat`, reserved) when it syncs after a quiet day, so a quiet device is told from a lost one. Devices that never write, such as a reader, are not counted as copies.
+- A copy is **fresh** if its newest entry was seen to move within 14 days. Every member, a reader too, sends a one-entry heartbeat (kind `kibiina.heartbeat`, reserved, empty payload) when it syncs after a quiet day, so a quiet device is told from a lost one and a read-only copy is counted. The report says how many of the fresh copies are read-only. A heartbeat shows that a device synced, not that its disk is sound.
 - **Green**: at least 3 fresh copies, in at least 2 places, restore tested within 35 days.
 - **Amber**: 2 fresh copies, or restore never tested, or last test 36 to 90 days ago.
 - **Red**: fewer than 2 fresh copies, all fresh copies in one place, or last test older than 90 days.
+
+- **Pictures waiting to be sent** (G-044). A device that holds sealed pieces of pictures that no store has yet is the only copy of them. The app or the keeper counts them for its own device and tells the report. Up to a day old they are listed and change nothing. Older than a day, or of unknown age: **amber**. Older than a week: **red**. The circle cannot see another device's waiting pieces.
+- **Entries that do not count** are listed per device in `status` with their size, so a runaway share is visible, and any author turned away at the limit (spec 03) is named.
 
 Places are named by the owner ("farm", "home", "offsite"). Two copies in one
 building are one place.

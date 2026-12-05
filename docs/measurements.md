@@ -61,6 +61,19 @@ Not measured on a real phone or over a real link. The 2G figure is arithmetic.
 
 Photos of record pages (`photos.test.mjs`, Chromium): a 480 by 360 test page with handwriting-like strokes is a few tens of kilobytes after `prepareImage`, a dense 1600 by 1200 one a few hundred, and the thumbnail inside the record is under 12 KB. Fifty photos over a link that failed every third send: 24 failures, finished after 25 syncs, one file per distinct piece in the store. WebAssembly grew from 514,610 to 524,589 bytes for the blob layer.
 
+With the trusted note (ADR-0022, 2026-12-05), same machine and test (S48):
+
+| What | Before | After |
+|------|--------|-------|
+| Open 20,000 records in Chromium | 4.2 s | 2.3 s |
+| The same with the CPU slowed 4x | 16.8 s | 8.1 s |
+| Of that, slowed: read from IndexedDB / the engine | not split | 0.8 s / 2.1 s |
+| Open 20,000 records, native, SQLite, release build, checking everything | 1.13 s | 1.13 s |
+| The same, with the note (625 signatures checked of 20,001) | 1.13 s | 0.14 s |
+
+The browser gain is smaller than the native one because reading entries out of
+IndexedDB and building the list do not shrink (G-090).
+
 The 4x figure is an estimate of a phone, not a measurement of one. A circle of
 100,000 entries would take about 80 s at that speed, past the one-minute stop
 number in ADR-0008. See G-037.

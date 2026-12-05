@@ -43,12 +43,12 @@ In order of value to the farm:
 - [x] **`cargo audit` and `cargo deny` in CI** (G-020, S57).
 - [x] **Install road**: `scripts/package.sh`, `scripts/install.sh`, `scripts/device-smoke.sh`, a release workflow that makes a draft release from a tag, and a `packaging` job in CI (`docs/INSTALL.md`, `docs/RELEASING.md`).
 - [ ] **Sign releases** (G-067, Q32) and **release the browser bundle** (G-069). Needs the maintainers to choose where the release key lives.
-- [ ] **Open time** (G-027, G-037). Opening replays every entry: about 17 s per 20,000 on a cheap phone. A trusted snapshot of state, checked by a checkpoint, would cut it. Do this before a farm has a year of history.
-- [ ] **Health for devices that only read** (G-031) and **unsent photos as a health risk** (G-044). Both make "your data is safe" more honest.
+- [~] **Open time** (G-027, G-037). Done in code: a sealed note of what the device already checked (ADR-0022), 4.2 s to 2.3 s in Chromium, 16.8 s to 8.1 s slowed. Open: the floor (G-090), the first sync of a blank device (G-092), a real phone (G-043).
+- [x] **Health for devices that only read** (G-031) and **unsent photos as a health risk** (G-044). Done in code (ADR-0022). Open: a reminder in the apps (G-095) and the maintainers' yes on reader heartbeats (G-093).
 - [ ] **Admin-set picture budget** (G-045) and **delete a photo** (G-047).
 - [ ] **Hide the words as they are typed** (G-035) in the command line.
 - [ ] **Smaller library** (G-040). About seventeen calls today. Cut it to what the farm app uses.
-- [ ] **Per-author storage cap** (G-022).
+- [x] **Per-author storage cap** (G-022). Done for entries that do not count (ADR-0022). Live writers are G-096.
 - [x] **Suite id in the format** (G-064, ADR-0019 point 1). Format version 1: a suite byte on every agreement key and sealed box. Format 0 is not read.
 - [ ] **Post-quantum key delivery, the hybrid wrap** (G-059, G-061, G-062, G-070, Q31, ADR-0019 point 2). Measured: ML-KEM adds 42 to 88 KB to the browser build. Next: pick the library after its review state is checked (G-070), then the hybrid suite 2, with the request code as a file or a QR. Then signed checkpoints (G-063).
 - [ ] The spike left over from BRIEF-01 (G-015): p2panda against our log, with numbers. Low priority now that the minimal log works.

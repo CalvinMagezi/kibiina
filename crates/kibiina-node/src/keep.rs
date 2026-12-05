@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use kibiina_backup::Waiting;
 use kibiina_core::entry::EntryClass;
 use kibiina_core::error::Error;
 use kibiina_core::hex;
@@ -400,6 +401,51 @@ impl Profile {
             }
         }
         Ok(sent)
+    }
+
+    /// How many pieces of kept files are on this device and not in the store,
+    /// for `status` (G-044). Reads names and sizes, not the pieces.
+    pub fn keep_waiting(&self, store: &dyn BlindStore) -> Result<Waiting, Error> {
+        let mut w = Waiting::default();
+        let root = self.dir.join("chunks");
+        let Ok(epochs) = fs::read_dir(&root) else {
+            return Ok(w);
+        };
+        for e in epochs {
+            let e = e.map_err(io)?;
+            let Some(n) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+                continue;
+            };
+            let dir = self.blob_dir(Epoch(n))?;
+            let have: BTreeSet<String> = store
+                .list(&dir)
+                .map_err(|x| Error::Storage(x.to_string()))?
+                .into_iter()
+                .collect();
+            for f in fs::read_dir(e.path()).map_err(io)? {
+                let f = f.map_err(io)?;
+                let name = f.file_name().to_string_lossy().into_owned();
+                if name.len() != 64
+                    || !name.bytes().all(|b| b.is_ascii_hexdigit())
+                    || have.contains(&format!("{dir}{name}"))
+                {
+                    continue;
+                }
+                let meta = f.metadata().map_err(io)?;
+                w.pieces += 1;
+                w.bytes += meta.len();
+                let made = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_millis() as u64);
+                w.oldest_ms = match (w.oldest_ms, made) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+            }
+        }
+        Ok(w)
     }
 
     /// The pieces of one file, from this device or else from the store. `None`
