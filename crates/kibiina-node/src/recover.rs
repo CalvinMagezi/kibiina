@@ -639,7 +639,38 @@ impl Profile {
         phrase: &str,
         store: &dyn BlindStore,
     ) -> Result<RestoreReport, Error> {
-        let plan = self.fetch_from_words(phrase, store)?;
+        let plan = self.restore_plan(phrase)?;
+        self.restore_run(plan, store)
+    }
+
+    /// Like [`Profile::restore`], for a road that needs a key before it will
+    /// answer. A hub on the secure road talks only to devices on its roster, and
+    /// a blank device is not on it. The recovery member is, so the road is
+    /// opened with the recovery member's channel key, which the words give (the
+    /// X25519 half of its newest-suite agreement key). `open` is called once,
+    /// with that secret, after the words are worked out.
+    pub fn restore_with(
+        &mut self,
+        phrase: &str,
+        open: impl FnOnce(&[u8; 32]) -> Box<dyn BlindStore>,
+    ) -> Result<RestoreReport, Error> {
+        let plan = self.restore_plan(phrase)?;
+        let channel = kibiina_crypto::hubkey::secret_for_suite(
+            &plan.secret,
+            plan.public.first().copied().unwrap_or(0),
+        )
+        .unwrap_or(plan.secret);
+        let store = open(&channel);
+        self.restore_run(plan, store.as_ref())
+    }
+
+    fn restore_run(
+        &mut self,
+        plan: RestorePlan,
+        store: &dyn BlindStore,
+    ) -> Result<RestoreReport, Error> {
+        self.restore_adopt(&plan, store)?;
+        self.restore_read(&plan, store)?;
         // Take a turn at the recovery member's log before writing to it (G-030).
         for _ in 0..CLAIM_TRIES {
             match self.restore_claim(&plan, store, now_ms())? {

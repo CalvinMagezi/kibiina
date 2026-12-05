@@ -98,6 +98,66 @@ pub(crate) fn random32() -> [u8; 32] {
     b
 }
 
+/// Write a file only its owner can read, replacing one that is there. For the
+/// recovery card and anything else that holds the words (G-133).
+#[cfg(feature = "native")]
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut f = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(io)?;
+        // A file that was already there keeps its old mode: tighten it.
+        f.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(io)?;
+        f.write_all(bytes).map_err(io)?;
+        f.sync_all().map_err(io)
+    }
+    #[cfg(not(unix))]
+    {
+        fs::write(path, bytes).map_err(io)
+    }
+}
+
+/// Keep the profile folder and its database away from other people on a shared
+/// machine. The database holds the circle's keys (G-133).
+#[cfg(feature = "native")]
+fn make_private(dir: &Path, made: bool, db: &Path) -> Result<(), Error> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        if made {
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(io)?;
+        }
+        // Make the file before SQLite does, so it is never open to others, even briefly.
+        fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(db)
+            .map_err(io)?;
+        for suffix in ["", "-wal", "-shm"] {
+            let mut name = db.as_os_str().to_owned();
+            name.push(suffix);
+            let p = PathBuf::from(name);
+            if p.exists() {
+                fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).map_err(io)?;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (dir, made, db);
+    }
+    Ok(())
+}
+
 /// Write a secret file that only the owner can read.
 #[cfg(feature = "native")]
 fn write_secret(path: &Path, text: &str) -> Result<(), Error> {
@@ -126,6 +186,14 @@ pub struct Created {
     pub device: DeviceId,
     /// The recovery phrase. Shown once, never stored (spec 06).
     pub words: Vec<String>,
+}
+
+/// The devices a hub should serve, from the circle log (`Profile::hub_roster`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HubRoster {
+    pub version: u64,
+    /// `(channel public key, is an admin)`.
+    pub devices: Vec<([u8; 32], bool)>,
 }
 
 /// One row of `list`.
@@ -157,8 +225,11 @@ impl Profile {
     /// Open a profile folder, making it and a new device key on first use.
     #[cfg(feature = "native")]
     pub fn open(dir: &Path, label: &str) -> Result<Self, Error> {
+        let made = !dir.exists();
         fs::create_dir_all(dir).map_err(io)?;
         let key_path = dir.join("device.key");
+        let db_path = dir.join("state.db");
+        make_private(dir, made, &db_path)?;
         let (seed, secret) = if key_path.exists() {
             let text = fs::read_to_string(&key_path).map_err(io)?;
             let (a, b) = text
@@ -174,7 +245,9 @@ impl Profile {
             )?;
             (seed, secret)
         };
-        let store = SqliteStore::open(&dir.join("state.db"))?;
+        let store = SqliteStore::open(&db_path)?;
+        // SQLite may have made the -wal and -shm files just now.
+        make_private(dir, false, &db_path)?;
         Self::from_parts(seed, secret, Box::new(store), dir.to_path_buf(), label)
     }
 
@@ -737,6 +810,43 @@ impl Profile {
                 ),
             })
             .collect())
+    }
+
+    /// This device's key on the hub road: the X25519 secret inside its
+    /// agreement key, for the suite the circle records (ADR-0023). It stays on
+    /// the device.
+    pub fn channel_secret(&self) -> [u8; 32] {
+        let suite = self.device.agreement.first().copied().unwrap_or(0);
+        kibiina_crypto::hubkey::secret_for_suite(&self.device.secret, suite)
+            .unwrap_or(self.device.secret)
+    }
+
+    /// The public half, which is the key inside the one the circle log lists.
+    pub fn channel_public(&self) -> [u8; 32] {
+        kibiina_crypto::hubkey::public_of(&self.channel_secret())
+    }
+
+    /// Who a hub should talk to, worked out from the control log: every member
+    /// that has not been removed, with whether it is an admin. The recovery
+    /// member is included as an ordinary member, so a blank device holding the
+    /// eight words can still reach the hub to restore. The version is the number
+    /// of control entries held, which only grows, so a hub can tell a newer
+    /// roster from an old one without a clock.
+    pub fn hub_roster(&self) -> Result<HubRoster, Error> {
+        let state = self.need_circle()?.state();
+        let devices = state
+            .members
+            .values()
+            .filter(|m| !m.is_removed())
+            .filter_map(|m| {
+                let key = kibiina_crypto::hubkey::public_in_agreement(&m.agreement)?;
+                Some((key, !m.recovery && m.current_role() == Role::Admin))
+            })
+            .collect();
+        Ok(HubRoster {
+            version: state.status.len() as u64,
+            devices,
+        })
     }
 
     /// Members as `(device, label, role words)`.

@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use kibiina_core::crypto::Entropy;
 use kibiina_net::client::Stats;
-use kibiina_net::{HttpStore, Hub, HubConfig, HubUrl};
+use kibiina_net::{HttpStore, Hub, HubConfig, HubUrl, Level, Link, Roster, SecureConfig};
 use kibiina_node::Profile;
 use kibiina_sync::{BlindStore, DirBlindStore};
 
@@ -25,6 +25,12 @@ pub struct HubOpts {
     pub max_bytes: Option<u64>,
     pub allow_bearer: bool,
     pub allow_hosts: Vec<String>,
+    /// Also serve the old shared-token road, which is not encrypted. Always on
+    /// when the hub listens on this device only.
+    pub plain: bool,
+    /// The hub key (64 hex digits, printed by `kibiina link`) of the device that owns this hub. With
+    /// none, the first device to link becomes the owner.
+    pub owner: Option<String>,
 }
 
 /// A secret kept in a file only its owner can read.
@@ -77,6 +83,32 @@ fn hub_token(home: &Path) -> Result<String, String> {
     Ok(token)
 }
 
+/// The hub's own key for the secure road and the secret in the link line.
+/// Made once, kept in a file only its owner can read.
+fn hub_channel(home: &Path) -> Result<([u8; 32], [u8; 32]), String> {
+    let path = home.join("hub.channel");
+    if let Some(t) = read_secret(&path) {
+        let (a, b) = t.split_once(' ').ok_or("hub.channel is damaged")?;
+        let dec = |h: &str| {
+            kibiina_core::hex::decode_array::<32>(h).map_err(|_| "hub.channel is damaged")
+        };
+        return Ok((dec(a)?, dec(b)?));
+    }
+    std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
+    let (mut secret, mut psk) = ([0u8; 32], [0u8; 32]);
+    kibiina_crypto::OsEntropy.fill(&mut secret);
+    kibiina_crypto::OsEntropy.fill(&mut psk);
+    write_secret(
+        &path,
+        &format!(
+            "{} {}\n",
+            kibiina_core::hex::encode(&secret),
+            kibiina_core::hex::encode(&psk)
+        ),
+    )?;
+    Ok((secret, psk))
+}
+
 /// The token this device uses to talk to a hub it is linked to.
 fn link_token(home: &Path) -> Option<String> {
     std::env::var("KIBIINA_HUB_TOKEN")
@@ -95,6 +127,10 @@ fn lan_ip() -> Option<IpAddr> {
     (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
 }
 
+fn cfg_plain(o: &HubOpts, bound: &SocketAddr) -> bool {
+    o.plain || bound.ip().is_loopback()
+}
+
 /// Where a hub keeps its files.
 pub fn store_dir(home: &Path, o: &HubOpts) -> PathBuf {
     o.dir.clone().unwrap_or_else(|| home.join("hub-store"))
@@ -106,7 +142,11 @@ pub fn check(r: &Road) -> Result<String, String> {
     r.store
         .list("0000000000000000/")
         .map_err(|e| e.to_string())?;
-    Ok("Reached the hub. It answered with the key you gave.".to_string())
+    Ok(if r.name.contains("khub://") {
+        "Reached the hub over the secure road. Only devices on its list can do this.".to_string()
+    } else {
+        "Reached the hub. It answered with the key you gave.".to_string()
+    })
 }
 
 pub fn human_bytes(n: u64) -> String {
@@ -124,9 +164,20 @@ pub fn serve(
     home: &Path,
     o: &HubOpts,
     every: Option<u64>,
-    mut tick: impl FnMut(),
+    mut tick: impl FnMut(&Roster),
 ) -> Result<(), String> {
     let token = hub_token(home)?;
+    let (hub_secret, psk) = hub_channel(home)?;
+    let roster = Arc::new(Roster::open(home.join("hub.roster")).map_err(|e| e.to_string())?);
+    // A hub that is also a member lets its own circle decide who may call.
+    // A blind hub belongs to the first device through, unless told whose it is.
+    let member = every.is_some();
+    if let Some(o) = &o.owner {
+        let key = kibiina_core::hex::decode_array::<32>(o).map_err(
+            |_| "--owner needs the 64 hex digits `kibiina link` printed on the owner's device",
+        )?;
+        roster.claim(key).map_err(|e| e.to_string())?;
+    }
     let dir = store_dir(home, o);
     let listen = o
         .listen
@@ -141,6 +192,16 @@ pub fn serve(
     }
     cfg.allow_bearer = o.allow_bearer;
     cfg.allowed_hosts = o.allow_hosts.clone();
+    cfg.secure = Some(SecureConfig {
+        hub_secret,
+        psk,
+        roster: roster.clone(),
+        claim_open: !member && o.owner.is_none(),
+    });
+    // The old road sends nothing a watcher can use against a device, but it
+    // does show names, sizes and times. Off the network it is only for the
+    // browser testbed on this machine.
+    cfg.allow_plain = o.plain || addr.ip().is_loopback();
     let hub = Hub::bind(addr, cfg).map_err(|e| match e.kind() {
         std::io::ErrorKind::AddrInUse => format!(
             "{listen} is already in use. Is a hub already running? Choose another with --listen"
@@ -169,22 +230,40 @@ pub fn serve(
         host: shown.ip().to_string(),
         port: shown.port(),
         token: None,
+        hub_public: Some(kibiina_crypto::channel::public_of(&hub_secret)),
     };
     println!("On each other device, run:");
-    println!("  kibiina link {}", u.with_token(&token));
-    println!("That line holds the key to this hub. Send it only to people you trust.");
     println!(
-        "Files on the hub are sealed, so the key lets someone store and fetch them, never read them."
+        "  kibiina link {}",
+        u.with_token(&kibiina_core::hex::encode(&psk))
     );
-    if !bound.ip().is_loopback() {
+    println!("The road is encrypted, and only devices the circle lists can use it.");
+    if member {
         println!(
-            "This road is not encrypted. Use it on your own Wi-Fi, or through a VPN or tunnel."
+            "This device is a member, so its own circle decides who may connect. Removing a device from the circle cuts it off here."
+        );
+    } else if o.owner.is_some() {
+        println!("The owner you named is the only device that may add the others.");
+    } else {
+        println!(
+            "The first device to link becomes the owner. Its `kibiina sync` then tells this hub which devices the circle has. Link your own device first."
+        );
+    }
+    println!("The line holds a secret every link needs. Send it only to people you trust.");
+    if cfg_plain(o, &bound) {
+        let plain = HubUrl {
+            hub_public: None,
+            ..u.clone()
+        };
+        println!(
+            "Old road, not encrypted, with a shared key (for a browser on this machine): kibiina link {}",
+            plain.with_token(&token)
         );
     }
     let _ = std::io::stdout().flush();
     match every {
         Some(secs) => loop {
-            tick();
+            tick(&roster);
             std::thread::sleep(std::time::Duration::from_secs(secs));
         },
         None => loop {
@@ -194,18 +273,140 @@ pub fn serve(
     }
 }
 
-/// Point this device at a hub. The address may carry the token (`http://TOKEN@host:port`);
-/// it is moved to a private file and the address is kept without it.
+/// Point this device at a hub. The address may carry the secret
+/// (`khub://KEY:SECRET@host:port`, or `http://TOKEN@host:port` for the old
+/// road); it is moved to a private file and the address is kept without it.
 pub fn link(p: &mut Profile, home: &Path, address: &str) -> Result<HubUrl, String> {
     let url = HubUrl::parse(address)?;
     if let Some(t) = &url.token {
         std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
         write_secret(&home.join("hub-link.token"), t)?;
     } else if link_token(home).is_none() {
-        return Err("that address has no key in it. Use the whole line the hub printed: http://KEY@host:port".into());
+        return Err("that address has no secret in it. Use the whole line the hub printed".into());
     }
     p.set_hub(&url.without_token()).map_err(|e| e.to_string())?;
     Ok(url)
+}
+
+/// The road to a hub. On the secure road `device_secret` is this device's key,
+/// or on a restore the recovery member's.
+pub fn hub_road(addr: &str, home: &Path, device_secret: &[u8; 32]) -> Result<Road, String> {
+    let url = HubUrl::parse(addr)?;
+    let token = link_token(home)
+        .ok_or("this device has a hub but no secret for it. Run `kibiina link` again with the whole line the hub printed")?;
+    let c = match url.hub_public {
+        Some(hub_public) => {
+            let psk = kibiina_core::hex::decode_array::<32>(&token)
+                .map_err(|_| "the saved hub secret is not a secure-road secret. Run `kibiina link` again with the khub:// line")?;
+            HttpStore::secure(
+                url,
+                Link {
+                    device_secret: *device_secret,
+                    hub_public,
+                    psk,
+                },
+            )
+        }
+        None => HttpStore::new(url, &token),
+    };
+    Ok(Road {
+        name: format!("the hub at {addr}"),
+        stats: Some(c.stats()),
+        store: Box::new(c),
+    })
+}
+
+/// Restore a blank device from the words. A hub on the secure road does not
+/// know a blank device, so the road is opened with the recovery member's key,
+/// which the circle's roster always lists.
+pub fn restore(
+    p: &mut Profile,
+    home: &Path,
+    words: &str,
+) -> Result<kibiina_node::recover::RestoreReport, String> {
+    let secure_hub = p
+        .hub()
+        .is_some_and(|a| HubUrl::parse(a).is_ok_and(|u| u.hub_public.is_some()));
+    if secure_hub {
+        let addr = p.hub().unwrap_or_default().to_string();
+        let mut failed = None;
+        let r = p.restore_with(words, |secret| match hub_road(&addr, home, secret) {
+            Ok(r) => r.store,
+            Err(m) => {
+                failed = Some(m);
+                Box::new(kibiina_sync::MemBlindStore::new())
+            }
+        });
+        if let Some(m) = failed {
+            return Err(m);
+        }
+        return r.map_err(|e| e.to_string());
+    }
+    let roads = roads(p, home).map_err(|_| {
+        "restore needs --folder <the shared folder> or --hub <the hub's line>".to_string()
+    })?;
+    p.restore(words, roads[0].store.as_ref())
+        .map_err(|e| e.to_string())
+}
+
+/// A hub that is a member sets its roster from its own copy of the circle.
+pub fn follow_circle(p: &Profile, roster: &Roster) {
+    let Ok(r) = p.hub_roster() else { return };
+    let devices: Vec<_> = r
+        .devices
+        .iter()
+        .map(|(k, a)| (*k, if *a { Level::Admin } else { Level::Member }))
+        .collect();
+    // A roster of a lower version than the hub holds is an old view of the
+    // circle (an admin sent a newer one). Keep the newer one.
+    let _ = roster.replace(None, r.version, devices);
+}
+
+/// An admin device tells the hub who the circle has, when that changed since
+/// it last did. This is how removing a device from the circle cuts it off the
+/// hub (ADR-0023). Says nothing when there is nothing to say.
+pub fn push_roster(p: &Profile, home: &Path) -> Option<String> {
+    let addr = p.hub()?;
+    let url = HubUrl::parse(addr).ok()?;
+    let hub_public = url.hub_public?;
+    let r = p.hub_roster().ok()?;
+    let me = p.channel_public();
+    if !r.devices.iter().any(|(k, admin)| *admin && *k == me) {
+        return None;
+    }
+    let mark = home.join("hub-roster.sent");
+    let tag = format!("{} {}", kibiina_core::hex::encode(&hub_public), r.version);
+    if read_secret(&mark).as_deref() == Some(tag.as_str()) {
+        return None;
+    }
+    let token = link_token(home)?;
+    let psk = kibiina_core::hex::decode_array::<32>(&token).ok()?;
+    let client = HttpStore::secure(
+        url,
+        Link {
+            device_secret: p.channel_secret(),
+            hub_public,
+            psk,
+        },
+    );
+    let devices: Vec<_> = r
+        .devices
+        .iter()
+        .map(|(k, a)| (*k, if *a { Level::Admin } else { Level::Member }))
+        .collect();
+    match client.send_roster(r.version, &devices) {
+        Ok(_) => {
+            // 409 means the hub already holds this version or a newer one.
+            let _ = write_secret(&mark, &tag);
+            Some(format!(
+                "The hub now knows which {} devices the circle has.",
+                devices.len()
+            ))
+        }
+        Err(e) => Some(format!(
+            "Could not tell the hub which devices the circle has ({e}). Run `kibiina sync` again, or a device you just added cannot use the hub yet."
+        )),
+    }
 }
 
 /// One way to reach the circle's files.
@@ -221,15 +422,7 @@ pub struct Road {
 pub fn roads(p: &Profile, home: &Path) -> Result<Vec<Road>, String> {
     let mut out = Vec::new();
     if let Some(addr) = p.hub() {
-        let url = HubUrl::parse(addr)?;
-        let token = link_token(home)
-            .ok_or("this device has a hub but no key for it. Run `kibiina link` again with the whole line the hub printed")?;
-        let c = HttpStore::new(url, &token);
-        out.push(Road {
-            name: format!("the hub at {addr}"),
-            stats: Some(c.stats()),
-            store: Box::new(c),
-        });
+        out.push(hub_road(addr, home, &p.channel_secret())?);
     }
     if let Some(f) = p.folder() {
         out.push(Road {

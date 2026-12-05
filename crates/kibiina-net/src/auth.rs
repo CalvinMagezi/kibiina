@@ -90,6 +90,8 @@ pub fn header_value(key: &[u8; 32], method: &str, target: &str, c: &Covered) -> 
 /// How a request was accepted, or why not.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
+    /// The secure road: the handshake named the device and the roster allows it.
+    Channel,
     Proof,
     Bearer,
     No,
