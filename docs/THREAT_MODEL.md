@@ -55,6 +55,10 @@ named so nobody believes the system covers them.
 | Lost device with data on it | remove and rotate; limited by what it already read | S52 |
 | Words guessed offline | length, slow derivation, optional second factor | Q2, S25 |
 | Phishing look-alike of the app | bundle signing and update pinning, documented install source | HOSTING |
+| A removed member or a stolen device, with a store copy, against a future quantum computer | not closed: new epoch keys are X25519 boxes readable under the old key. Fix proposed: suite id and a hybrid wrap | G-061, ADR-0019 |
+| The recovery pointer or a recorded invite opened later the same way | not closed. Same fix, with the recovery member's ML-KEM key made from the words | G-062, ADR-0019 |
+| History rewritten and re-signed by a store holder after such a machine exists | not closed. Fix proposed: a second, lattice or hash signature on checkpoints | G-063, ADR-0019 |
+| A web page, or a stranger on the Wi-Fi, writes to or fills the reference blind store | closed: loopback by default, token off loopback, Host and origin checks, a storage limit | G-060 |
 | Hostile or buggy dependency | minimal dependencies, audit and deny in CI, no `unsafe` | S57 |
 | Parser crash on hostile input | strict decoding, size limits, fuzzing | S56 |
 
