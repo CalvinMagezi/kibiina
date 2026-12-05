@@ -683,3 +683,34 @@ fn push_after_trusts_the_caller_and_a_whole_listing_finds_a_lost_segment() {
     assert!(trusting.uploaded.is_empty());
     assert_eq!(do_push(&a, &f, &store).unwrap().uploaded.len(), 1);
 }
+
+#[test]
+fn s58_big_entries_go_in_segments_a_reader_accepts() {
+    // G-132: runs were cut by count only, so ten near-1 MiB entries made one
+    // segment over the 8 MiB a reader accepts, and no other device could read it.
+    let mut f = fixture();
+    let suite = Suite::default();
+    let mut a = f.replica();
+    a.ingest(&suite.crypto(), NOW, f.genesis.clone()).unwrap();
+    let head = f.head;
+    let payload = vec![5u8; 900 * 1024];
+    for _ in 0..10 {
+        let e = f.owner.entry(
+            f.circle,
+            EntryClass::Data,
+            "farm.scan",
+            &payload,
+            0,
+            Some(head),
+        );
+        a.ingest(&suite.crypto(), NOW, e).unwrap();
+    }
+    let store = MemBlindStore::new();
+    do_push(&a, &f, &store).unwrap();
+    assert!(store.names().len() >= 3, "split by size, not only by count");
+    let mut b = blank(&f);
+    let r = do_pull(&mut b, &store, &mut BTreeSet::new()).unwrap();
+    assert_eq!(r.unreadable, 0);
+    assert_eq!(b.log().len(), 11);
+    assert_eq!(hash(&a), hash(&b));
+}
