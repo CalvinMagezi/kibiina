@@ -1,0 +1,30 @@
+{
+  "id": "V025",
+  "purpose": "A recovery.replace payload: the agreement key carries a suite byte. Suite 1 is read, an unknown suite and the old suite-less form are rejected",
+  "note": "Keys and secrets in this file are throwaway test values.",
+  "format_version": 1,
+  "inputs": {
+    "kind": "recovery.replace",
+    "cases": [
+      {
+        "why": "known suite 1 (accepted)",
+        "payload_hex": "8358200808080808080808080808080808080808080808080808080808080808080808582101090909090909090909090909090909090909090909090909090909090909090904"
+      },
+      {
+        "why": "unknown suite 9",
+        "payload_hex": "8358200808080808080808080808080808080808080808080808080808080808080808582109090909090909090909090909090909090909090909090909090909090909090904"
+      },
+      {
+        "why": "no suite byte, 32 byte key",
+        "payload_hex": "83582008080808080808080808080808080808080808080808080808080808080808085820090909090909090909090909090909090909090909090909090909090909090904"
+      }
+    ]
+  },
+  "expected": {
+    "verdicts": [
+      "accepted",
+      "UnknownSuite",
+      "BadEncoding"
+    ]
+  }
+}

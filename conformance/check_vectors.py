@@ -57,6 +57,11 @@ def head(major, val):
 
 def uint(v): return head(0, v)
 def bstr(b): return head(2, len(b)) + b
+FORMAT_VERSION = 1   # 0 had no suite ids (ADR-0019) and is not read
+SUITE_X25519 = 1
+sw = lambda key: bytes([SUITE_X25519]) + key   # an agreement key on the wire
+
+
 def tstr(t): u = t.encode(); return head(3, len(u)) + u
 NULL = b"\xf6"
 
@@ -66,7 +71,7 @@ def opt(b): return NULL if b is None else bstr(b)
 
 def encode_header(h):
     out = head(4, 11)
-    out += uint(0)
+    out += uint(FORMAT_VERSION)
     out += bstr(h["circle"])
     out += bstr(h["author"])
     out += uint(h["seq"])
@@ -143,7 +148,7 @@ def read_header(r):
     m, n = r.head()
     if m != 4 or n != 11:
         raise Reject("BadEncoding", 1)
-    if r.uint() != 0:
+    if r.uint() != FORMAT_VERSION:
         raise Reject("UnknownVersion", 1)
     h = {}
     h["circle"] = r.bstr(32)
@@ -262,10 +267,10 @@ def encode_control(x):
     by_dev = lambda lst: head(4, len(lst)) + b"".join(
         head(4, 2) + bstr(h(i["device_hex"])) + bstr(h(i["sealed_hex"])) for i in lst)
     if k == "circle.create":
-        return (head(4, 5) + tstr(x["tag"]) + bstr(h(x["creator_agreement_hex"])) + bstr(h(x["recovery_hex"]))
-                + bstr(h(x["recovery_agreement_hex"])) + by_dev(x["sealed_keys"]))
+        return (head(4, 5) + tstr(x["tag"]) + bstr(sw(h(x["creator_agreement_hex"]))) + bstr(h(x["recovery_hex"]))
+                + bstr(sw(h(x["recovery_agreement_hex"]))) + by_dev(x["sealed_keys"]))
     if k == "member.add":
-        return (head(4, 6) + bstr(h(x["device_hex"])) + bstr(h(x["agreement_hex"])) + uint(ROLE[x["role"]])
+        return (head(4, 6) + bstr(h(x["device_hex"])) + bstr(sw(h(x["agreement_hex"]))) + uint(ROLE[x["role"]])
                 + tstr(x["label"]) + kinds(x["allowed_kinds"]) + head(4, len(x["sealed_keys"]))
                 + b"".join(head(4, 2) + uint(i["epoch"]) + bstr(h(i["sealed_hex"])) for i in x["sealed_keys"]))
     if k == "member.remove":
@@ -280,7 +285,7 @@ def encode_control(x):
     if k == "store.config":
         return head(4, 1) + bstr(h(x["sealed_hex"]))
     if k == "recovery.replace":
-        return head(4, 3) + bstr(h(x["device_hex"])) + bstr(h(x["agreement_hex"])) + uint(x["pin"])
+        return head(4, 3) + bstr(h(x["device_hex"])) + bstr(sw(h(x["agreement_hex"]))) + uint(x["pin"])
     raise AssertionError(k)
 
 
@@ -381,6 +386,28 @@ def run(v):
     elif vid == "V021":
         got = [encode_control(p).hex() for p in i["payloads"]]
         assert got == x["payload_hex"]
+    elif vid == "V025":
+        for case, verdict in zip(i["cases"], x["verdicts"]):
+            r = Rd(bytes.fromhex(case["payload_hex"]))
+            assert r.head() == (4, 3)
+            r.bstr(32)
+            try:
+                wire = r.bstr(33)
+                if wire[0] != SUITE_X25519:
+                    raise Reject("UnknownSuite", 1)
+                r.uint()
+                got = "accepted"
+            except Reject as rej:
+                got = rej.name
+            assert got == verdict, (case["why"], got)
+    elif vid == "V026":
+        # The box itself is X25519 plus XSalsa20-Poly1305, which this reader
+        # cannot open. It checks the suite byte and the length only.
+        sealed = bytes.fromhex(i["sealed_hex"])
+        assert sealed[0] == x["suite_byte"] == SUITE_X25519
+        assert len(sealed) == x["sealed_len"] == 1 + 32 + 16 + len(bytes.fromhex(x["plaintext_hex"]))
+        assert bytes.fromhex(i["sealed_unknown_suite_hex"])[0] != SUITE_X25519
+        return "partly checked: suite byte and length; opening is Rust only"
     elif vid == "V022":
         assert H("circle/v0/circle-id", bytes.fromhex(i["genesis_id_hex"])).hex() == x["circle_id_hex"]
     elif vid == "V023":
