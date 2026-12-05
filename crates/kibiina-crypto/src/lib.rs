@@ -10,6 +10,7 @@
 //! * Sealing: XChaCha20-Poly1305 with a 24-byte nonce.
 
 pub mod hybrid;
+pub mod mac;
 #[cfg(feature = "mldsa")]
 pub mod pq_sign;
 pub mod recovery;
