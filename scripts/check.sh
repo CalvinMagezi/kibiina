@@ -31,6 +31,9 @@ echo "== ids (gap, question and ADR numbers are unique)"
 python3 -I scripts/lint-ids-test.py
 python3 -I scripts/lint-ids.py
 
+echo "== installer checks the release signature"
+bash scripts/install-signature-test.sh
+
 echo "== conformance vectors, second reader"
 python3 -I conformance/check_vectors.py
 

@@ -389,6 +389,21 @@ impl<S: BlindStore> SimLink<S> {
     }
 }
 
+impl<S: BlindStore> SimLink<S> {
+    fn listing(
+        &self,
+        up: usize,
+        ask: impl FnOnce() -> Result<Vec<String>, StoreError>,
+    ) -> Result<Vec<String>, StoreError> {
+        self.exchange(up as u64, || {
+            let names = ask()?;
+            // A JSON array: each name in quotes with a comma.
+            let n = names.iter().map(|n| n.len() as u64 + 3).sum::<u64>() + 2;
+            Ok((names, n))
+        })
+    }
+}
+
 impl<S: BlindStore> BlindStore for SimLink<S> {
     fn put_if_absent(&self, name: &str, bytes: &[u8]) -> Result<bool, StoreError> {
         self.exchange((name.len() + bytes.len()) as u64, || {
@@ -405,11 +420,12 @@ impl<S: BlindStore> BlindStore for SimLink<S> {
     }
 
     fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
-        self.exchange(prefix.len() as u64, || {
-            let names = self.inner.list(prefix)?;
-            // A JSON array: each name in quotes with a comma.
-            let n = names.iter().map(|n| n.len() as u64 + 3).sum::<u64>() + 2;
-            Ok((names, n))
+        self.listing(prefix.len(), || self.inner.list(prefix))
+    }
+
+    fn list_after(&self, prefix: &str, after: &str) -> Result<Vec<String>, StoreError> {
+        self.listing(prefix.len() + after.len(), || {
+            self.inner.list_after(prefix, after)
         })
     }
 }
