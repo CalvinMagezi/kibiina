@@ -351,8 +351,8 @@ fn the_guided_setup_starts_a_circle_and_lets_a_second_device_in() {
     assert!(out.contains("THE EIGHT WORDS"), "{out}");
     assert!(home.join("Dropbox/kibiina").is_dir());
 
-    // Second device: 2 (join), name, folder 1, then Enter to stop and finish later.
-    let (code, out, err) = kibiina_env(&["setup", "--home", &b], "2\nphone\n1\n\n", &home);
+    // Second device: 2 (join, step one), name, folder 1. It makes a request file and stops.
+    let (code, out, err) = kibiina_env(&["setup", "--home", &b], "2\nphone\n1\n", &home);
     assert_eq!(code, Some(0), "{out}\n{err}");
     let request = home.join("kibiina-request-phone.txt");
     assert!(request.is_file(), "{out}");
@@ -374,28 +374,18 @@ fn the_guided_setup_starts_a_circle_and_lets_a_second_device_in() {
         })
         .expect("an invite file was written");
 
-    // Second device finishes: join from the invite file, then sync.
-    let (code, out, err) = kibiina_env(&["setup", "--home", &b], "", &home);
-    assert_eq!(
-        code,
-        Some(1),
-        "an empty input must not hang or invent an answer: {out}"
-    );
-    assert!(err.contains("no answer"), "{err}");
+    // Second device finishes through setup: 3 (I have the invite), folder 1, the file.
+    let answer = format!("3\n1\n{}\n", invite.display());
+    let (code, out, err) = kibiina_env(&["setup", "--home", &b], &answer, &home);
+    assert_eq!(code, Some(0), "{out}\n{err}");
+    // An empty input must not hang or invent an answer.
     let (code, _, err) = kibiina_env(
-        &[
-            "join",
-            &format!("@{}", invite.display()),
-            "--home",
-            &b,
-            "--folder",
-            &home.join("Dropbox/kibiina").to_string_lossy(),
-        ],
+        &["setup", "--home", &base.join("c").to_string_lossy()],
         "",
         &home,
     );
-    assert_eq!(code, Some(0), "{err}");
-    assert_eq!(kibiina_env(&["sync", "--home", &b], "", &home).0, Some(0));
+    assert_eq!(code, Some(1));
+    assert!(err.contains("no answer"), "{err}");
     let (_, members, _) = kibiina(&["members", "--home", &b]);
     assert!(members.contains("phone"), "{members}");
 }

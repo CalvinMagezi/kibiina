@@ -180,10 +180,16 @@ fn new_device(home: &Path, a: &crate::Args) -> Result<(), String> {
     println!();
     println!("This device is not in a circle yet. What do you want to do?");
     println!("  1. Start a new circle (this is the first device)");
-    println!("  2. Join a circle that already exists (this is another device)");
-    println!("  3. Get a circle back after losing a device (I have the eight words)");
+    println!("  2. Join a circle that already exists (step 1: make a request to send)");
+    println!("  3. Finish joining (step 2: I now have the invite file for this device)");
+    println!("  4. Get a circle back after losing a device (I have the eight words)");
     let choice = ask("Number: ")?;
-    let label = if a.label == "this device" {
+    if !matches!(choice.as_str(), "1" | "2" | "3" | "4") {
+        return Err("please type 1, 2, 3 or 4".into());
+    }
+    let label = if choice == "3" {
+        a.label.clone()
+    } else if a.label == "this device" {
         ask_default("A name for this device", &machine_name())?
     } else {
         a.label.clone()
@@ -217,26 +223,29 @@ fn new_device(home: &Path, a: &crate::Args) -> Result<(), String> {
         "2" => {
             let folder = choose_folder(a.folder.as_deref())?;
             let file = out_dir().join(format!("kibiina-request-{}.txt", file_safe(&label)));
-            call(
-                "request",
-                &[],
-                &[
-                    ("--label", label),
-                    ("--out", file.to_string_lossy().into_owned()),
-                ],
-                home,
-            )?;
+            let mut flags = vec![
+                ("--label", label),
+                ("--out", file.to_string_lossy().into_owned()),
+            ];
+            if let Some(f) = &folder {
+                flags.push(("--folder", f.to_string_lossy().into_owned()));
+            }
+            call("request", &[], &flags, home)?;
             println!();
             println!(
                 "Send that file to a device that is already in the circle, and ask the person"
             );
             println!("there to run `kibiina setup` and choose \"Let another device in\".");
-            println!("When you have the invite file they made, give its path here (or paste the");
-            println!("invite itself). Or press Enter to stop now and finish later.");
+            println!("They send you back an invite file. Then run `kibiina setup` here again and");
+            println!("choose 3. Nothing is lost if you close this window now.");
+            Ok(())
+        }
+        "3" => {
+            let folder = choose_folder(a.folder.as_deref())?;
+            println!("Give the path of the invite file (or paste the invite itself).");
             let ans = ask("Invite file: ")?;
             if ans.is_empty() {
-                println!("Later, run:  kibiina join <invite file> --folder <the shared folder>");
-                return Ok(());
+                return Err("no invite given. Run `kibiina setup` again when you have it.".into());
             }
             let invite = if ans.starts_with("kib") {
                 ans
@@ -254,7 +263,7 @@ fn new_device(home: &Path, a: &crate::Args) -> Result<(), String> {
             }
             Ok(())
         }
-        "3" => {
+        _ => {
             let folder = choose_folder(a.folder.as_deref())?.ok_or(
                 "getting a circle back needs the shared folder it was kept in. Run `kibiina setup` again when you have it.",
             )?;
@@ -269,7 +278,6 @@ fn new_device(home: &Path, a: &crate::Args) -> Result<(), String> {
                 home,
             )
         }
-        _ => Err("please type 1, 2 or 3".into()),
     }
 }
 
@@ -285,13 +293,13 @@ fn in_circle(home: &Path, name: &str, folder: Option<&Path>) -> Result<(), Strin
                 return Err("set the shared folder first: kibiina sync --folder <folder>".into());
             }
             println!();
-            println!(
-                "On the new device: install Kibiina, run `kibiina setup`, choose \"Join a circle\"."
-            );
+            println!("On the new device: install Kibiina, run `kibiina setup`, choose 2.");
             println!(
                 "It makes a request file. Send it to this device, then give its path here (or"
             );
-            println!("paste the request itself).");
+            println!(
+                "paste the request itself). Then send the invite file back to the new device."
+            );
             let ans = ask("Request file: ")?;
             if ans.is_empty() {
                 return Ok(());
