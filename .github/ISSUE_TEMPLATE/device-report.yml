@@ -1,0 +1,35 @@
+name: Device report
+description: What happened when you installed Kibiina on a device and ran the device check
+title: "Device report: <short label for the device>"
+labels: ["lab"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing on a real device. Use a plain label for the device
+        (for example "spare phone, oldest"). Do not put names of people, places or
+        accounts in this report. Security problems do not go here: see SECURITY.md.
+  - type: dropdown
+    id: route
+    attributes:
+      label: How did you install it?
+      options:
+        - Release file (curl and install.sh)
+        - Release file carried by hand (install.sh --file)
+        - Built from source
+        - Browser only (no command)
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: The device check block
+      description: Paste everything between "paste into the lab results log" and "end". If it stopped early, paste what it printed and the output of `uname -a`.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything odd
+      description: Pauses, warnings, a step that was hard to follow, how long a build took.

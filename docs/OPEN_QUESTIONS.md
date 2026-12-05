@@ -35,6 +35,7 @@ Owner: **C** is the maintainer. **B** is the build session.
 | Q24 | Roughly how many sensors, and how often does each report, in the first two estate systems | C | one reading an hour per sensor in the log, raw kept at the hub | M7 |
 | Q25 | How many staff devices in the first year, and are they personal or shared phones | C | personal phones, a few shared tablets | M5 |
 | Q26 | Inventory: which phones, laptops and servers do we already own, and which are spare (`docs/LAB.md`) | C | Lab 0 starts with whatever is to hand | now |
+| Q31 | How are released files signed: which offline key, which scheme (a hash-based signature such as SLH-DSA, or Ed25519 as the web bundle uses today, or both) and where the key lives (G-054, G-056) | C and B | checksums only, and build from source for anyone who needs more, until answered. Needs an ADR beside ADR-0006 | RELEASING |
 
 ## How to answer one
 

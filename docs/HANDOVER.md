@@ -22,6 +22,13 @@ waiting on the maintainer.
   layers, crates, entry journey, farm and estate layouts, removal, recovery and
   build path. Open it in a browser. It was published as a private artifact too.
 
+## Installing on lab devices
+
+`docs/INSTALL.md` covers getting the command onto a laptop, a Mac or an Android
+phone, the one-minute `kibiina-device-check`, and the three levels of tests.
+A tag makes a draft release (`docs/RELEASING.md`). A cloud session cannot run
+any of it on a real device: prepare, then stop and say so (G-055).
+
 ## Your first session
 
 Start from `docs/NEXT.md`, the current checklist.

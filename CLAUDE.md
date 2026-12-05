@@ -85,7 +85,7 @@ farmer's relative on a cheap phone, not for engineers.
 | `apps/hosting-probe` | Static page that tests hosts and devices |
 | `docs/` | Product, plan, tests, threats, consumers, hosting, lab |
 | `docs/briefs/` | One brief per build session |
-| `scripts/` | `check.sh`, `disk-check.sh`, `lint-docs.py`, `build-web.sh`, `web-test.sh` |
+| `scripts/` | `check.sh`, `disk-check.sh`, `lint-docs.py`, `build-web.sh`, `web-test.sh`, and the install road: `setup-dev.sh`, `package.sh`, `install.sh`, `device-smoke.sh`, `packaging-test.sh` (`docs/INSTALL.md`, `docs/RELEASING.md`) |
 
 ## Development
 

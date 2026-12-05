@@ -1,0 +1,36 @@
+# Docs: where to start
+
+Pick the line that sounds like you.
+
+| You are | Read, in this order |
+|---------|---------------------|
+| Someone with a spare phone or laptop who wants to help test | `INSTALL.md`, then `LAB.md` |
+| A maintainer deciding what to do next | `NEXT.md`, `OPEN_QUESTIONS.md`, `GAPS.md` |
+| A new contributor | `../CONTRIBUTING.md`, `PRODUCT.md`, `ARCHITECTURE.md`, then the brief for your milestone in `briefs/` |
+| A coding session (human or AI) picking this up cold | `../CLAUDE.md`, `HANDOVER.md`, `NEXT.md` |
+| Reviewing the security | `THREAT_MODEL.md`, `../SECURITY.md`, `adr/0006-*`, `../spec/` |
+| Building an app on top | `CONSUMERS.md`, `ESTATE.md`, `../spec/README.md`, `../packages/kibiina-web` |
+| Choosing where the app page and backups live | `HOSTING.md` |
+| Cutting a release | `RELEASING.md` |
+
+## What each file is
+
+| File | What |
+|------|------|
+| `PRODUCT.md` | the problem, who it is for, the bar it must clear |
+| `ESTATE.md` | the systems on a rural estate this will serve |
+| `ARCHITECTURE.md` | the layers and who can see what |
+| `PRIOR_ART.md` | what we borrow and what we skip |
+| `BUILD_PLAN.md`, `briefs/` | the milestones, and one brief per build session |
+| `TEST_PLAN.md` | every scenario, with an id |
+| `LAB.md` | the device lab: tests that need real devices and people |
+| `INSTALL.md` | getting the command onto a device, checking it, running the tests |
+| `RELEASING.md` | how a release is made and what it does not yet promise |
+| `HOSTING.md` | where the static page and the blind store can live |
+| `THREAT_MODEL.md` | what Kibiina does and does not protect |
+| `GAPS.md` | everything surprising we found, numbered, with its status |
+| `OPEN_QUESTIONS.md` | decisions waiting on the maintainers, with defaults |
+| `NEXT.md` | the ordered checklist of what to do next |
+| `HANDOVER.md` | state of things for a session starting fresh |
+| `adr/` | the decisions, one file each |
+| `map/implementation-map.html` | a single page picture of the whole thing |

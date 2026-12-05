@@ -27,6 +27,24 @@ cd kibiina
 ```
 
 Rust stable, and Node 22 only for the syntax check of the hosting probe.
+`./scripts/setup-dev.sh` says what a machine is missing (add `--web` for the
+browser build). To run the tests on a phone or an old laptop, see
+`docs/INSTALL.md`.
+
+## What the checks run
+
+| Check | What it stops | Run it yourself |
+|-------|---------------|-----------------|
+| Personal-data scan, with and without the private denylist | names, hostnames, paths and other private detail in files, history and pull request text | `scripts/personal-data-scan.sh` |
+| Secret scan (gitleaks) | keys and tokens in any commit | runs in CI |
+| Supply chain | known-bad or unlicensed crates | `cargo audit`, `cargo deny check` |
+| Workflow lint | unsafe or unpinned workflow steps | runs in CI (actionlint, zizmor) |
+| Gates | format, clippy, every test, doc tests, docs lint, test vectors | `./scripts/check.sh` |
+| Install road | the command packs, installs, refuses a damaged copy and passes the device check | `./scripts/packaging-test.sh` |
+| Browser scenarios (not required yet) | the WebAssembly build in Chromium | `./scripts/web-test.sh` |
+
+Changing a shell script? Run `shellcheck` on it. Changing the installer or the
+release workflow? Read `docs/RELEASING.md` first.
 
 ## Rules that are easy to break
 
