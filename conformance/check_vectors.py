@@ -422,6 +422,24 @@ def run(v):
             assert len(bytes.fromhex(box["agreement_public_hex"])) == PUBLIC_LEN[box["suite"]]
             assert bytes.fromhex(box["sealed_unknown_suite_hex"])[0] not in PUBLIC_LEN
         return "partly checked: suite byte and lengths; opening is Rust only"
+    elif vid == "V028":
+        # Recomputes every hash. ML-DSA itself is not in the standard library, so the
+        # signature is checked for size only, and verified by the Rust code.
+        seed = bytes.fromhex(i["signing_seed_hex"])
+        circle, root = bytes.fromhex(i["circle_hex"]), bytes.fromhex(i["root_hex"])
+        be = lambda n: n.to_bytes(8, "big")
+        statement = H("circle/v0/checkpoint", b"statement", circle, be(i["moment_ms"]), be(i["count"]), root)
+        assert statement.hex() == x["statement_hex"]
+        signer = bytes.fromhex(x["signer_hex"])
+        if HAVE_ED:
+            assert Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes_raw() == signer
+        msg = H("circle/v0/checkpoint", b"pq-statement", statement, signer, be(i["pq_suite"]))
+        assert msg.hex() == x["pq_message_hex"]
+        assert H("circle/v0/checkpoint-pq-seed", seed).hex() == x["pq_seed_hex"]
+        public, sig = bytes.fromhex(x["pq_public_hex"]), bytes.fromhex(x["pq_signature_hex"])
+        assert len(public) == 1952 and len(sig) == 3309
+        assert H("circle/v0/checkpoint", b"pq-key", public).hex() == x["pq_fingerprint_hex"]
+        return "partly checked: every hash and the sizes; the ML-DSA signature is checked by Rust only"
     elif vid == "V027":
         # The draft's own vectors. Checks what the standard library and X25519 allow:
         # the SHAKE256 expansion's X25519 half, the ephemeral X25519 half of the ciphertext, sizes.
