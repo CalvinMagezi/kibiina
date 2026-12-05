@@ -81,12 +81,12 @@ packed.
 - **The first install trusts the key it is given.** Tell people the fingerprint by
   a road that is not the release page, and have them pass `--key-fingerprint`
   (G-168).
-- **A build record for each tarball** (G-170). The release workflow asks GitHub
+- **A build record for each tarball** (G-180). The release workflow asks GitHub
   to sign a record of which workflow and commit made it (a SLSA provenance
   attestation). `sign-sums.sh` checks it before signing. Check one yourself with
   `gh attestation verify <file> --repo <owner>/<repo>`. This trusts GitHub's
   identity system, which is why it sits beside the offline key, not in place of it.
-- **Same bytes from two folders** (G-171). The `repro` job builds the static Linux
+- **Same bytes from two folders** (G-181). The `repro` job builds the static Linux
   command twice from one commit in differently named folders and compares. No
   signed checksums are made if they differ. It does not show that two different
   machines agree: do that once by hand (`./scripts/repro-check.sh` on your laptop,
