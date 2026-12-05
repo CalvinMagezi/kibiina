@@ -81,15 +81,25 @@ fn stored_ranges(
     author: &DeviceId,
     keys: &Keys,
     crypto: &Crypto,
+    through: u64,
 ) -> Result<Vec<(u64, u64)>, StoreError> {
     let mut ranges = Vec::new();
+    if through > 0 {
+        // Already known to be in the store: ask only for what comes after.
+        ranges.push((1, through));
+    }
     for key in keys.values() {
         let prefix = format!(
             "{}/{}/",
             circle_tag(crypto.hasher, key, &circle.id()),
             author_tag(crypto.hasher, key, author)
         );
-        for n in store.list(&prefix)? {
+        let names = if through > 0 {
+            store.list_after(&prefix, &after_seq(&prefix, through))?
+        } else {
+            store.list(&prefix)?
+        };
+        for n in names {
             if let Ok(name) = SegmentName::parse(&n) {
                 ranges.push((name.first_seq, name.last_seq));
             }
@@ -97,6 +107,13 @@ fn stored_ranges(
     }
     ranges.sort_unstable();
     Ok(ranges)
+}
+
+/// A name that sorts before every segment of `dir` that starts after `seq`, and
+/// after every one that starts at or before it. Names are fixed-width hex, so
+/// plain string order is log order.
+fn after_seq(dir: &str, seq: u64) -> String {
+    format!("{dir}{:016x}-", seq + 1)
 }
 
 /// The seqs in `1..=len` that no listed range covers, as runs. A lost segment
@@ -130,9 +147,26 @@ pub fn push(
     crypto: &Crypto,
     entropy: &dyn Entropy,
 ) -> Result<SyncReport, StoreError> {
+    push_after(circle, author, store, keys, crypto, entropy, 0)
+}
+
+/// [`push`] when the caller knows the store already holds `author`'s entries
+/// `1..=through`: it lists only what comes after. A hole below `through` (a
+/// segment the store lost) is not seen, so use `through = 0` now and then to look
+/// at the whole directory (G-151).
+pub fn push_after(
+    circle: &Circle,
+    author: &DeviceId,
+    store: &dyn BlindStore,
+    keys: &Keys,
+    crypto: &Crypto,
+    entropy: &dyn Entropy,
+    through: u64,
+) -> Result<SyncReport, StoreError> {
     let mut report = SyncReport::default();
     let chain = circle.log().chain(author);
-    let ranges = stored_ranges(store, circle, author, keys, crypto)?;
+    let through = through.min(chain.len() as u64);
+    let ranges = stored_ranges(store, circle, author, keys, crypto, through)?;
     for (hole_first, hole_last) in holes(&ranges, chain.len() as u64) {
         let mut first = hole_first;
         while first <= hole_last {
@@ -215,33 +249,48 @@ pub fn pull(
     let mut report = SyncReport::default();
     let mut incoming: Vec<(String, Vec<Entry>)> = Vec::new();
     let mut listed: BTreeSet<(String, u64)> = BTreeSet::new();
-    for key in keys.values() {
-        let ctag = circle_tag(crypto.hasher, key, &circle.id());
-        for n in store.list(&format!("{ctag}/"))? {
-            let Ok(name) = SegmentName::parse(&n) else {
-                if seen.insert(n) {
-                    report.unreadable += 1;
+    // A cut link ends the fetching, never what was already fetched: every
+    // segment that arrived is ingested before the error is returned, so a
+    // catch-up that dies half way keeps its progress (G-150). Ingest judges no
+    // roles (those are judged by seq at replay, ADR-0012), so a part of the
+    // history is safe to ingest on its own.
+    let cid = circle.id();
+    let fetched: Result<(), StoreError> = (|| {
+        for key in keys.values() {
+            let ctag = circle_tag(crypto.hasher, key, &cid);
+            for n in store.list(&format!("{ctag}/"))? {
+                let Ok(name) = SegmentName::parse(&n) else {
+                    if seen.insert(n) {
+                        report.unreadable += 1;
+                    }
+                    continue;
+                };
+                listed.insert((name.author_tag.clone(), name.last_seq));
+                if seen.contains(&n) {
+                    continue;
                 }
-                continue;
-            };
-            listed.insert((name.author_tag.clone(), name.last_seq));
-            if seen.contains(&n) {
-                continue;
-            }
-            let Some(bytes) = store.get(&n)? else {
-                continue; // vanished between list and get
-            };
-            report.fetched += 1;
-            match decode_segment(&bytes, &name, key, crypto.aead, crypto.hasher) {
-                Ok(seg) if seg.circle == circle.id() => incoming.push((n, seg.entries)),
-                _ => {
-                    report.unreadable += 1;
-                    seen.insert(n);
+                let Some(bytes) = store.get(&n)? else {
+                    continue; // vanished between list and get
+                };
+                report.fetched += 1;
+                match decode_segment(&bytes, &name, key, crypto.aead, crypto.hasher) {
+                    Ok(seg) if seg.circle == cid => incoming.push((n, seg.entries)),
+                    // It opened under our key but names another circle: that never changes.
+                    Ok(_) => {
+                        report.unreadable += 1;
+                        seen.insert(n);
+                    }
+                    // It did not open: cut short by a sync tool, damaged on the way, or
+                    // swapped by a store. Not remembered as dealt with, or that author's log
+                    // stops here for good (G-130). Asked again next time.
+                    Err(_) => report.unreadable += 1,
                 }
             }
         }
-    }
+        Ok(())
+    })();
     ingest_all(circle, crypto, now_ms, incoming, seen, &mut report);
+    fetched?;
 
     // Report authors whose newest entries the store does not list.
     let authors: Vec<DeviceId> = circle.log().authors().copied().collect();
@@ -264,6 +313,98 @@ pub fn pull(
         }
     }
     Ok(report)
+}
+
+/// [`pull`] for a circle that has grown: instead of listing every segment of every
+/// author, ask each author's directory only for names that start after the
+/// entries we already hold (G-151). Needs one request per author, so it pays
+/// only when the directory is long; a short one is cheaper to list whole.
+///
+/// What it does not do: it never looks at an author we know nothing about (their
+/// segments are read once a control entry names them, in a later round of this
+/// same call), at a segment that starts at or before what we hold, or at our own
+/// directory (nobody else writes there). It cannot say which authors the store
+/// lacks entries of (`store_lacks` stays empty). A whole listing now and then
+/// ([`pull`]) covers all three.
+pub fn pull_delta(
+    circle: &mut Circle,
+    store: &dyn BlindStore,
+    keys: &Keys,
+    crypto: &Crypto,
+    now_ms: u64,
+    seen: &mut BTreeSet<String>,
+    me: &DeviceId,
+) -> Result<SyncReport, StoreError> {
+    let mut report = SyncReport::default();
+    let cid = circle.id();
+    let mut asked: BTreeSet<DeviceId> = BTreeSet::new();
+    loop {
+        // Everyone the circle knows of: members, and anyone with entries.
+        let todo: Vec<DeviceId> = circle
+            .state()
+            .members
+            .keys()
+            .chain(circle.log().authors())
+            .filter(|a| *a != me && !asked.contains(*a))
+            .copied()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if todo.is_empty() {
+            return Ok(report);
+        }
+        let mut incoming: Vec<(String, Vec<Entry>)> = Vec::new();
+        let fetched: Result<(), StoreError> = (|| {
+            for author in &todo {
+                let head = circle.log().head_seq(author);
+                for key in keys.values() {
+                    let dir = format!(
+                        "{}/{}/",
+                        circle_tag(crypto.hasher, key, &cid),
+                        author_tag(crypto.hasher, key, author)
+                    );
+                    for n in store.list_after(&dir, &after_seq(&dir, head))? {
+                        let Ok(name) = SegmentName::parse(&n) else {
+                            if seen.insert(n) {
+                                report.unreadable += 1;
+                            }
+                            continue;
+                        };
+                        if seen.contains(&n) {
+                            continue;
+                        }
+                        let Some(bytes) = store.get(&n)? else {
+                            continue;
+                        };
+                        report.fetched += 1;
+                        match decode_segment(&bytes, &name, key, crypto.aead, crypto.hasher) {
+                            Ok(seg) if seg.circle == cid => incoming.push((n, seg.entries)),
+                            // It opened under our key but names another circle: that never changes.
+                            Ok(_) => {
+                                report.unreadable += 1;
+                                seen.insert(n);
+                            }
+                            // It did not open: cut short by a sync tool, damaged on the way, or
+                            // swapped by a store. Not remembered as dealt with, or that author's log
+                            // stops here for good (G-130). Asked again next time.
+                            Err(_) => report.unreadable += 1,
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })();
+        asked.extend(todo);
+        let mut round = SyncReport::default();
+        ingest_all(circle, crypto, now_ms, incoming, seen, &mut round);
+        report.stored += round.stored;
+        report.duplicates += round.duplicates;
+        for (k, v) in round.rejected {
+            *report.rejected.entry(k).or_default() += v;
+        }
+        report.held = round.held;
+        fetched?;
+    }
 }
 
 /// Ingest loose entries, for instance from a bundle: control entries first,
@@ -311,27 +452,31 @@ fn ingest_all(
             e.header.seq,
         )
     });
+    // One rebuild of the membership state at the end, not one per control entry.
     let mut waiting_segments: BTreeSet<usize> = BTreeSet::new();
-    loop {
-        let before = pending.len();
-        let mut next = Vec::new();
-        waiting_segments.clear();
-        for (i, e) in pending {
-            match circle.ingest(crypto, now_ms, e.clone()) {
-                Ok(Ingested::Duplicate) => report.duplicates += 1,
-                Ok(_) => report.stored += 1,
-                Err(Error::NonContiguous { .. }) => {
-                    waiting_segments.insert(i);
-                    next.push((i, e));
+    pending = circle.batch(|circle| {
+        loop {
+            let before = pending.len();
+            let mut next = Vec::new();
+            waiting_segments.clear();
+            for (i, e) in pending {
+                match circle.ingest(crypto, now_ms, e.clone()) {
+                    Ok(Ingested::Duplicate) => report.duplicates += 1,
+                    Ok(_) => report.stored += 1,
+                    Err(Error::NonContiguous { .. }) => {
+                        waiting_segments.insert(i);
+                        next.push((i, e));
+                    }
+                    Err(err) => *report.rejected.entry(err.kind()).or_default() += 1,
                 }
-                Err(err) => *report.rejected.entry(err.kind()).or_default() += 1,
+            }
+            pending = next;
+            if pending.is_empty() || pending.len() == before {
+                break;
             }
         }
-        pending = next;
-        if pending.is_empty() || pending.len() == before {
-            break;
-        }
-    }
+        pending
+    });
     report.held += pending.len() as u32;
     for (i, (name, _)) in incoming.iter().enumerate() {
         if !waiting_segments.contains(&i) {

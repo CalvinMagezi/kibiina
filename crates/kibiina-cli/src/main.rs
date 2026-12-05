@@ -1,8 +1,15 @@
 //! The `kibiina` command. A thin layer over `kibiina-node`: it reads the
 //! arguments, calls one function and says the result in plain words.
 
+mod completions;
+mod doctor;
+mod friendly;
+mod setup;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+
+mod hub;
 
 use kibiina_core::ids::DeviceId;
 use kibiina_core::role::Role;
@@ -10,6 +17,16 @@ use kibiina_node::Profile;
 
 /// `(name, what it does, milestone or "")`. An empty milestone means it works.
 const COMMANDS: &[(&str, &str, &str)] = &[
+    (
+        "setup",
+        "start here: asks what you want and does it step by step",
+        "",
+    ),
+    (
+        "doctor",
+        "check this device and say how to fix what is wrong",
+        "",
+    ),
     (
         "init",
         "start a new circle on this device: init <name> [--folder F]",
@@ -22,17 +39,27 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "invite",
-        "let a device in: invite <request code or @file> [--role R] [--kinds a,b]",
+        "let a device in: invite <request code or @file> [--role R] [--kinds a,b] [--out FILE]",
         "",
     ),
     (
         "join",
-        "join with an invite code: join <invite code or @file> [--folder F]",
+        "join with an invite: join <invite code or @file> [--folder F]",
         "",
     ),
     (
         "sync",
-        "exchange entries through the shared folder: sync [--folder F] [--every SECONDS]",
+        "exchange entries with the hub and the shared folder: sync [--folder F] [--hub ADDRESS] [--every SECONDS]",
+        "",
+    ),
+    (
+        "hub",
+        "serve sealed files to your other devices: hub [--lan] [--dir D] [--max-bytes N] [--every SECONDS]",
+        "",
+    ),
+    (
+        "link",
+        "point this device at a hub: link <the line the hub printed>",
         "",
     ),
     (
@@ -76,18 +103,28 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "new-words",
+        "make new recovery words (the old card stops working)",
+        "",
+    ),
+    (
         "checkpoint",
-        "print a signed summary a partner can keep",
+        "print a signed summary a partner can keep: checkpoint [--out FILE]",
         "",
     ),
     (
         "proof",
-        "make a proof for a checkpoint: proof <code> <file>",
+        "make a proof for a checkpoint: proof <code or @file> <file>",
         "",
     ),
     (
         "verify",
-        "check a checkpoint and its proof: verify <code> <file>",
+        "check a checkpoint and its proof: verify <code or @file> <file> [--pin KEY]",
+        "",
+    ),
+    (
+        "completions",
+        "print tab completion for your shell: completions bash|zsh|fish",
         "",
     ),
 ];
@@ -96,6 +133,11 @@ fn help() {
     println!("kibiina {}", env!("CARGO_PKG_VERSION"));
     println!("Encrypted, replicated logs for small groups. Experimental: do not keep");
     println!("anything here that you cannot afford to lose or leak.");
+    println!();
+    println!("New here? Run `kibiina setup`. It asks what you want and does it step by step.");
+    println!(
+        "Adding another device to a circle: docs/ADD_A_DEVICE.md. Is something wrong? `kibiina doctor`."
+    );
     println!();
     println!("Commands:");
     for (name, what, milestone) in COMMANDS {
@@ -109,8 +151,15 @@ fn help() {
     println!();
     println!("Options: --home <folder> keeps this device's files (default: $KIBIINA_HOME,");
     println!("then ~/.kibiina). --label <text> names this device when it asks to join.");
+    println!("--hub <line> uses a hub instead of, or as well as, a shared folder.");
+    println!(
+        "--out <file> writes a long code to a file. A code argument can also be `@file` or `-`."
+    );
     println!("Plan: docs/BUILD_PLAN.md");
 }
+
+/// The name a device has when nobody gave it one.
+const DEFAULT_LABEL: &str = "this device";
 
 struct Args {
     positional: Vec<String>,
@@ -123,7 +172,10 @@ struct Args {
     kinds: Vec<String>,
     prune: bool,
     every: Option<u64>,
+    hub: Option<String>,
+    hub_opts: hub::HubOpts,
     out: Option<PathBuf>,
+    pin: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -133,12 +185,15 @@ fn parse(args: &[String]) -> Result<Args, String> {
         folder: None,
         store_hint: "(write here where the shared folder is)".into(),
         card: None,
-        label: "this device".into(),
+        label: DEFAULT_LABEL.into(),
         role: "writer".into(),
         kinds: Vec::new(),
         prune: false,
         every: None,
+        hub: None,
+        hub_opts: hub::HubOpts::default(),
         out: None,
+        pin: None,
     };
     let mut i = 0;
     while i < args.len() {
@@ -154,9 +209,21 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--store-hint" => a.store_hint = value()?,
             "--card" => a.card = Some(value()?.into()),
             "--out" => a.out = Some(value()?.into()),
+            "--pin" => a.pin = Some(value()?),
             "--role" => a.role = value()?,
             "--kinds" => a.kinds = value()?.split(',').map(str::to_string).collect(),
             "--prune" => a.prune = true,
+            "--hub" => a.hub = Some(value()?),
+            "--lan" => a.hub_opts.lan = true,
+            "--listen" => a.hub_opts.listen = Some(value()?),
+            "--dir" => a.hub_opts.dir = Some(value()?.into()),
+            "--allow-bearer" => a.hub_opts.allow_bearer = true,
+            "--allow-host" => a.hub_opts.allow_hosts.push(value()?),
+            "--max-bytes" => {
+                a.hub_opts.max_bytes = Some(value()?.parse().map_err(|_| {
+                    "--max-bytes needs a number of bytes (0 means no limit)".to_string()
+                })?);
+            }
             "--every" => {
                 let n: u64 = value()?
                     .parse()
@@ -174,14 +241,19 @@ fn parse(args: &[String]) -> Result<Args, String> {
     Ok(a)
 }
 
-/// A code can be typed or pasted, or sit in a file: `@request.txt`.
+/// A code can be typed or pasted, or sit in a file (`@request.txt`, a file name, or `-`).
 fn code_arg(arg: &str) -> Result<String, String> {
-    match arg.strip_prefix('@') {
-        Some(path) => std::fs::read_to_string(path)
-            .map(|t| t.trim().to_string())
-            .map_err(|x| format!("cannot read {path}: {x}")),
-        None => Ok(arg.to_string()),
-    }
+    friendly::read_code(&[arg.to_string()])
+}
+
+/// A fingerprint as eight groups of eight characters, easy to read aloud.
+fn fingerprint_text(fp: &[u8; 32]) -> String {
+    kibiina_core::hex::encode(fp)
+        .as_bytes()
+        .chunks(8)
+        .map(|c| std::str::from_utf8(c).unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn home_dir(a: &Args) -> Result<PathBuf, String> {
@@ -203,15 +275,23 @@ fn short(d: &DeviceId) -> String {
 /// The eight words are read from the keyboard or a pipe. They are never taken
 /// from an option, so they do not end up in a shell history.
 fn read_words() -> Result<String, String> {
-    use std::io::{IsTerminal, Read};
+    use std::io::{BufRead, IsTerminal, Read};
+    let mut s = String::new();
     if std::io::stdin().is_terminal() {
         eprintln!("Type the eight words, then press Enter (they will show on the screen):");
+        // A person at the keyboard ends the line with Enter. Waiting for the
+        // end of the input would need Ctrl-D, which nobody knows.
+        std::io::stdin()
+            .lock()
+            .take(4096)
+            .read_line(&mut s)
+            .map_err(|e| e.to_string())?;
+    } else {
+        std::io::stdin()
+            .take(4096)
+            .read_to_string(&mut s)
+            .map_err(|e| e.to_string())?;
     }
-    let mut s = String::new();
-    std::io::stdin()
-        .take(4096)
-        .read_to_string(&mut s)
-        .map_err(|e| e.to_string())?;
     Ok(s)
 }
 
@@ -229,10 +309,14 @@ fn when(ms: Option<u64>, now: u64) -> String {
     }
 }
 
-/// One round of `sync`: entries, then the pieces of kept files.
-fn sync_once(p: &mut Profile) -> Result<(), String> {
-    let e = |e: kibiina_core::Error| e.to_string();
-    let r = p.sync().map_err(e)?;
+/// One round of `sync` with one road: entries, then the pieces of kept files.
+fn sync_road(p: &mut Profile, road: &hub::Road, say_where: bool) -> Result<(), String> {
+    let e = |e: kibiina_core::Error| friendly::plain(&e);
+    let used_before = road.stats.as_ref().map(|s| s.snapshot());
+    let r = p.sync_with(road.store.as_ref()).map_err(e)?;
+    if say_where {
+        println!("With {}:", road.name);
+    }
     println!(
         "Done. {} new, {} already held, {} sent.",
         r.stored,
@@ -244,7 +328,7 @@ fn sync_once(p: &mut Profile) -> Result<(), String> {
     }
     if r.unreadable > 0 {
         println!(
-            "{} files in the folder could not be read and were skipped.",
+            "{} files in the shared place could not be read and were skipped.",
             r.unreadable
         );
     }
@@ -254,18 +338,43 @@ fn sync_once(p: &mut Profile) -> Result<(), String> {
     if !r.store_forks.is_empty() {
         println!("Warning: a device may have been copied. Ask the admin to check.");
     }
-    if let Some(f) = p.folder() {
-        let store = kibiina_sync::DirBlindStore::new(f.to_path_buf());
-        let n = p.keep_send_chunks(&store).map_err(e)?;
-        if n > 0 {
-            println!("{n} pieces of kept files were sent.");
-        }
+    let n = p.keep_send_chunks(road.store.as_ref()).map_err(e)?;
+    if n > 0 {
+        println!("{n} pieces of kept files were sent.");
+    }
+    if let (Some(s), Some(before)) = (&road.stats, used_before) {
+        let now = s.snapshot();
+        let used = (now.sent - before.sent) + (now.received - before.received);
+        println!("This used about {} of data.", hub::human_bytes(used));
     }
     Ok(())
 }
 
+/// One round of `sync` over every road this device has. A road that cannot be
+/// reached is said and skipped, as long as one of them worked.
+fn sync_once(p: &mut Profile, home: &Path) -> Result<(), String> {
+    let roads = hub::roads(p, home)?;
+    sync_roads(p, &roads)
+}
+
+fn sync_roads(p: &mut Profile, roads: &[hub::Road]) -> Result<(), String> {
+    let many = roads.len() > 1;
+    let mut worked = 0;
+    let mut last = String::new();
+    for road in roads {
+        match sync_road(p, road, many) {
+            Ok(()) => worked += 1,
+            Err(m) => {
+                eprintln!("kibiina: could not sync with {}: {m}", road.name);
+                last = m;
+            }
+        }
+    }
+    if worked == 0 { Err(last) } else { Ok(()) }
+}
+
 fn run(cmd: &str, a: &Args) -> Result<(), String> {
-    let e = |e: kibiina_core::Error| e.to_string();
+    let e = |e: kibiina_core::Error| friendly::plain(&e);
     let need = |n: usize, what: &str| {
         a.positional
             .get(n)
@@ -274,10 +383,20 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     };
     if cmd == "verify" {
         // Needs no circle and no keys of our own: a partner can run it.
-        let cp = kibiina_node::checkpoint::Checkpoint::from_code(&need(0, "the checkpoint code")?)
-            .map_err(e)?;
+        let cp = kibiina_node::checkpoint::Checkpoint::from_code(&code_arg(&need(
+            0,
+            "the checkpoint code",
+        )?)?)
+        .map_err(e)?;
         let proof = std::fs::read(need(1, "the proof file")?).map_err(|x| x.to_string())?;
-        let v = kibiina_node::checkpoint::verify(&cp, &proof).map_err(e)?;
+        let pin = match &a.pin {
+            Some(hex) => Some(
+                kibiina_core::hex::decode_array::<32>(hex.trim())
+                    .map_err(|_| "--pin is the 64 characters printed with the checkpoint")?,
+            ),
+            None => None,
+        };
+        let v = kibiina_node::checkpoint::verify_pinned(&cp, &proof, pin).map_err(e)?;
         println!(
             "Good. The signature fits, and the history of {} devices links up unchanged from the checkpoint to now ({} newer entries).",
             v.authors_checked, v.entries_since
@@ -285,11 +404,60 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         println!(
             "This shows nothing was rewritten since the checkpoint. It does not show the records were true when written."
         );
+        match v.durable {
+            kibiina_node::checkpoint::Durable::Yes(fp) => {
+                println!(
+                    "It also carries a signature a quantum computer cannot forge. Its key: {}",
+                    fingerprint_text(&fp)
+                );
+                if pin.is_none() {
+                    println!(
+                        "Keep that key. Next time, run verify with --pin {} so a later checkpoint cannot come from a different key.",
+                        kibiina_core::hex::encode(&fp)
+                    );
+                } else {
+                    println!("It matches the key you pinned.");
+                }
+            }
+            kibiina_node::checkpoint::Durable::No => println!(
+                "This checkpoint has only an Ed25519 signature. It stands until a large quantum computer exists, and not after."
+            ),
+            kibiina_node::checkpoint::Durable::Unchecked(_) => {
+                println!("It carries a quantum-safe signature that this build did not check.")
+            }
+        }
         return Ok(());
     }
-    let mut p = Profile::open(&home_dir(a)?, &a.label).map_err(e)?;
+    match cmd {
+        "completions" => return completions::print(a.positional.first().map(String::as_str)),
+        "setup" => return setup::run(&home_dir(a)?, a),
+        "doctor" => {
+            let found = doctor::run(&home_dir(a)?, &a.label)?;
+            return if found.problems == 0 {
+                Ok(())
+            } else {
+                Err("see the lines marked FIX above".into())
+            };
+        }
+        _ => {}
+    }
+    let home = home_dir(a)?;
+    friendly::make_home_private(&home)?;
+    if cmd == "hub" && a.every.is_none() {
+        // A hub that only serves needs no circle and no device key.
+        return hub::serve(&home, &a.hub_opts, None, || {});
+    }
+    let mut p = Profile::open(&home, &a.label).map_err(e)?;
+    // The name is fixed when a home is first opened, and any command opens it.
+    // An explicit --label before joining must still count (G-107).
+    if a.label != DEFAULT_LABEL {
+        p.rename_before_joining(&a.label).map_err(e)?;
+    }
     if let Some(f) = &a.folder {
         p.set_folder(f).map_err(e)?;
+    }
+    if let Some(h) = &a.hub {
+        hub::link(&mut p, &home, h)?;
     }
     match cmd {
         "init" => {
@@ -300,9 +468,13 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 short(&made.device)
             );
             println!();
+            let hint = match (&a.folder, a.store_hint.starts_with('(')) {
+                (Some(f), true) => format!("a folder called {}", f.display()),
+                _ => a.store_hint.clone(),
+            };
             let card = kibiina_node::card::Card {
                 circle_name: &name,
-                store_hint: &a.store_hint,
+                store_hint: &hint,
                 words: &made.words,
             };
             println!("{}", kibiina_node::card::card_text(&card));
@@ -316,8 +488,19 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                     path.display()
                 );
             }
-            if p.folder().is_none() {
-                println!("Next: set a shared folder with `kibiina sync --folder <folder>`.");
+            if p.folder().is_none() && p.hub().is_none() {
+                friendly::next(&[
+                    "1. Write the eight words on paper now. Keep them away from this device.",
+                    "2. Choose the shared folder (kibiina sync --folder <folder>) or link a hub (kibiina link <line>)",
+                    "3. Add a second device: install Kibiina on it and run `kibiina setup`",
+                ]);
+            } else {
+                friendly::next(&[
+                    "1. Write the eight words on paper now. Keep them away from this device.",
+                    "2. kibiina sync",
+                    "3. Add a second device: install Kibiina on it and run `kibiina setup`",
+                    "4. Prove the words work: kibiina restore-test",
+                ]);
             }
         }
         "remove" => {
@@ -370,13 +553,22 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             for why in &r.health.reasons {
                 println!("  - {why}");
             }
+            let mut steps: Vec<&str> = Vec::new();
+            if r.last_restore_ms.is_none() {
+                steps.push("Prove the eight words work: kibiina restore-test");
+            }
+            if r.health.fresh_copies < 3 || r.health.locations < 2 {
+                steps.push("Add another device in a different place: run `kibiina setup` on it");
+            }
+            friendly::next(&steps);
         }
         "restore" => {
-            let folder = a
-                .folder
-                .clone()
-                .ok_or("restore needs --folder <the shared folder>")?;
-            let r = p.restore_from_folder(&read_words()?, &folder).map_err(e)?;
+            let roads = hub::roads(&p, &home).map_err(
+                |_| "restore needs --folder <the shared folder> or --hub <the hub's line>",
+            )?;
+            let r = p
+                .restore(&read_words()?, roads[0].store.as_ref())
+                .map_err(e)?;
             println!("Got it back: {} entries.", r.entries);
             if let Some(ms) = r.newest_ms {
                 let now = std::time::SystemTime::now()
@@ -390,26 +582,27 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             println!(
                 "This device is now a member. Ask someone who looks after the circle to remove the lost one."
             );
+            friendly::next(&[
+                "kibiina list    (see your records)",
+                "kibiina status  (is it safe again?)",
+            ]);
         }
         "restore-test" => {
             let words = read_words()?;
             // Send everything this device holds first, so the test compares like with like.
-            p.sync().map_err(e)?;
-            let folder = p
-                .folder()
-                .ok_or("restore-test needs --folder <the shared folder>")?
-                .to_path_buf();
-            let t = p
-                .restore_test(&words, &kibiina_sync::DirBlindStore::new(folder))
-                .map_err(e)?;
+            let roads = hub::roads(&p, &home).map_err(
+                |_| "restore-test needs --folder <the shared folder> or --hub <the hub's line>",
+            )?;
+            sync_roads(&mut p, &roads)?;
+            let t = p.restore_test(&words, roads[0].store.as_ref()).map_err(e)?;
             if t.equal {
                 println!(
-                    "PASSED. A blank device with only the words rebuilt all {} entries, identical to this one, in {:.1} seconds. Nothing was written to the folder.",
+                    "PASSED. A blank device with only the words rebuilt all {} entries, identical to this one, in {:.1} seconds. Nothing was written to the shared place.",
                     t.restored_entries, t.seconds
                 );
             } else {
                 println!(
-                    "FAILED. The rebuilt circle differs: {} entries missing, {} extra. Nothing was written to the folder.",
+                    "FAILED. The rebuilt circle differs: {} entries missing, {} extra. Nothing was written to the shared place.",
                     t.missing, t.extra
                 );
                 return Err("the restore does not match; do not rely on this backup yet".into());
@@ -441,19 +634,38 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "checkpoint" => {
             let cp = p.checkpoint().map_err(e)?;
+            // With the second signature the code is about 10,500 characters, so a
+            // file is the way to send it (ADR-0019 point 3).
+            if let Some(path) = &a.out {
+                std::fs::write(path, format!("{}\n", cp.to_code())).map_err(|x| x.to_string())?;
+                println!(
+                    "Checkpoint made at {} entries. Wrote {}: give that file to your partner and keep a copy.",
+                    cp.count,
+                    path.display()
+                );
+            } else {
+                println!(
+                    "Checkpoint made at {} entries. Give this code to your partner and keep it:",
+                    cp.count
+                );
+                println!("{}", cp.to_code());
+            }
+            if let Some(pq) = &cp.pq {
+                println!(
+                    "Its long-term key, for your partner to keep: {}",
+                    fingerprint_text(&kibiina_node::checkpoint::pq_fingerprint(&pq.public))
+                );
+            }
             println!(
-                "Checkpoint made at {} entries. Give this code to your partner and keep it:",
-                cp.count
-            );
-            println!("{}", cp.to_code());
-            println!(
-                "Later, `kibiina proof <code> <file>` makes the proof they check with `kibiina verify`."
+                "Later, `kibiina proof <code or @file> <file>` makes the proof they check with `kibiina verify`."
             );
         }
         "proof" => {
-            let cp =
-                kibiina_node::checkpoint::Checkpoint::from_code(&need(0, "the checkpoint code")?)
-                    .map_err(e)?;
+            let cp = kibiina_node::checkpoint::Checkpoint::from_code(&code_arg(&need(
+                0,
+                "the checkpoint code",
+            )?)?)
+            .map_err(e)?;
             let bytes = p.proof(&cp).map_err(e)?;
             let path = need(1, "a file name")?;
             std::fs::write(&path, &bytes).map_err(|x| x.to_string())?;
@@ -464,52 +676,124 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "request" => {
             let code = p.join_request_code();
-            // A code for a new kind of device is long (about 2,400 characters), so a
-            // file travels better than a pasted line: attach it in a chat (ADR-0019).
+            println!(
+                "This device is {} (\"{}\"). Whoever lets it in sees this number: check that it matches.",
+                short(&p.device_id()),
+                a.label
+            );
+            let fold = a
+                .folder
+                .as_ref()
+                .map_or("<the shared folder>".to_string(), |f| {
+                    f.display().to_string()
+                });
             if let Some(path) = &a.out {
-                std::fs::write(path, format!("{code}\n")).map_err(|x| x.to_string())?;
+                friendly::write_code_file(path, &code)?;
+                println!("Wrote the request to {}", path.display());
                 println!(
-                    "Wrote {}. Send that file to the person who runs the circle.",
-                    path.display()
+                    "Send that file to the person who runs the circle (chat, USB disk, e-mail)."
                 );
             } else {
                 println!("Send this code to the person who runs the circle:");
                 println!("{code}");
             }
+            friendly::next(&[
+                "When they send back an invite, on this device:",
+                &format!("kibiina join <invite, or @invite-file> --folder {fold}"),
+                "kibiina sync",
+            ]);
         }
         "invite" => {
             let role =
                 Role::parse(&a.role).ok_or("the role is admin, writer, contributor or reader")?;
-            let code = p
-                .invite(&code_arg(&need(0, "the request code")?)?, role, &a.kinds)
-                .map_err(e)?;
-            println!("Invite made. Send it to the new device, then run `kibiina sync` here so");
-            println!("the folder carries the news:");
-            println!("{code}");
+            let request = friendly::read_code(&a.positional)?;
+            friendly::expect_kind(&request, "request")?;
+            let (who, name) = kibiina_node::peek::request_summary(&request).map_err(e)?;
+            println!(
+                "Letting in \"{name}\", device {}. The new device shows the same number: if it does not, stop and run `kibiina remove {}`.",
+                short(&who),
+                short(&who)
+            );
+            let code = p.invite(&request, role, &a.kinds).map_err(e)?;
+            if let Some(path) = &a.out {
+                friendly::write_code_file(path, &code)?;
+                println!("Invite made. Wrote it to {}", path.display());
+                println!("Send that file to the new device (chat, USB disk, e-mail).");
+            } else {
+                println!("Invite made. Send it to the new device, then run `kibiina sync` here so");
+                println!("the folder carries the news:");
+                println!("{code}");
+            }
+            friendly::next(&["Here: kibiina sync    (so the folder carries the news)"]);
         }
         "join" => {
-            let inv = p
-                .join(
-                    &code_arg(&need(0, "the invite code")?)?,
-                    a.folder.as_deref(),
-                )
-                .map_err(e)?;
-            println!("Joined the circle \"{}\". Now run `kibiina sync`.", inv.tag);
+            let code = friendly::read_code(&a.positional)?;
+            friendly::expect_kind(&code, "invite")?;
+            let inv = p.join(&code, a.folder.as_deref()).map_err(e)?;
+            println!("Joined the circle \"{}\".", inv.tag);
+            if p.folder().is_some() {
+                friendly::next(&["kibiina sync", "kibiina list"]);
+            } else {
+                println!("This device does not know the shared folder yet.");
+                friendly::next(&[
+                    "kibiina sync --folder <the shared folder>    (the same folder the first device uses)",
+                    "kibiina list",
+                ]);
+            }
         }
         "sync" => {
             let Some(secs) = a.every else {
-                return sync_once(&mut p);
+                sync_once(&mut p, &home)?;
+                if let Ok(r) = p.status() {
+                    if r.last_restore_ms.is_none() {
+                        friendly::next(&[
+                            "Prove your backup works: kibiina restore-test   (it asks for the eight words)",
+                        ]);
+                    }
+                }
+                return Ok(());
             };
-            // A hub: the device that stays on and keeps the shared folder
-            // fresh. One bad round (a disk unplugged, a folder mid-sync) must
-            // not stop it, so errors are said and the loop goes on.
+            // A device that stays on and keeps the shared place fresh. One bad
+            // round (a disk unplugged, a hub out of reach) must not stop it,
+            // so errors are said and the loop goes on. The roads are made once,
+            // so a hub connection and its listing cache last across rounds.
+            let roads = hub::roads(&p, &home)?;
             println!("Syncing every {secs} seconds. Press Ctrl-C to stop.");
             loop {
-                if let Err(m) = sync_once(&mut p) {
+                if let Err(m) = sync_roads(&mut p, &roads) {
                     eprintln!("kibiina: this round failed, trying again later: {m}");
                 }
                 std::thread::sleep(std::time::Duration::from_secs(secs));
             }
+        }
+        "hub" => {
+            // A hub that is also a member: its own copy of the circle is
+            // brought up to date from the folder it serves, between requests.
+            let dir = hub::store_dir(&home, &a.hub_opts);
+            let own = vec![hub::Road {
+                name: format!("the hub's own folder {}", dir.display()),
+                store: Box::new(kibiina_sync::DirBlindStore::new(dir)),
+                stats: None,
+            }];
+            hub::serve(&home, &a.hub_opts, a.every, || {
+                if let Err(m) = sync_roads(&mut p, &own) {
+                    eprintln!("kibiina: this round failed, trying again later: {m}");
+                }
+            })?;
+        }
+        "link" => {
+            let u = hub::link(&mut p, &home, &need(0, "the line the hub printed")?)?;
+            println!("Linked to the hub at {}.", u.without_token());
+            match hub::roads(&p, &home).map(|r| r.into_iter().next()) {
+                Ok(Some(r)) if r.stats.is_some() => match hub::check(&r) {
+                    Ok(m) => println!("{m}"),
+                    Err(m) => println!(
+                        "The hub could not be reached just now ({m}). The link is saved; `kibiina sync` will try again."
+                    ),
+                },
+                _ => {}
+            }
+            println!("Run `kibiina sync` to send and fetch.");
         }
         "keep" => {
             let root = need(0, "the folder to keep")?;
@@ -525,14 +809,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "fetch" => {
             let root = need(0, "the folder to write into")?;
-            let store = p
-                .folder()
-                .map(|f| kibiina_sync::DirBlindStore::new(f.to_path_buf()));
+            let roads = hub::roads(&p, &home).unwrap_or_default();
             let r = p
-                .keep_fetch(
-                    Path::new(&root),
-                    store.as_ref().map(|s| s as &dyn kibiina_sync::BlindStore),
-                )
+                .keep_fetch(Path::new(&root), roads.first().map(|r| r.store.as_ref()))
                 .map_err(e)?;
             println!(
                 "Done. {} written, {} removed, {} already the same.",
@@ -550,12 +829,20 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         "add" => {
             let kind = need(0, "a kind, for example farm.note")?;
             let text = a.positional.get(1..).unwrap_or(&[]).join(" ");
+            if text.trim().is_empty() {
+                return Err("nothing to save: write the text after the kind, for example: kibiina add farm.note \"milk was high\"".into());
+            }
             p.add(&kind, &text).map_err(e)?;
             println!("Saved.");
         }
         "list" => {
-            for r in p.list().map_err(e)? {
+            let rows = p.list().map_err(e)?;
+            for r in &rows {
                 println!("{}  #{}  {}  {}", short(&r.author), r.seq, r.kind, r.text);
+            }
+            if rows.is_empty() {
+                println!("No records yet.");
+                friendly::next(&["kibiina add farm.note \"my first note\""]);
             }
         }
         "members" => {
@@ -585,8 +872,23 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     Ok(())
 }
 
+/// `kibiina --home X list` means `kibiina list --home X`.
+fn hoist_leading_options(args: Vec<String>) -> Vec<String> {
+    let mut i = 0;
+    while i + 1 < args.len() && matches!(args[i].as_str(), "--home" | "--label" | "--folder") {
+        i += 2;
+    }
+    if i == 0 || i >= args.len() {
+        return args;
+    }
+    let mut out = vec![args[i].clone()];
+    out.extend_from_slice(&args[i + 1..]);
+    out.extend_from_slice(&args[..i]);
+    out
+}
+
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args = hoist_leading_options(std::env::args().skip(1).collect());
     let Some(cmd) = args.first().map(String::as_str) else {
         help();
         return ExitCode::SUCCESS;

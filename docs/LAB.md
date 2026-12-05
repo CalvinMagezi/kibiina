@@ -139,6 +139,9 @@ This decides whether the farm hub can serve the local network with no outside he
 
 ## Lab 1: needs the CLI (M3 onward)
 
+The first run on real devices has its own page with exact commands and a results
+file: `docs/LAB-RUN-1.md`.
+
 ### Smoke test first (a minute, any device)
 
 `sh scripts/lab/dogfood-smoke.sh` runs two devices, a shared folder, a kept
@@ -149,11 +152,18 @@ anything else.
 
 ### The hub today
 
-An always-on device runs `kibiina sync --every 60` against the shared folder, in
-a terminal or under the system's own service manager. A failed round is said and
-the loop goes on. This keeps a copy fresh and the folder fresh. It does not
-serve other devices by itself over the network (G-058): they reach it through
-the folder (a sync tool, a mounted share or a usb disk).
+An always-on device runs `kibiina hub --lan --every 60`. It serves its sealed
+files to the other devices over Wi-Fi, keeps its own copy of the circle fresh,
+and prints one line to paste into `kibiina link` on each device (`docs/HUB.md`).
+A failed round is said and the loop goes on. No shared folder is needed. Run it
+in a terminal or under the system's own service manager. Without `--lan` it
+answers only the device it runs on, which is how a single-device trial goes.
+
+A shared folder still works, and a device may use both (`kibiina sync` does
+both). The first real run of the hub on a phone and on a home Wi-Fi, with a
+cut link on purpose (switch Wi-Fi off in the middle of a sync, then on), is
+experiment L1-1 below. Record the bytes `kibiina sync` says it used, and how
+the phone behaves when its screen is off (G-081).
 
 ### Dogfood: a notes folder in a circle
 
@@ -191,7 +201,7 @@ The run:
 
 | # | Experiment | Pass |
 |---|------------|------|
-| L1-1 | Two devices on Wi-Fi with no internet, one hub | entries cross in under 15 minutes, nothing lost |
+| L1-1 | Two devices on Wi-Fi with no internet, one hub (`kibiina hub --lan`, then `kibiina link` on the others). Cut the Wi-Fi mid-sync once | entries cross in under 15 minutes, nothing lost, the cut sync finishes by itself, and the data each `sync` says it used is noted |
 | L1-2 | A phone offline for a week, writes, comes back | catches up, no loss, no duplicates |
 | L1-3 | Kill test: force-stop or pull the battery during a write, 50 times | no corrupt segment, the next start recovers |
 | L1-4 | Remove a device as if it were stolen | it cannot read anything written after removal |

@@ -165,7 +165,8 @@ test("restore: the eight words bring a blank browser back to the same records", 
   await openDetails(other.page);
   await other.page.fill("#words", [...words.slice(0, 7), words[0] === "zoo" ? "abandon" : "zoo"].join(" "));
   await other.page.click("#restore");
-  await other.page.waitForSelector("#notice:not([hidden])");
+  // The notice first says "Getting your records back": wait for the answer, not the first words.
+  await other.page.waitForFunction(() => /open nothing/.test(document.getElementById("notice")?.textContent ?? ""), null, { timeout: 120000 });
   assert.match(await text(other.page, "#notice"), /open nothing/);
   for (const d of [a, blank, other]) await d.context.close();
 });
