@@ -38,7 +38,7 @@ At the time of writing:
 | 29 (open) | Android guide `docs/ANDROID.md`, installer message for 32-bit | none |
 
 Rule: **all three devices must run the same build.** Every build says
-`0.0.0`, so the results file records the command's sha256 (G-111). If the
+`0.0.0`, so the results file records the command's sha256 (G-171). If the
 three differ, stop and fix that first. A circle made by one build may not open on
 a build with a different format, and pull requests 19 and 21 have just changed it.
 
@@ -218,7 +218,7 @@ run exists to replace them.
 
 A write costs one full open of the history, so loading records with `kibiina add`
 in a loop gets slower as the history grows: 10 ms per record at 250 records and
-49 ms at 1,000 on the reference machine (G-110). That is why the second pass is
+49 ms at 1,000 on the reference machine (G-170). That is why the second pass is
 500 records and not 5,000.
 
 Expected output, in short:
