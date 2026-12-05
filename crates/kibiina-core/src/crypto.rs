@@ -40,11 +40,18 @@ pub trait Aead {
 /// open it. Used to hand epoch keys to members (spec 01, rule 3). The sender
 /// is not authenticated by the box; the signed control entry that carries it is.
 pub trait KeyAgreement {
-    /// The public half of a 32-byte agreement secret.
-    fn agreement_public(&self, secret: &[u8; 32]) -> [u8; 32];
-    /// Seal `plaintext` to `recipient`'s public key. Draws what it needs from `entropy`.
-    fn seal_to(&self, recipient: &[u8; 32], plaintext: &[u8], entropy: &dyn Entropy) -> Vec<u8>;
-    /// Open a box with the recipient's secret. `None` on any failure.
+    /// The public half of a 32-byte agreement secret, in the newest suite,
+    /// with the suite byte first (ADR-0019).
+    fn agreement_public(&self, secret: &[u8; 32]) -> Vec<u8>;
+    /// The same secret's public key in a named suite. `None` for an unknown one.
+    fn agreement_public_in(&self, secret: &[u8; 32], suite: u8) -> Option<Vec<u8>>;
+    /// Seal `plaintext` to `recipient`'s public key, in the suite its first
+    /// byte names. Draws what it needs from `entropy`. `None` if the key names
+    /// an unknown suite or is not a valid key of that suite.
+    fn seal_to(&self, recipient: &[u8], plaintext: &[u8], entropy: &dyn Entropy)
+    -> Option<Vec<u8>>;
+    /// Open a box with the recipient's secret, in the suite its first byte
+    /// names. `None` on any failure, including an unknown suite.
     fn open_sealed(&self, secret: &[u8; 32], sealed: &[u8]) -> Option<Vec<u8>>;
 }
 

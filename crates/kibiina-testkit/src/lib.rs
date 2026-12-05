@@ -47,7 +47,7 @@ pub fn epoch_key(e: u32) -> [u8; 32] {
 pub struct Dev {
     pub signer: Ed25519Signer,
     pub secret: [u8; 32],
-    pub agreement: [u8; 32],
+    pub agreement: Vec<u8>,
     pub seq: u64,
     pub prev: Option<EntryId>,
     pub wall: u64,
@@ -146,6 +146,7 @@ pub fn seal_to(dev: &Dev, epoch: u32, e: &dyn Entropy) -> Vec<u8> {
     Suite::default()
         .boxes
         .seal_to(&dev.agreement, &epoch_key(epoch), e)
+        .expect("a test device has a valid agreement key")
 }
 
 /// A circle with an owner (admin), a recovery member, and the genesis entry.
@@ -164,9 +165,9 @@ pub fn fixture() -> Fixture {
     let recovery = Dev::new(2);
     let create = Control::Create {
         tag: "farm".into(),
-        creator_agreement: owner.agreement,
+        creator_agreement: owner.agreement.clone(),
         recovery: recovery.id(),
-        recovery_agreement: recovery.agreement,
+        recovery_agreement: recovery.agreement.clone(),
         sealed_keys: vec![
             (owner.id(), seal_to(&owner, 0, &owner.entropy)),
             (recovery.id(), seal_to(&recovery, 0, &owner.entropy)),
@@ -195,7 +196,7 @@ impl Fixture {
     pub fn add(&mut self, who: &Dev, role: Role, kinds: &[&str]) -> Entry {
         let c = Control::Add {
             device: who.id(),
-            agreement: who.agreement,
+            agreement: who.agreement.clone(),
             role,
             label: "device".into(),
             allowed_kinds: kinds.iter().map(|k| k.to_string()).collect(),
