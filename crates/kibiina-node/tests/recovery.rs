@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use kibiina_backup::Level;
 use kibiina_core::role::Role;
 use kibiina_node::Profile;
-use kibiina_node::checkpoint::{Checkpoint, verify};
+use kibiina_node::checkpoint::{Checkpoint, Durable, pq_fingerprint, verify, verify_pinned};
 use kibiina_sync::{BlindStore, DirBlindStore};
 
 static N: AtomicU32 = AtomicU32::new(0);
@@ -478,6 +478,53 @@ fn checkpoint_and_proof_show_history_is_unchanged_without_showing_any_of_it() {
     assert!(verify(&partner, &flipped).is_err());
     let other = w.owner.checkpoint().unwrap();
     assert!(verify(&other, &proof).is_err());
+}
+
+/// ADR-0019 point 3: a second signature that a quantum computer cannot forge, and
+/// the pin that makes it count.
+#[test]
+fn a_checkpoint_carries_a_post_quantum_signature_and_a_pin_holds_it_to_one_key() {
+    let mut w = world("checkpoint-pq");
+    let cp = w.owner.checkpoint().unwrap();
+    let code = cp.to_code();
+    assert!(code.len() > 10_000 && code.len() < 11_000, "{}", code.len());
+    let partner = Checkpoint::from_code(&code).unwrap();
+    assert_eq!(partner, cp);
+    let proof = w.owner.proof(&partner).unwrap();
+    let Durable::Yes(fp) = verify(&partner, &proof).unwrap().durable else {
+        panic!("a checkpoint made here is durable");
+    };
+    assert_eq!(fp, pq_fingerprint(&partner.pq.as_ref().unwrap().public));
+
+    // The right pin passes. Another key's pin, and a pin on a checkpoint that
+    // has no second signature, do not.
+    assert!(verify_pinned(&partner, &proof, Some(fp)).is_ok());
+    assert!(verify_pinned(&partner, &proof, Some([7; 32])).is_err());
+
+    // A forger who can redo Ed25519 still cannot make the second signature:
+    // a tampered one, one from another statement, or a swapped key all fail.
+    let mut tampered = partner.clone();
+    tampered.pq.as_mut().unwrap().signature[10] ^= 1;
+    assert!(verify(&tampered, &proof).is_err());
+    let other = w.owner.checkpoint().unwrap();
+    let mut moved = partner.clone();
+    moved.pq = other.pq.clone(); // a signature for another moment
+    assert!(verify(&moved, &proof).is_err());
+    let mut changed = partner.clone();
+    changed.count += 1; // the Ed25519 signature no longer fits
+    assert!(verify(&changed, &proof).is_err());
+
+    // Without the second signature it is the old kind: valid, and said to be so.
+    let mut plain = partner.clone();
+    plain.pq = None;
+    assert!(Checkpoint::from_code(&plain.to_code()).is_ok());
+    assert_eq!(verify(&plain, &proof).unwrap().durable, Durable::No);
+    assert!(verify_pinned(&plain, &proof, Some(fp)).is_err());
+
+    // An unknown scheme is named, not guessed at.
+    let mut odd = partner.clone();
+    odd.pq.as_mut().unwrap().suite = 9;
+    assert!(Checkpoint::from_code(&odd.to_code()).is_err());
 }
 
 #[test]

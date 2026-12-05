@@ -2,13 +2,13 @@
   "id": "V003",
   "purpose": "Entry id from header and ciphertext hash",
   "note": "Keys and secrets in this file are throwaway test values.",
-  "format_version": 0,
+  "format_version": 1,
   "inputs": {
-    "header_hex": "8b005820c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c158208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c025820cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd0101821b0000018bcfe56800035820abababababababababababababababababababababababababababababababab6e6661726d2e6d696c6b5f73616c6501",
+    "header_hex": "8b015820c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c158208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c025820cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd0101821b0000018bcfe56800035820abababababababababababababababababababababababababababababababab6e6661726d2e6d696c6b5f73616c6501",
     "ciphertext_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b"
   },
   "expected": {
     "ct_hash_hex": "0aab77757a2ebee8d17f23295cbd522d324ec9ac34b87aa1081dcd8ad0e4c167",
-    "id_hex": "ee532118cc77f2ee944a539e677db8fc0c7160bc7a308829631e9d52ee7193b4"
+    "id_hex": "97866f3f0cf4d4496e1aed9abfc449b51c85973352f7b9b28e7b3a4f180ebe7f"
   }
 }

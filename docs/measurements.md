@@ -65,6 +65,41 @@ The 4x figure is an estimate of a phone, not a measurement of one. A circle of
 100,000 entries would take about 80 s at that speed, past the one-minute stop
 number in ADR-0008. See G-037.
 
+## ML-KEM-768 in WebAssembly (2026-12-05, spike outside the workspace)
+
+Full table and method in ADR-0019. In short: RustCrypto `ml-kem` adds 42 KB
+raw (18 KB gzipped), `libcrux-ml-kem` adds 88 KB raw (26 KB gzipped), against
+515 KB (202 KB gzipped) today. Decapsulation is under 1 ms on a server core in
+Node for both. The two libraries give identical bytes.
+
+## The hybrid wrap in the browser build (2026-12-05)
+
+Suite 2 (X-Wing, ADR-0019), `--profile wasm`, after wasm-bindgen, against the
+same build of `main` just before it.
+
+| What | Before | After |
+|------|--------|-------|
+| WebAssembly | 533,652 bytes | 640,278 bytes (+106,626, +20%) |
+| Gzip level 9 | 208,438 bytes | 235,096 bytes (+26,658, +13%) |
+| Public agreement key | 33 bytes | 1,217 bytes |
+| One sealed epoch key | 81 bytes | 1,193 bytes |
+| Request code | about 120 characters | about 2,400 characters |
+| Bytes added per entry in a segment (S47, 100 byte payload) | 132 | 132 |
+| The circle's start (genesis and keys, once) | about 0.4 KB | about 5.2 KB |
+
+## Post-quantum checkpoint signature (2026-12-05)
+
+ML-DSA-65 on `libcrux-ml-dsa` 0.0.12, a standalone WebAssembly module built
+with `--profile wasm`, timed in Node on a server core. Method as for ML-KEM.
+
+| What | Measured |
+|------|----------|
+| Module, raw / gzip level 9 | 166,963 / 40,435 bytes (not in the browser build: feature off) |
+| Browser build with the checkpoint code changes, feature off | 642,142 bytes (+1,864 over the hybrid wrap alone) |
+| Public key, signature | 1,952 and 3,309 bytes |
+| Key from seed, sign (including key), verify | 1.4 ms, 2.8 ms, 1.1 ms |
+| Checkpoint code, Ed25519 only / with the second signature | about 350 / about 10,500 characters |
+
 ## Not yet measured
 
 | What | Needed for | Where |

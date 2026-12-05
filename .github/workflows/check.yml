@@ -10,7 +10,19 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same pull request makes the older run pointless, so stop it. Pushes to
+# branches and tags are never cancelled: each one is a record.
+concurrency:
+  group: check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
+  # Network steps retry on their own, so a slow download does not need a person to press
+  # "Re-run failed jobs". Content failures (a scan, a test) are never retried: they are real.
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
+  PIP_RETRIES: "10"
+  NPM_CONFIG_FETCH_RETRIES: "5"
   # Each run judges what it checked out (the branch, or the pull request merged into its base), so
   # one bad branch cannot fail every other run. A tag push scans everything, tag messages included.
   SCAN_REVS: ${{ github.ref_type != 'tag' && 'HEAD' || '' }}
@@ -20,6 +32,20 @@ env:
   ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
 
 jobs:
+  # Fast and needs nothing but Python: the first red mark on a pull request that reuses a number.
+  # The pull request is checked merged into its base, so the second branch to land is the one
+  # that fails, and its author renumbers.
+  ids:
+    name: Numbers (gaps, questions, ADRs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I scripts/lint-ids-test.py
+      - run: python3 -I scripts/lint-ids.py
+
   personal-data:
     name: Personal-data scan (baseline)
     runs-on: ubuntu-latest
@@ -52,7 +78,10 @@ jobs:
         run: |
           scan="${SCAN:-scripts/personal-data-scan.sh}"
           bash "$scan"
-          bash "$scan" --history
+          bash "$scan" --history || {
+            echo "::error::A commit on this branch holds a refused file or line (see above). If it is a binary, run ./scripts/preflight.sh next time before git add. A pushed branch cannot be cleaned: delete it, make a new one from main and move the good files across."
+            exit 1
+          }
           # The pull request text is public too, and becomes the merge message.
           if [ -n "$PR_TEXT" ] && grep -q -- '--text' "$scan"; then
             printf '%s\n' "$PR_TEXT" > "$RUNNER_TEMP/pr-text"
@@ -96,7 +125,10 @@ jobs:
           if [ -z "$PERSONAL_DENYLIST" ]; then echo "the PERSONAL_DENYLIST secret is not set"; exit 1; fi
           scan="${SCAN:-scripts/personal-data-scan.sh}"
           bash "$scan"
-          bash "$scan" --history
+          bash "$scan" --history || {
+            echo "::error::A commit on this branch holds a refused file or line (see above). If it is a binary, run ./scripts/preflight.sh next time before git add. A pushed branch cannot be cleaned: delete it, make a new one from main and move the good files across."
+            exit 1
+          }
           # The pull request text is public too, and becomes the merge message.
           if [ -n "$PR_TEXT" ] && grep -q -- '--text' "$scan"; then
             printf '%s\n' "$PR_TEXT" > "$RUNNER_TEMP/pr-text"
@@ -115,7 +147,7 @@ jobs:
       - name: Install gitleaks (pinned, checksum verified)
         run: |
           tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$RUNNER_TEMP/$tarball" \
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tarball"
           echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
@@ -155,7 +187,7 @@ jobs:
       - name: Install actionlint (pinned, checksum verified)
         run: |
           tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL -o "$RUNNER_TEMP/$tarball" \
+          curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$RUNNER_TEMP/$tarball" \
             "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$tarball"
           echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" actionlint
@@ -201,7 +233,7 @@ jobs:
           targets: x86_64-unknown-linux-musl
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Install musl-gcc (the SQLite store is C)
-        run: sudo apt-get update -q && sudo apt-get install -y -q musl-tools
+        run: sudo apt-get -o Acquire::Retries=5 update -q && sudo apt-get -o Acquire::Retries=5 install -y -q musl-tools
       - run: ./scripts/packaging-test.sh
         env:
           KIBIINA_TARGET: x86_64-unknown-linux-musl
@@ -255,7 +287,7 @@ jobs:
   all-green:
     # Named by event, so the push run (the branch's own scanner) cannot satisfy the required check.
     name: ${{ github.event_name == 'pull_request' && 'All required checks' || 'All checks (push)' }}
-    needs: [personal-data, personal-data-denylist, secrets, supply-chain, workflow-lint, gates, packaging, web, fuzz]
+    needs: [ids, personal-data, personal-data-denylist, secrets, supply-chain, workflow-lint, gates, packaging, web, fuzz]
     if: always()
     runs-on: ubuntu-latest
     steps:

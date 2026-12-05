@@ -17,17 +17,17 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "request",
-        "make a code that asks an admin to let this device in",
+        "make a code that asks an admin to let this device in: request [--out FILE]",
         "",
     ),
     (
         "invite",
-        "let a device in: invite <request code> [--role R] [--kinds a,b]",
+        "let a device in: invite <request code or @file> [--role R] [--kinds a,b]",
         "",
     ),
     (
         "join",
-        "join with an invite code: join <invite code> [--folder F]",
+        "join with an invite code: join <invite code or @file> [--folder F]",
         "",
     ),
     (
@@ -77,17 +77,17 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "checkpoint",
-        "print a signed summary a partner can keep",
+        "print a signed summary a partner can keep: checkpoint [--out FILE]",
         "",
     ),
     (
         "proof",
-        "make a proof for a checkpoint: proof <code> <file>",
+        "make a proof for a checkpoint: proof <code or @file> <file>",
         "",
     ),
     (
         "verify",
-        "check a checkpoint and its proof: verify <code> <file>",
+        "check a checkpoint and its proof: verify <code or @file> <file> [--pin KEY]",
         "",
     ),
 ];
@@ -123,6 +123,8 @@ struct Args {
     kinds: Vec<String>,
     prune: bool,
     every: Option<u64>,
+    out: Option<PathBuf>,
+    pin: Option<String>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -137,6 +139,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         kinds: Vec::new(),
         prune: false,
         every: None,
+        out: None,
+        pin: None,
     };
     let mut i = 0;
     while i < args.len() {
@@ -151,6 +155,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--label" => a.label = value()?,
             "--store-hint" => a.store_hint = value()?,
             "--card" => a.card = Some(value()?.into()),
+            "--out" => a.out = Some(value()?.into()),
+            "--pin" => a.pin = Some(value()?),
             "--role" => a.role = value()?,
             "--kinds" => a.kinds = value()?.split(',').map(str::to_string).collect(),
             "--prune" => a.prune = true,
@@ -169,6 +175,26 @@ fn parse(args: &[String]) -> Result<Args, String> {
         i += 1;
     }
     Ok(a)
+}
+
+/// A code can be typed or pasted, or sit in a file: `@request.txt`.
+fn code_arg(arg: &str) -> Result<String, String> {
+    match arg.strip_prefix('@') {
+        Some(path) => std::fs::read_to_string(path)
+            .map(|t| t.trim().to_string())
+            .map_err(|x| format!("cannot read {path}: {x}")),
+        None => Ok(arg.to_string()),
+    }
+}
+
+/// A fingerprint as eight groups of eight characters, easy to read aloud.
+fn fingerprint_text(fp: &[u8; 32]) -> String {
+    kibiina_core::hex::encode(fp)
+        .as_bytes()
+        .chunks(8)
+        .map(|c| std::str::from_utf8(c).unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn home_dir(a: &Args) -> Result<PathBuf, String> {
@@ -261,10 +287,20 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     };
     if cmd == "verify" {
         // Needs no circle and no keys of our own: a partner can run it.
-        let cp = kibiina_node::checkpoint::Checkpoint::from_code(&need(0, "the checkpoint code")?)
-            .map_err(e)?;
+        let cp = kibiina_node::checkpoint::Checkpoint::from_code(&code_arg(&need(
+            0,
+            "the checkpoint code",
+        )?)?)
+        .map_err(e)?;
         let proof = std::fs::read(need(1, "the proof file")?).map_err(|x| x.to_string())?;
-        let v = kibiina_node::checkpoint::verify(&cp, &proof).map_err(e)?;
+        let pin = match &a.pin {
+            Some(hex) => Some(
+                kibiina_core::hex::decode_array::<32>(hex.trim())
+                    .map_err(|_| "--pin is the 64 characters printed with the checkpoint")?,
+            ),
+            None => None,
+        };
+        let v = kibiina_node::checkpoint::verify_pinned(&cp, &proof, pin).map_err(e)?;
         println!(
             "Good. The signature fits, and the history of {} devices links up unchanged from the checkpoint to now ({} newer entries).",
             v.authors_checked, v.entries_since
@@ -272,6 +308,28 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         println!(
             "This shows nothing was rewritten since the checkpoint. It does not show the records were true when written."
         );
+        match v.durable {
+            kibiina_node::checkpoint::Durable::Yes(fp) => {
+                println!(
+                    "It also carries a signature a quantum computer cannot forge. Its key: {}",
+                    fingerprint_text(&fp)
+                );
+                if pin.is_none() {
+                    println!(
+                        "Keep that key. Next time, run verify with --pin {} so a later checkpoint cannot come from a different key.",
+                        kibiina_core::hex::encode(&fp)
+                    );
+                } else {
+                    println!("It matches the key you pinned.");
+                }
+            }
+            kibiina_node::checkpoint::Durable::No => println!(
+                "This checkpoint has only an Ed25519 signature. It stands until a large quantum computer exists, and not after."
+            ),
+            kibiina_node::checkpoint::Durable::Unchecked(_) => {
+                println!("It carries a quantum-safe signature that this build did not check.")
+            }
+        }
         return Ok(());
     }
     let mut p = Profile::open(&home_dir(a)?, &a.label).map_err(e)?;
@@ -428,19 +486,38 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "checkpoint" => {
             let cp = p.checkpoint().map_err(e)?;
+            // With the second signature the code is about 10,500 characters, so a
+            // file is the way to send it (ADR-0019 point 3).
+            if let Some(path) = &a.out {
+                std::fs::write(path, format!("{}\n", cp.to_code())).map_err(|x| x.to_string())?;
+                println!(
+                    "Checkpoint made at {} entries. Wrote {}: give that file to your partner and keep a copy.",
+                    cp.count,
+                    path.display()
+                );
+            } else {
+                println!(
+                    "Checkpoint made at {} entries. Give this code to your partner and keep it:",
+                    cp.count
+                );
+                println!("{}", cp.to_code());
+            }
+            if let Some(pq) = &cp.pq {
+                println!(
+                    "Its long-term key, for your partner to keep: {}",
+                    fingerprint_text(&kibiina_node::checkpoint::pq_fingerprint(&pq.public))
+                );
+            }
             println!(
-                "Checkpoint made at {} entries. Give this code to your partner and keep it:",
-                cp.count
-            );
-            println!("{}", cp.to_code());
-            println!(
-                "Later, `kibiina proof <code> <file>` makes the proof they check with `kibiina verify`."
+                "Later, `kibiina proof <code or @file> <file>` makes the proof they check with `kibiina verify`."
             );
         }
         "proof" => {
-            let cp =
-                kibiina_node::checkpoint::Checkpoint::from_code(&need(0, "the checkpoint code")?)
-                    .map_err(e)?;
+            let cp = kibiina_node::checkpoint::Checkpoint::from_code(&code_arg(&need(
+                0,
+                "the checkpoint code",
+            )?)?)
+            .map_err(e)?;
             let bytes = p.proof(&cp).map_err(e)?;
             let path = need(1, "a file name")?;
             std::fs::write(&path, &bytes).map_err(|x| x.to_string())?;
@@ -450,14 +527,25 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             );
         }
         "request" => {
-            println!("Send this code to the person who runs the circle:");
-            println!("{}", p.join_request_code());
+            let code = p.join_request_code();
+            // A code for a new kind of device is long (about 2,400 characters), so a
+            // file travels better than a pasted line: attach it in a chat (ADR-0019).
+            if let Some(path) = &a.out {
+                std::fs::write(path, format!("{code}\n")).map_err(|x| x.to_string())?;
+                println!(
+                    "Wrote {}. Send that file to the person who runs the circle.",
+                    path.display()
+                );
+            } else {
+                println!("Send this code to the person who runs the circle:");
+                println!("{code}");
+            }
         }
         "invite" => {
             let role =
                 Role::parse(&a.role).ok_or("the role is admin, writer, contributor or reader")?;
             let code = p
-                .invite(&need(0, "the request code")?, role, &a.kinds)
+                .invite(&code_arg(&need(0, "the request code")?)?, role, &a.kinds)
                 .map_err(e)?;
             println!("Invite made. Send it to the new device, then run `kibiina sync` here so");
             println!("the folder carries the news:");
@@ -465,7 +553,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "join" => {
             let inv = p
-                .join(&need(0, "the invite code")?, a.folder.as_deref())
+                .join(
+                    &code_arg(&need(0, "the invite code")?)?,
+                    a.folder.as_deref(),
+                )
                 .map_err(e)?;
             println!("Joined the circle \"{}\". Now run `kibiina sync`.", inv.tag);
         }

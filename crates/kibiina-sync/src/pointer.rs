@@ -17,7 +17,7 @@ pub const LABEL_RECOVERY_LOCATE: &str = "circle/v0/recovery-locate";
 
 /// 32 hex characters derived from the recovery member's public agreement key.
 /// The store sees the tag and nothing that links it to a circle or a person.
-pub fn recovery_tag(hasher: &dyn Hasher, recovery_agreement_public: &[u8; 32]) -> String {
+pub fn recovery_tag(hasher: &dyn Hasher, recovery_agreement_public: &[u8]) -> String {
     let h = hasher.hash(LABEL_RECOVERY_LOCATE, &[recovery_agreement_public]);
     kibiina_core::hex::encode(&h[..16])
 }
@@ -29,17 +29,23 @@ pub fn pointer_name(tag: &str, epoch: Epoch) -> String {
 
 fn seal(
     boxes: &dyn KeyAgreement,
-    recipient: &[u8; 32],
+    recipient: &[u8],
     circle: &CircleId,
     keys: &Keys,
     entropy: &dyn Entropy,
-) -> Vec<u8> {
+) -> Result<Vec<u8>, StoreError> {
     let mut e = Enc::new();
     e.array(2).bytes(&circle.0).array(keys.len() as u64);
     for (epoch, key) in keys {
         e.array(2).uint(u64::from(epoch.0)).bytes(key);
     }
-    boxes.seal_to(recipient, &e.finish(), entropy)
+    boxes
+        .seal_to(recipient, &e.finish(), entropy)
+        .ok_or_else(unsealable)
+}
+
+fn unsealable() -> StoreError {
+    StoreError::Io("the recovery key is not a key we can seal to".into())
 }
 
 /// What a pointer file says once opened.
@@ -96,17 +102,17 @@ pub fn publish_tombstone(
     store: &dyn BlindStore,
     hasher: &dyn Hasher,
     boxes: &dyn KeyAgreement,
-    old_recovery_public: &[u8; 32],
+    old_recovery_public: &[u8],
     circle: &CircleId,
     entropy: &dyn Entropy,
 ) -> Result<bool, StoreError> {
     let mut e = Enc::new();
     e.array(2).bytes(&circle.0).array(0);
     let name = tombstone_name(&recovery_tag(hasher, old_recovery_public));
-    store.put_if_absent(
-        &name,
-        &boxes.seal_to(old_recovery_public, &e.finish(), entropy),
-    )
+    let sealed = boxes
+        .seal_to(old_recovery_public, &e.finish(), entropy)
+        .ok_or_else(unsealable)?;
+    store.put_if_absent(&name, &sealed)
 }
 
 /// Write the pointer for the newest epoch we hold, unless it is already there.
@@ -115,7 +121,7 @@ pub fn publish_pointer(
     store: &dyn BlindStore,
     hasher: &dyn Hasher,
     boxes: &dyn KeyAgreement,
-    recovery_agreement_public: &[u8; 32],
+    recovery_agreement_public: &[u8],
     circle: &CircleId,
     keys: &Keys,
     entropy: &dyn Entropy,
@@ -124,10 +130,8 @@ pub fn publish_pointer(
         return Ok(false);
     };
     let name = pointer_name(&recovery_tag(hasher, recovery_agreement_public), newest);
-    store.put_if_absent(
-        &name,
-        &seal(boxes, recovery_agreement_public, circle, keys, entropy),
-    )
+    let sealed = seal(boxes, recovery_agreement_public, circle, keys, entropy)?;
+    store.put_if_absent(&name, &sealed)
 }
 
 /// Find the newest pointer that opens with these keys. Anything that does not
@@ -138,7 +142,7 @@ pub fn find_pointer(
     hasher: &dyn Hasher,
     boxes: &dyn KeyAgreement,
     secret: &[u8; 32],
-    public: &[u8; 32],
+    public: &[u8],
 ) -> Result<Option<Pointer>, StoreError> {
     let tag = recovery_tag(hasher, public);
     let mut names = store.list(&format!("{tag}/"))?;
