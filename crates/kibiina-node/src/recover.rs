@@ -21,7 +21,7 @@ use kibiina_sync::BlindStore;
 #[cfg(feature = "native")]
 use kibiina_sync::DirBlindStore;
 
-use crate::profile::{Created, Device, Profile, now_ms, random32};
+use crate::profile::{Created, Device, Profile, now_ms, random32, seal_to};
 
 /// How many times a restore asks for its turn before giving up.
 const CLAIM_TRIES: usize = 120;
@@ -77,21 +77,17 @@ impl Profile {
         let recovery = Device::from_secrets(rk.signing_seed, rk.agreement_secret);
         let create = Control::Create {
             tag: tag.to_string(),
-            creator_agreement: self.device.agreement,
+            creator_agreement: self.device.agreement.clone(),
             recovery: recovery.signer.device_id(),
-            recovery_agreement: recovery.agreement,
+            recovery_agreement: recovery.agreement.clone(),
             sealed_keys: vec![
                 (
                     self.device_id(),
-                    suite
-                        .boxes
-                        .seal_to(&self.device.agreement, &epoch_key, &OsEntropy),
+                    seal_to(&self.device.agreement, &epoch_key)?,
                 ),
                 (
                     recovery.signer.device_id(),
-                    suite
-                        .boxes
-                        .seal_to(&recovery.agreement, &epoch_key, &OsEntropy),
+                    seal_to(&recovery.agreement, &epoch_key)?,
                 ),
             ],
         };
@@ -188,13 +184,13 @@ impl Profile {
     }
 
     /// The recovery member's public agreement key, from the genesis.
-    fn recovery_public(&self) -> Result<[u8; 32], Error> {
+    fn recovery_public(&self) -> Result<Vec<u8>, Error> {
         self.need_circle()?
             .state()
             .members
             .values()
             .find(|m| m.recovery && !m.is_removed())
-            .map(|m| m.agreement)
+            .map(|m| m.agreement.clone())
             .ok_or(Error::BadEncoding("the circle has no recovery member yet"))
     }
 
@@ -204,7 +200,6 @@ impl Profile {
     /// can still open, reaches only what was written before. Returns the new
     /// words, shown once. Needs an admin device.
     pub fn replace_recovery(&mut self) -> Result<Vec<String>, Error> {
-        let suite = Suite::default();
         let c = self.need_circle()?;
         let (old, _) = c
             .state()
@@ -223,7 +218,7 @@ impl Profile {
         let new = Device::from_secrets(rk.signing_seed, rk.agreement_secret);
         let replace = Control::RecoveryReplace {
             device: new.signer.device_id(),
-            agreement: new.agreement,
+            agreement: new.agreement.clone(),
             pin,
         };
         let e = self.write_entry(EntryClass::Control, replace.kind(), &replace.encode())?;
@@ -244,8 +239,8 @@ impl Profile {
             .members
             .iter()
             .filter(|(_, m)| !m.is_removed())
-            .map(|(d, m)| (*d, suite.boxes.seal_to(&m.agreement, &key, &OsEntropy)))
-            .collect();
+            .map(|(d, m)| Ok((*d, seal_to(&m.agreement, &key)?)))
+            .collect::<Result<_, Error>>()?;
         let rot = Control::Rotate {
             new_epoch,
             sealed_keys,
@@ -378,7 +373,6 @@ impl Profile {
     /// Take a member out: remove it with a pin, then change the epoch key and
     /// seal the new one to everyone who is left. `who` is the start of its id.
     pub fn remove(&mut self, who: &str) -> Result<DeviceId, Error> {
-        let suite = Suite::default();
         let c = self.need_circle()?;
         let who = who.trim().to_lowercase();
         let hits: Vec<DeviceId> = c
@@ -397,12 +391,12 @@ impl Profile {
         };
         let pin = c.log().head_seq(&target);
         let new_epoch = Epoch(c.state().epoch.0 + 1);
-        let remaining: Vec<(DeviceId, [u8; 32])> = c
+        let remaining: Vec<(DeviceId, Vec<u8>)> = c
             .state()
             .members
             .iter()
             .filter(|(d, m)| **d != target && !m.is_removed())
-            .map(|(d, m)| (*d, m.agreement))
+            .map(|(d, m)| (*d, m.agreement.clone()))
             .collect();
         let new_key = random32();
         let rm = Control::Remove {
@@ -418,8 +412,8 @@ impl Profile {
             new_epoch,
             sealed_keys: remaining
                 .iter()
-                .map(|(d, agreement)| (*d, suite.boxes.seal_to(agreement, &new_key, &OsEntropy)))
-                .collect(),
+                .map(|(d, agreement)| Ok((*d, seal_to(agreement, &new_key)?)))
+                .collect::<Result<_, Error>>()?,
         };
         let e = self.write_entry(EntryClass::Control, rot.kind(), &rot.encode())?;
         if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
@@ -652,7 +646,6 @@ impl Profile {
     /// writer if not). Nothing is uploaded here; the next sync sends it.
     pub fn restore_finish(&mut self, plan: &RestorePlan) -> Result<RestoreReport, Error> {
         let report = self.report()?;
-        let suite = Suite::default();
         let rec_id = plan.signer.device_id();
         let is_recovery = self
             .need_circle()?
@@ -667,16 +660,11 @@ impl Profile {
             let sealed = self
                 .keys
                 .iter()
-                .map(|(e, k)| {
-                    (
-                        *e,
-                        suite.boxes.seal_to(&self.device.agreement, k, &OsEntropy),
-                    )
-                })
-                .collect();
+                .map(|(e, k)| Ok((*e, seal_to(&self.device.agreement, k)?)))
+                .collect::<Result<_, Error>>()?;
             let add = Control::Add {
                 device: self.device_id(),
-                agreement: self.device.agreement,
+                agreement: self.device.agreement.clone(),
                 role,
                 label: self.label.clone(),
                 allowed_kinds: Vec::new(),
@@ -758,7 +746,7 @@ impl Profile {
 pub struct RestorePlan {
     signer: Ed25519Signer,
     secret: [u8; 32],
-    public: [u8; 32],
+    public: Vec<u8>,
     /// The directory in the store to list for the recovery pointer.
     pub prefix: String,
 }

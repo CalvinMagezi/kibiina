@@ -1,10 +1,10 @@
 # ADR-0019: Post-quantum: a suite id now, a hybrid key wrap, and signed checkpoints that last
 
-Status: **point 1 accepted and built (2026-12-05). Points 2 and 3 proposed.**
+Status: **points 1 and 2 accepted and built (2026-12-05). Point 3 proposed.**
 The maintainer said yes to the suite id, and said a request code that travels as
-a file or a QR is acceptable (answers to the two questions at the end). Points 2
-and 3 wait for the hybrid wrap pull request, which needs the library choice
-below. Written after reading the specs and the code that seals keys
+a file or a QR is acceptable (answers to the two questions at the end). Point 2
+(the hybrid wrap) was built next, on `libcrux-ml-kem` as the maintainer chose,
+and is described at the end. Point 3 waits. Written after reading the specs and the code that seals keys
 (`kibiina-crypto`, `kibiina-node::recover`).
 Where it differs from G-054 (explainer page) or G-059 (lab branch), this is the
 more exact reading, and those rows should point here.
@@ -135,3 +135,16 @@ review check says otherwise. The seed API (`from_seed`, 64 bytes) exists in both
 which is what lets the recovery member's ML-KEM key come from the eight words.
 Not measured: a real cheap phone, and the request code as a QR on the iPad
 (Lab 0).
+
+## The hybrid wrap as built (2026-12-05)
+
+Point 2 is suite 2 in the format. Spec 01 has the byte layouts, ADR-0006 the crates.
+
+- **X-Wing, not a design of ours.** X25519 and ML-KEM-768 joined by SHA3-256, as in draft-connolly-cfrg-xwing-kem. The draft's three test vectors pass byte for byte (V027, `crates/kibiina-crypto/tests/xwing.rs`), so we agree with other implementations of the standard. Our only addition is framing: the box key is `H("circle/v0/wrap-key", ss)` and the box is XChaCha20-Poly1305 with the suite byte and both ciphertexts as associated data.
+- **One secret, two suites.** The 32 byte agreement secret is the X-Wing secret key, so nothing about key storage changes (`profile.rs`, IndexedDB and the recovery derivation all still hold 32 bytes). The public key is what grows, to 1,217 bytes.
+- **The recovery key comes from the words.** The recovery agreement secret is already derived from the eight words (ADR-0014), so its ML-KEM key is too. Any device can still write a pointer, and only the words open it.
+- **New devices make suite 2.** Suite 1 is still read and written, so a circle can hold both. A box is sealed under the suite of the member it is for.
+- **What this closes.** Cases 1 to 3 of the table above: the `epoch.rotate` boxes that a removed member or a stolen device can read, the recovery pointer, and recorded invite codes now need both a quantum computer and a break of ML-KEM. For a circle made of suite 2 devices, that is every box. A circle with a suite 1 member is only as strong as that member's boxes. **There is no migration button yet** (G-071): moving a suite 1 member to suite 2 means removing and re-adding the device. Case 4 (forged signatures) is point 3, not done.
+- **Cost, measured.** Browser build (WebAssembly, `--profile wasm`): from 533,652 to 640,278 bytes (+106,626, +20%), gzipped from 208,438 to 235,096 (+26,658, +13%). Per member, a sealed epoch key grows from 81 to 1,193 bytes, and a public key from 33 to 1,217. The genesis entry, written once, is about 5 KB larger. The per-entry overhead in a segment is unchanged (132 bytes added to a 100 byte payload, S47). Time is under 1 ms per operation on a server core (see above).
+- **The request code is long.** About 2,400 characters. `kibiina request --out file` writes it to a file and `invite @file` and `join @file` read one, so it travels as an attachment. A QR code is not built, and neither a file nor a QR has been tried on a cheap phone or the iPad (G-072, Lab 0).
+- **Review state.** `libcrux-ml-kem` is formally verified by its authors and the X-Wing vectors pass. A person must still read its audit reports before any release that uses it (G-070).

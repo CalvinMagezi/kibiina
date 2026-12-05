@@ -70,7 +70,7 @@ Across the internet, put it behind a tunnel or a VPN you already trust.
 The client assumes the link will drop.
 
 - One connection serves a whole sync, so there is one handshake and not one per file.
-- A listing that has not changed costs a 304 and a few hundred bytes. A sync with nothing new is about 3 KB over the wire in the tests.
+- A listing that has not changed costs a 304 and a few hundred bytes. A sync with nothing new is about 4 KB over the wire in the tests.
 - A download that breaks carries on from the byte it reached (`Range`).
 - An upload larger than 256 KiB goes in pieces. After a break the client asks how much arrived and sends the rest. A cut costs at most the piece in flight.
 - Every object has its SHA-256 on the way in and on the way out.

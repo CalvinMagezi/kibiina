@@ -19,17 +19,17 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "request",
-        "make a code that asks an admin to let this device in",
+        "make a code that asks an admin to let this device in: request [--out FILE]",
         "",
     ),
     (
         "invite",
-        "let a device in: invite <request code> [--role R] [--kinds a,b]",
+        "let a device in: invite <request code or @file> [--role R] [--kinds a,b]",
         "",
     ),
     (
         "join",
-        "join with an invite code: join <invite code> [--folder F]",
+        "join with an invite code: join <invite code or @file> [--folder F]",
         "",
     ),
     (
@@ -138,6 +138,7 @@ struct Args {
     every: Option<u64>,
     hub: Option<String>,
     hub_opts: hub::HubOpts,
+    out: Option<PathBuf>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -154,6 +155,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         every: None,
         hub: None,
         hub_opts: hub::HubOpts::default(),
+        out: None,
     };
     let mut i = 0;
     while i < args.len() {
@@ -168,6 +170,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--label" => a.label = value()?,
             "--store-hint" => a.store_hint = value()?,
             "--card" => a.card = Some(value()?.into()),
+            "--out" => a.out = Some(value()?.into()),
             "--role" => a.role = value()?,
             "--kinds" => a.kinds = value()?.split(',').map(str::to_string).collect(),
             "--prune" => a.prune = true,
@@ -197,6 +200,16 @@ fn parse(args: &[String]) -> Result<Args, String> {
         i += 1;
     }
     Ok(a)
+}
+
+/// A code can be typed or pasted, or sit in a file: `@request.txt`.
+fn code_arg(arg: &str) -> Result<String, String> {
+    match arg.strip_prefix('@') {
+        Some(path) => std::fs::read_to_string(path)
+            .map(|t| t.trim().to_string())
+            .map_err(|x| format!("cannot read {path}: {x}")),
+        None => Ok(arg.to_string()),
+    }
 }
 
 fn home_dir(a: &Args) -> Result<PathBuf, String> {
@@ -515,14 +528,25 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             );
         }
         "request" => {
-            println!("Send this code to the person who runs the circle:");
-            println!("{}", p.join_request_code());
+            let code = p.join_request_code();
+            // A code for a new kind of device is long (about 2,400 characters), so a
+            // file travels better than a pasted line: attach it in a chat (ADR-0019).
+            if let Some(path) = &a.out {
+                std::fs::write(path, format!("{code}\n")).map_err(|x| x.to_string())?;
+                println!(
+                    "Wrote {}. Send that file to the person who runs the circle.",
+                    path.display()
+                );
+            } else {
+                println!("Send this code to the person who runs the circle:");
+                println!("{code}");
+            }
         }
         "invite" => {
             let role =
                 Role::parse(&a.role).ok_or("the role is admin, writer, contributor or reader")?;
             let code = p
-                .invite(&need(0, "the request code")?, role, &a.kinds)
+                .invite(&code_arg(&need(0, "the request code")?)?, role, &a.kinds)
                 .map_err(e)?;
             println!("Invite made. Send it to the new device, then run `kibiina sync` here so");
             println!("the folder carries the news:");
@@ -530,7 +554,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "join" => {
             let inv = p
-                .join(&need(0, "the invite code")?, a.folder.as_deref())
+                .join(
+                    &code_arg(&need(0, "the invite code")?)?,
+                    a.folder.as_deref(),
+                )
                 .map_err(e)?;
             println!("Joined the circle \"{}\". Now run `kibiina sync`.", inv.tag);
         }

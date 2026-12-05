@@ -59,10 +59,27 @@ fn two_devices_converge_through_the_command_line() {
     let (_, out, _) = kibiina(&["request", "--home", &home_b, "--label", "farm iPad"]);
     let request = out.lines().last().unwrap().to_string();
     assert!(request.starts_with("kib1-req-"));
+    // The same request as a file, for a chat app that does not like a long line.
+    let req_file = p("request.txt");
+    let (code, _, err) = kibiina(&[
+        "request",
+        "--home",
+        &home_b,
+        "--label",
+        "farm iPad",
+        "--out",
+        &req_file,
+    ]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(std::fs::read_to_string(&req_file).unwrap().trim(), request);
     let (code, out, err) = kibiina(&["invite", &request, "--role", "writer", "--home", &home_a]);
     assert_eq!(code, Some(0), "{err}");
     let invite = out.lines().last().unwrap().to_string();
-    assert!(kibiina(&["join", &invite, "--home", &home_b, "--folder", &folder]).0 == Some(0));
+    // The invite can also come from a file: `@invite.txt`.
+    let invite_file = p("invite.txt");
+    std::fs::write(&invite_file, format!("{invite}\n")).unwrap();
+    let at_file = format!("@{invite_file}");
+    assert!(kibiina(&["join", &at_file, "--home", &home_b, "--folder", &folder]).0 == Some(0));
 
     assert_eq!(kibiina(&["sync", "--home", &home_a]).0, Some(0));
     assert_eq!(kibiina(&["sync", "--home", &home_b]).0, Some(0));
