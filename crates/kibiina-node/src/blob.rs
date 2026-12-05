@@ -63,6 +63,12 @@ fn chunk_aad(content: &[u8; 32], index: u32, count: u32) -> Vec<u8> {
     a
 }
 
+/// The hash that names a blob's plain bytes. An app can compare it with a
+/// reference's `content` to tell whether a file changed, without sealing it.
+pub fn content_hash(hasher: &dyn Hasher, bytes: &[u8]) -> [u8; 32] {
+    hasher.hash(LABEL_BLOB_KEY, &[b"content", bytes])
+}
+
 /// Seal a blob. Returns the reference and the sealed chunks as
 /// `(hash, bytes)`, in order. Nothing is stored here.
 pub fn seal_blob(
@@ -80,7 +86,7 @@ pub fn seal_blob(
             "that file is too big: make the photo smaller",
         ));
     }
-    let content = hasher.hash(LABEL_BLOB_KEY, &[b"content", bytes]);
+    let content = content_hash(hasher, bytes);
     let key = chunk_key(hasher, epoch_key, &content);
     let count = bytes.len().div_ceil(CHUNK_BYTES) as u32;
     let mut chunks = Vec::with_capacity(count as usize);
@@ -136,9 +142,7 @@ pub fn open_blob(
             .ok_or(Error::OpenFailed)?;
         out.extend_from_slice(&plain);
     }
-    if out.len() as u64 != blob.size
-        || hasher.hash(LABEL_BLOB_KEY, &[b"content", &out]) != blob.content
-    {
+    if out.len() as u64 != blob.size || content_hash(hasher, &out) != blob.content {
         return Err(Error::BadEncoding(
             "the picture does not match what was saved",
         ));

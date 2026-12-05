@@ -68,6 +68,10 @@ are in `docs/INSTALL.md`. How releases are made is in `docs/RELEASING.md`.
 Releases need a maintainer's tag first: until one is published, build from
 source.
 
+## See the idea first
+
+`site/` is one page that explains Kibiina in plain words, with a small live demonstration of the log. Open `site/index.html` in a browser or run `node tools/static-server.mjs site 8080`. It states the limits as plainly as the benefits (ADR-0018).
+
 ## Try what exists
 
 ```sh

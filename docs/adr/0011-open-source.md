@@ -28,7 +28,7 @@ safe to contain and what we promise to people who read it.
 3. **Licence:** MIT or Apache-2.0, at the user's option. Settled. The licence debate is closed.
 4. **Contributions are welcome and kept cheap.** `CONTRIBUTING.md` says how to run the gates. `SECURITY.md` says how to report a problem privately. No promise of support, a roadmap date or an API freeze before 1.0.
 5. **Priorities do not change.** The pilot farm and the bookkeeping app decide what gets built first. A request from outside moves up only if it also helps a consumer, or if it is a security fix. The kill criteria of ADR-0007 still apply.
-6. **Still on the stop list:** a marketing site, registry name hunts, SDKs in many languages, and brand work beyond the existing kit. A Rust crate may be published to crates.io once the log core is stable and reviewed, not before.
+6. **Still on the stop list** (amended by ADR-0018: one explainer page in `site/` is allowed): a marketing site, registry name hunts, SDKs in many languages, and brand work beyond the existing kit. A Rust crate may be published to crates.io once the log core is stable and reviewed, not before.
 7. **Plain words stay the rule.** User-facing text is written for a farmer's relative on a cheap phone. Docs for contributors are plain too.
 
 ## Consequences

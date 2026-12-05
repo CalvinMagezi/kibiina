@@ -32,7 +32,17 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "sync",
-        "exchange entries through the shared folder: sync [--folder F]",
+        "exchange entries through the shared folder: sync [--folder F] [--every SECONDS]",
+        "",
+    ),
+    (
+        "keep",
+        "save the files of a folder in the circle: keep <folder> [--prune]",
+        "",
+    ),
+    (
+        "fetch",
+        "write the circle's files into a folder: fetch <folder>",
         "",
     ),
     ("add", "write a record: add <kind> <text>", ""),
@@ -111,6 +121,8 @@ struct Args {
     label: String,
     role: String,
     kinds: Vec<String>,
+    prune: bool,
+    every: Option<u64>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -123,6 +135,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         label: "this device".into(),
         role: "writer".into(),
         kinds: Vec::new(),
+        prune: false,
+        every: None,
     };
     let mut i = 0;
     while i < args.len() {
@@ -139,6 +153,16 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--card" => a.card = Some(value()?.into()),
             "--role" => a.role = value()?,
             "--kinds" => a.kinds = value()?.split(',').map(str::to_string).collect(),
+            "--prune" => a.prune = true,
+            "--every" => {
+                let n: u64 = value()?
+                    .parse()
+                    .map_err(|_| "--every needs a number of seconds".to_string())?;
+                if n < 5 {
+                    return Err("--every must be at least 5 seconds".into());
+                }
+                a.every = Some(n);
+            }
             f if f.starts_with("--") => return Err(format!("unknown option {f}")),
             _ => a.positional.push(args[i].clone()),
         }
@@ -190,6 +214,41 @@ fn when(ms: Option<u64>, now: u64) -> String {
             }
         }
     }
+}
+
+/// One round of `sync`: entries, then the pieces of kept files.
+fn sync_once(p: &mut Profile) -> Result<(), String> {
+    let e = |e: kibiina_core::Error| e.to_string();
+    let r = p.sync().map_err(e)?;
+    println!(
+        "Done. {} new, {} already held, {} sent.",
+        r.stored,
+        r.duplicates,
+        r.uploaded.len()
+    );
+    if r.rejected_total() > 0 {
+        println!("{} entries were refused as not valid.", r.rejected_total());
+    }
+    if r.unreadable > 0 {
+        println!(
+            "{} files in the folder could not be read and were skipped.",
+            r.unreadable
+        );
+    }
+    if r.held > 0 {
+        println!("{} entries are waiting for earlier ones to arrive.", r.held);
+    }
+    if !r.store_forks.is_empty() {
+        println!("Warning: a device may have been copied. Ask the admin to check.");
+    }
+    if let Some(f) = p.folder() {
+        let store = kibiina_sync::DirBlindStore::new(f.to_path_buf());
+        let n = p.keep_send_chunks(&store).map_err(e)?;
+        if n > 0 {
+            println!("{n} pieces of kept files were sent.");
+        }
+    }
+    Ok(())
 }
 
 fn run(cmd: &str, a: &Args) -> Result<(), String> {
@@ -411,27 +470,54 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             println!("Joined the circle \"{}\". Now run `kibiina sync`.", inv.tag);
         }
         "sync" => {
-            let r = p.sync().map_err(e)?;
-            println!(
-                "Done. {} new, {} already held, {} sent.",
-                r.stored,
-                r.duplicates,
-                r.uploaded.len()
-            );
-            if r.rejected_total() > 0 {
-                println!("{} entries were refused as not valid.", r.rejected_total());
+            let Some(secs) = a.every else {
+                return sync_once(&mut p);
+            };
+            // A hub: the device that stays on and keeps the shared folder
+            // fresh. One bad round (a disk unplugged, a folder mid-sync) must
+            // not stop it, so errors are said and the loop goes on.
+            println!("Syncing every {secs} seconds. Press Ctrl-C to stop.");
+            loop {
+                if let Err(m) = sync_once(&mut p) {
+                    eprintln!("kibiina: this round failed, trying again later: {m}");
+                }
+                std::thread::sleep(std::time::Duration::from_secs(secs));
             }
-            if r.unreadable > 0 {
+        }
+        "keep" => {
+            let root = need(0, "the folder to keep")?;
+            let r = p.keep_folder(Path::new(&root), a.prune).map_err(e)?;
+            println!(
+                "Kept. {} new, {} changed, {} removed, {} unchanged ({} bytes sealed).",
+                r.added, r.changed, r.removed, r.unchanged, r.bytes_sealed
+            );
+            for (path, why) in &r.skipped {
+                println!("  left out: {path} ({why})");
+            }
+            println!("Run `kibiina sync` to send them.");
+        }
+        "fetch" => {
+            let root = need(0, "the folder to write into")?;
+            let store = p
+                .folder()
+                .map(|f| kibiina_sync::DirBlindStore::new(f.to_path_buf()));
+            let r = p
+                .keep_fetch(
+                    Path::new(&root),
+                    store.as_ref().map(|s| s as &dyn kibiina_sync::BlindStore),
+                )
+                .map_err(e)?;
+            println!(
+                "Done. {} written, {} removed, {} already the same.",
+                r.written, r.removed, r.unchanged
+            );
+            for path in &r.waiting {
                 println!(
-                    "{} files in the folder could not be read and were skipped.",
-                    r.unreadable
+                    "  not here yet: {path} (its pieces have not arrived: sync and try again)"
                 );
             }
-            if r.held > 0 {
-                println!("{} entries are waiting for earlier ones to arrive.", r.held);
-            }
-            if !r.store_forks.is_empty() {
-                println!("Warning: a device may have been copied. Ask the admin to check.");
+            for (path, why) in &r.skipped {
+                println!("  left alone: {path} ({why})");
             }
         }
         "add" => {

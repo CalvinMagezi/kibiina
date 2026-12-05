@@ -61,16 +61,16 @@ packed.
 - **Checksums** catch a broken or half-finished download. They do not stop
   someone who controls the release page, because the checksum lives beside the
   file.
-- **No signature, no provenance record yet.** G-054. Until that is closed, a
+- **No signature, no provenance record yet.** G-067. Until that is closed, a
   person who needs more than a checksum should build from source at a tag and
   compare, or take the checksum from the maintainer by another road
   (`install.sh --sha256`).
 - **No reproducible builds yet.** `package.sh` strips paths and pins file times,
   and packing is deterministic, but nobody has built the same tag on two
   machines and compared. Do that before claiming it.
-- **Not run on a phone yet.** G-055. The release run executes the device check
+- **Not run on a phone yet.** G-068. The release run executes the device check
   on Linux x86_64, Linux ARM64 and an Apple-chip Mac, never on a phone.
-- **No browser bundle in a release.** G-056. `scripts/build-web.sh` signs the
+- **No browser bundle in a release.** G-069. `scripts/build-web.sh` signs the
   bundle with a key. Without one it makes a throwaway key for that build only,
   so a bundle published from CI would carry a key nobody holds. The farm page
   is hosted from a build the maintainers make with the offline key
@@ -80,7 +80,7 @@ packed.
 
 1. **Sign the checksum file with a key kept offline**, and have `install.sh`
    check the signature when it can. The choice of scheme is a cryptographic
-   decision, so it needs an ADR beside ADR-0006 (Q31). A hash-based signature
+   decision, so it needs an ADR beside ADR-0006 (Q32). A hash-based signature
    (SLH-DSA, FIPS 205) is the cautious choice for a rarely made signature that
    must hold up against a future quantum computer, because its size does not
    matter when we sign one small file. Do not write the scheme: use an audited

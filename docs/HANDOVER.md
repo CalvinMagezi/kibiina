@@ -27,7 +27,7 @@ waiting on the maintainer.
 `docs/INSTALL.md` covers getting the command onto a laptop, a Mac or an Android
 phone, the one-minute `kibiina-device-check`, and the three levels of tests.
 A tag makes a draft release (`docs/RELEASING.md`). A cloud session cannot run
-any of it on a real device: prepare, then stop and say so (G-055).
+any of it on a real device: prepare, then stop and say so (G-068).
 
 ## Your first session
 

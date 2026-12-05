@@ -18,11 +18,11 @@ grows? If an item does neither this quarter, it waits.
 ## 1. Needs a person and a device (a cloud session cannot do these)
 
 - [ ] **Safari and the iPad** (G-043, G-046, G-005, G-041). Run `apps/hosting-probe` and the ledger scenarios on the farm iPad. Include camera photos (HEIC, large files), the service worker, Web Locks and storage eviction. This is the biggest unknown left, so it goes first.
-- [ ] **Install on every lab device and run `kibiina-device-check`** (`docs/INSTALL.md`, G-055). It is the quickest way to get the numbers below, and the first run of a prebuilt file on ARM Linux, a Mac and an Android phone. Paste each report into the results log.
+- [ ] **Install on every lab device and run `kibiina-device-check`** (`docs/INSTALL.md`, G-068). It is the quickest way to get the numbers below, and the first run of a prebuilt file on ARM Linux, a Mac and an Android phone. Paste each report into the results log.
 - [ ] **Lab 0** (`docs/LAB.md`). Argon2 cost on the oldest phone (G-036), replay time on a cheap phone (G-027, G-037), uptime of the home laptop (Q19).
 - [ ] **S53, the cold start.** Someone who was not at setup restores from the paper card. Also watch for G-049 (a restore waiting on a dead turn) and G-033 (typing eight words once a month).
 - [ ] **S49 to S52 with real people**, the lost-device and lost-words drills, run by someone who did not build them.
-- [ ] **The dogfood week** on devices we already own.
+- [ ] **The dogfood week** on devices we already own. Start with `sh scripts/lab/dogfood-smoke.sh` on each device. `kibiina keep`, `fetch` and `sync --every` exist for it (BRIEF-04, G-057, G-058).
 - [ ] **Set the `PERSONAL_DENYLIST` Actions secret** (one pattern per line). CI fails until it is set.
 - [ ] **Add `PERSONAL_DENYLIST` to the cloud session environment**, if you accept the names living there, so cloud hooks catch names before a push.
 
@@ -39,16 +39,17 @@ grows? If an item does neither this quarter, it waits.
 In order of value to the farm:
 
 - [ ] **The chosen store's adapter** once Q3 is answered (BRIEF-03). Do the capability check at start (G-012).
-- [ ] **Browser tests in CI** (G-042). Add a job that installs `wasm-bindgen-cli` 0.2.130 and Chromium and runs `./scripts/web-test.sh`. The job in `.github/workflows/check.yml` has never run on GitHub.
+- [x] **Browser tests in CI** (G-042). Done: the job is a required check.
 - [x] **`cargo audit` and `cargo deny` in CI** (G-020, S57).
 - [x] **Install road**: `scripts/package.sh`, `scripts/install.sh`, `scripts/device-smoke.sh`, a release workflow that makes a draft release from a tag, and a `packaging` job in CI (`docs/INSTALL.md`, `docs/RELEASING.md`).
-- [ ] **Sign releases** (G-054, Q31) and **release the browser bundle** (G-056). Needs the maintainers to choose where the release key lives.
+- [ ] **Sign releases** (G-067, Q32) and **release the browser bundle** (G-069). Needs the maintainers to choose where the release key lives.
 - [ ] **Open time** (G-027, G-037). Opening replays every entry: about 17 s per 20,000 on a cheap phone. A trusted snapshot of state, checked by a checkpoint, would cut it. Do this before a farm has a year of history.
 - [ ] **Health for devices that only read** (G-031) and **unsent photos as a health risk** (G-044). Both make "your data is safe" more honest.
 - [ ] **Admin-set picture budget** (G-045) and **delete a photo** (G-047).
 - [ ] **Hide the words as they are typed** (G-035) in the command line.
 - [ ] **Smaller library** (G-040). About seventeen calls today. Cut it to what the farm app uses.
 - [ ] **Per-author storage cap** (G-022).
+- [ ] **Post-quantum key delivery** (G-059, Q31). Write the ADR and measure a hybrid wrap before data that must stay private for years goes in.
 - [ ] The spike left over from BRIEF-01 (G-015): p2panda against our log, with numbers. Low priority now that the minimal log works.
 
 ## 4. The second layer: research for another session
@@ -67,6 +68,8 @@ code. Raise them, do not build them (ADR-0007: consumers set the order).
 For each, write down: the problem it solves for a person with little money, how
 many people it reaches, what it costs in minutes, bytes and things to remember,
 and what we can measure first.
+
+A proposed path that uses several of these at once is in `docs/briefs/BRIEF-04-lab-circle-self-hosting.md`: one real project, with its history and releases, hosted inside a circle on devices we already own. It waits for the maintainer's yes and does not move anything above.
 
 ## Rules that still hold
 

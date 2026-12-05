@@ -62,7 +62,7 @@ site cluster A                      site cluster B
 ## What this means for the build
 
 1. The farm pilot stays the first test. If it works there with a farm manager on an iPad, the rest is mostly more of the same.
-2. The hub role (an always-on device that serves the local network) is built in M3 as a mode of the CLI, so the old laptop can play it today (`docs/LAB.md`).
+2. The hub role (an always-on device that keeps a copy and keeps a shared folder fresh) is `kibiina sync --every <seconds>` today, so the old laptop can play it (`docs/LAB.md`). A hub that serves other devices over the network by itself is not built (G-058).
 3. A Kotlin shell with LAN sync, background sync and file sharing is likely for the estate, since a web page cannot easily reach a plain local network address. The PWA stays for the lowest friction first contact. Decide after the Lab 0 results.
 4. A named internal security review happens before the first resident record goes in.
 

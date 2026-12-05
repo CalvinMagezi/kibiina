@@ -52,7 +52,7 @@ site, no registry name hunts, no extra language SDKs, no brand work (ADR-0011).
 6. **No unsafe code in our crates.** The workspace forbids it.
 7. **No file over 1,500 lines of production code.** Split by concern.
 8. **Tests that need external state** (a real browser, a cloud store, a device) are marked `#[ignore = "reason"]` with the opt-in command in the reason.
-9. **No frontend product work here.** `apps/hosting-probe` and the later `examples/ledger-pwa` are testbeds. The farm app and the bookkeeping app live in their own repositories.
+9. **No frontend product work here.** `apps/hosting-probe` and the later `examples/ledger-pwa` are testbeds, and `site/` is the one explainer page (ADR-0018). The farm app and the bookkeeping app live in their own repositories.
 10. **Do not hand-deploy anything.** Hosting is a decision for the developer (`docs/HOSTING.md`).
 
 ## Writing style
@@ -83,6 +83,7 @@ farmer's relative on a cheap phone, not for engineers.
 | `examples/ledger-pwa` | The browser testbed and its scenarios. `./scripts/web-test.sh` runs them |
 | `tools/` | A reference blind store over HTTP and a static file server, for tests |
 | `apps/hosting-probe` | Static page that tests hosts and devices |
+| `site/` | The one explainer page (ADR-0018). One file, a size budget, no outside requests. `node site/check.mjs` |
 | `docs/` | Product, plan, tests, threats, consumers, hosting, lab |
 | `docs/briefs/` | One brief per build session |
 | `scripts/` | `check.sh`, `disk-check.sh`, `lint-docs.py`, `build-web.sh`, `web-test.sh`, and the install road: `setup-dev.sh`, `package.sh`, `install.sh`, `device-smoke.sh`, `packaging-test.sh` (`docs/INSTALL.md`, `docs/RELEASING.md`) |

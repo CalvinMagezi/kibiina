@@ -23,5 +23,7 @@ says it supersedes the old one.
 | 0015 | The browser build: WebAssembly in memory, JavaScript for storage and network | accepted |
 | 0016 | Photos of records: sealed on the device first, sent in the background | accepted |
 | 0017 | Restore takes a numbered turn, and lost words can be replaced | accepted |
+| 0018 | One explainer page, kept inside the repository | accepted, amends 0011 point 6 |
+| 0019 | Post-quantum: a suite id now, a hybrid key wrap, signed checkpoints that last | proposed |
 
 Format: Context, Decision, Consequences, and what would make us revisit.
