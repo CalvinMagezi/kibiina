@@ -501,3 +501,32 @@ fn a_day(history: usize, l: &LinkProfile) -> (Cost, Cost) {
     }
     (ca, cb)
 }
+
+/// G-151: an idle sync costs the same however long the history is. Before, it
+/// listed every file in the circle, so it grew with every note.
+#[test]
+fn an_idle_sync_does_not_grow_with_history() {
+    let cost = |n: usize| {
+        let p = pair(n, false);
+        let m = MeteredStore::new(&p.mem);
+        let mut b = p.b;
+        let mut a = p.a;
+        b.sync_with(&m).unwrap();
+        a.sync_with(&m).unwrap();
+        m.meter()
+    };
+    let small = cost(70);
+    let large = cost(300);
+    assert!(
+        large.down < 1_000,
+        "idle sync downloaded {} bytes",
+        large.down
+    );
+    assert!(
+        large.down <= small.down + 100,
+        "{} bytes at 300 notes, {} at 70",
+        large.down,
+        small.down
+    );
+    assert_eq!(large.gets, 0, "nothing to fetch when nothing is new");
+}

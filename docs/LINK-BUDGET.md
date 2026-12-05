@@ -169,7 +169,7 @@ Other one-off costs at UGX 5 per MB, on 3G or EDGE (the bytes are the same):
 | New phone catches up on 500 notes, one file each | 523 KB | 2.6 |
 | The same 500 notes in one file | 96 KB | 0.5 |
 | Restore from the words, 100 notes | 123 KB | 0.6 |
-| Idle sync at 500 notes (writer) | 86 KB | 0.4 |
+| Idle sync at 500 notes (writer), before G-151 | 86 KB | 0.4 |
 | Idle sync at 0 notes | 6.3 KB | 0.03 |
 
 How it grows: the daily cost has two parts. The part that grows is listing. At
@@ -190,14 +190,48 @@ sending a photograph twice.
 | # | Finding | Evidence | Gap | State |
 |---|---------|----------|-----|-------|
 | 1 | A cut pull kept nothing it had fetched, so a catch-up bigger than one run of the link never finished | 60 notes, EDGE cut about 30 KB: failed 200 tries. After: finishes | G-150 | fixed in this change |
-| 2 | Idle sync lists the whole circle, twice for a writer | 36 KB reader, 72 KB writer at 500 notes | G-151 | open |
+| 2 | Idle sync lists the whole circle, twice for a writer | 36 KB reader, 72 KB writer at 500 notes | G-151 | fixed for the folder road and the reference store (below) |
 | 3 | One request per file, and one file per sync that had news | 507 requests for 500 notes, 4.4 min on EDGE, against 9 requests and 19.5 s for one file | G-152 | open |
 | 4 | A file or a photograph piece larger than one run of the link cannot be sent or fetched | 85 KB segment and 64 KB piece never finish at a cut about every 30 KB. At 100 KB they finish with 210 KB wasted | G-153 | open, needs a decision |
-| 5 | Browsers ask the store for permission before every call from another site, and the reference store lets them remember it for 5 seconds | not measured here, see the gap | G-154 | open |
+| 5 | Browsers ask the store for permission before every call from another site, and the reference store lets them remember it for 5 seconds | not measured here, see the gap | G-154 | reference store fixed, browser effect not measured |
 | 6 | An empty idle sync costs 6.3 KB for 0.5 KB of payload: the handshake and three sets of headers | table | G-155 | open |
 | 7 | The model is unproven against a real link | none yet | G-156 | open |
 
-## What was fixed in this change
+## After listing deltas (G-151)
+
+Same harness, same links, after the second change. A device that has dealt with
+at least 64 segments and has listed the whole directory within the last day asks
+each author's directory only for names after what it holds (`pull_delta`), and
+asks its own directory only for names after what it knows it has sent
+(`push_after`). It also stops fetching back the segments it just uploaded. A whole
+listing still happens once a day, because only that finds a segment the store lost
+or one that starts before what we hold. Below 64 segments a whole listing is
+cheaper than one request per author, so nothing changes for a young circle.
+
+| Job | Before | After |
+|-----|-------:|------:|
+| Idle sync, reader, 500 notes in 500 files, payload down | 36.2 KB | 0 B |
+| Idle sync, writer, same, on the wire | 86.2 KB, 18.6 s on EDGE | 6.5 KB, 3.7 s |
+| Idle sync at 100 notes, on the wire | 14.9 KB reader, 24.6 KB writer | 6.5 KB both |
+| Add one note and sync, 100 notes before, on the wire | 23.2 KB | 7.4 KB |
+| A day, writer's phone, 500 notes before (wire) | 606 KB, 2.2 min on EDGE | 152 KB, 49 s |
+| A day, reader's phone (wire) | 281 KB, 74 s on EDGE | 51 KB, 30 s |
+
+The idle sync is now flat: 6.5 KB at 100 notes and at 500, and `an_idle_sync_does_not_grow_with_history`
+holds it there. What is left of the 6.5 KB is the connection (3.7 KB of handshake)
+and four sets of headers, which is G-155. At UGX 5 per MB the writer's month
+falls from about UGX 91 to about UGX 23, and the reader's from 42 to 8. In
+shillings that is small. In time it is the difference between a sync you wait for
+and one you do not notice.
+
+Not done, and said plainly: the Rust hub client (PR 20) and the TypeScript
+`HttpStore` still list whole directories, because they use the default
+`list_after`. The reference store (`tools/blind-server.mjs`) now answers
+`?list=<prefix>&after=<name>`, so wiring them is a small change once PR 20 is
+merged. The browser engine lists in JavaScript before it runs the sync, so it
+needs its own change.
+
+## What was fixed in the first change
 
 - **G-150.** `pull` now ingests every segment that arrived before it returns a
   store error, and `sync` and restore save that progress. Ingest judges no roles
@@ -213,12 +247,9 @@ sending a photograph twice.
 None of these touch the wire formats owned by the suite id, hybrid and checkpoint
 work (PRs 19, 21 and 24).
 
-1. **Listing deltas (G-151).** Add `list_after(prefix, after)` to `BlindStore`,
-   with a default that lists and filters so every store still works. Pull asks
-   for each known author's directory after the newest name it has seen. A
-   member's author tag is computable from the roster, so no listing of the
-   whole circle is needed. No change to names or files. The HTTP stores take an
-   `after` parameter.
+1. **Listing deltas (G-151). Built, see above.** `list_after(prefix, after)` on
+   `BlindStore`, with a default that lists and filters so every store still works.
+   No change to names or files. Still to do: the hub client and the browser path.
 2. **Bigger, fewer files (G-152).** Push already writes one file per run of up to
    500 entries. Add compaction: when an author has many small files, write one
    file with the wider range, and let pull skip any file whose range a wider
