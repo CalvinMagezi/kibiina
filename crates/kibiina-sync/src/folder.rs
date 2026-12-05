@@ -206,33 +206,43 @@ pub fn pull(
     let mut report = SyncReport::default();
     let mut incoming: Vec<(String, Vec<Entry>)> = Vec::new();
     let mut listed: BTreeSet<(String, u64)> = BTreeSet::new();
-    for key in keys.values() {
-        let ctag = circle_tag(crypto.hasher, key, &circle.id());
-        for n in store.list(&format!("{ctag}/"))? {
-            let Ok(name) = SegmentName::parse(&n) else {
-                if seen.insert(n) {
-                    report.unreadable += 1;
+    // A cut link ends the fetching, never what was already fetched: every
+    // segment that arrived is ingested before the error is returned, so a
+    // catch-up that dies half way keeps its progress (G-150). Ingest judges no
+    // roles (those are judged by seq at replay, ADR-0012), so a part of the
+    // history is safe to ingest on its own.
+    let cid = circle.id();
+    let fetched: Result<(), StoreError> = (|| {
+        for key in keys.values() {
+            let ctag = circle_tag(crypto.hasher, key, &cid);
+            for n in store.list(&format!("{ctag}/"))? {
+                let Ok(name) = SegmentName::parse(&n) else {
+                    if seen.insert(n) {
+                        report.unreadable += 1;
+                    }
+                    continue;
+                };
+                listed.insert((name.author_tag.clone(), name.last_seq));
+                if seen.contains(&n) {
+                    continue;
                 }
-                continue;
-            };
-            listed.insert((name.author_tag.clone(), name.last_seq));
-            if seen.contains(&n) {
-                continue;
-            }
-            let Some(bytes) = store.get(&n)? else {
-                continue; // vanished between list and get
-            };
-            report.fetched += 1;
-            match decode_segment(&bytes, &name, key, crypto.aead, crypto.hasher) {
-                Ok(seg) if seg.circle == circle.id() => incoming.push((n, seg.entries)),
-                _ => {
-                    report.unreadable += 1;
-                    seen.insert(n);
+                let Some(bytes) = store.get(&n)? else {
+                    continue; // vanished between list and get
+                };
+                report.fetched += 1;
+                match decode_segment(&bytes, &name, key, crypto.aead, crypto.hasher) {
+                    Ok(seg) if seg.circle == cid => incoming.push((n, seg.entries)),
+                    _ => {
+                        report.unreadable += 1;
+                        seen.insert(n);
+                    }
                 }
             }
         }
-    }
+        Ok(())
+    })();
     ingest_all(circle, crypto, now_ms, incoming, seen, &mut report);
+    fetched?;
 
     // Report authors whose newest entries the store does not list.
     let authors: Vec<DeviceId> = circle.log().authors().copied().collect();
