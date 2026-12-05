@@ -68,6 +68,12 @@ pub(crate) fn io(e: std::io::Error) -> Error {
     Error::Storage(e.to_string())
 }
 
+/// A directory with at least this many segments we have dealt with is long enough
+/// that asking each author for what is new beats listing it whole.
+const DELTA_MIN_FILES: usize = 64;
+/// How often a long directory is listed whole.
+const FULL_LISTING_EVERY_MS: u64 = 86_400_000;
+
 static CLOCK: std::sync::OnceLock<fn() -> u64> = std::sync::OnceLock::new();
 
 /// Tell this library where time comes from, once. A browser build has no system
@@ -276,6 +282,9 @@ impl Profile {
     pub fn set_folder(&mut self, folder: &Path) -> Result<(), Error> {
         self.store
             .kv_set("folder", folder.to_string_lossy().as_bytes())?;
+        // A different place holds different files: look at all of it next time.
+        self.store.kv_set("last_full_listing", &[])?;
+        self.store.kv_set("pushed_through", &[])?;
         self.folder = Some(folder.to_path_buf());
         Ok(())
     }
@@ -482,6 +491,10 @@ impl Profile {
     pub fn sync_with(&mut self, store: &dyn BlindStore) -> Result<SyncReport, Error> {
         let suite = Suite::default();
         let mut report = SyncReport::default();
+        let me = self.device_id();
+        // A long directory is listed whole only now and then; in between each
+        // author's directory is asked for what comes after what we hold (G-151).
+        let delta = self.use_delta_listing()?;
         // A key change learned from one pull opens the next epoch's directory,
         // so pull again until nothing new is learned.
         for _ in 0..8 {
@@ -489,23 +502,29 @@ impl Profile {
             let mut seen: BTreeSet<String> = self.store.seen_all()?.into_iter().collect();
             let before = seen.clone();
             let c = self.circle_mut()?;
-            let r = kibiina_sync::pull(c, store, &keys, &suite.crypto(), now_ms(), &mut seen)
-                .map_err(|e| Error::Storage(e.to_string()))?;
-            report.absorb(r);
+            let crypto = suite.crypto();
+            let pulled = if delta {
+                kibiina_sync::pull_delta(c, store, &keys, &crypto, now_ms(), &mut seen, &me)
+            } else {
+                kibiina_sync::pull(c, store, &keys, &crypto, now_ms(), &mut seen)
+            };
+            // Keep what arrived even when the link broke part way (G-150): a
+            // catch-up on a poor link must move forward on every try.
             let new_seen: Vec<String> = seen.difference(&before).cloned().collect();
-            // Save the entries first. If this device stops in between, the
-            // segments are fetched again. The other way round, they would be
-            // marked as dealt with and never fetched again (G-131).
+            // Entries first, then the names. If this device stops in between, the
+            // segments are fetched again. The other way round they would be marked
+            // as dealt with and never fetched again (G-131).
             self.persist_new()?;
             self.store.seen_add(&new_seen)?;
+            report.absorb(pulled.map_err(|e| Error::Storage(e.to_string()))?);
             if !self.refresh_keys()? {
                 break;
             }
         }
         self.note_heads_seen()?;
         self.maybe_heartbeat()?;
-        let me = self.device_id();
         let keys = self.keys.clone();
+        let through = if delta { self.pushed_through()? } else { 0 };
         let c = self.need_circle()?;
         // Our own log, and the recovery member's: a device restored from the
         // words writes as the recovery member once, and must carry that entry.
@@ -517,15 +536,66 @@ impl Profile {
                 .filter(|(d, m)| m.recovery && **d != me && c.log().head_seq(d) > 0)
                 .map(|(d, _)| *d),
         );
+        let mut now_in_store = 0;
         for author in authors {
-            let pushed = kibiina_sync::push(c, &author, store, &keys, &suite.crypto(), &OsEntropy)
-                .map_err(|e| Error::Storage(e.to_string()))?;
+            let known = if author == me { through } else { 0 };
+            let pushed = kibiina_sync::push_after(
+                c,
+                &author,
+                store,
+                &keys,
+                &suite.crypto(),
+                &OsEntropy,
+                known,
+            )
+            .map_err(|e| Error::Storage(e.to_string()))?;
+            if author == me {
+                now_in_store = c.log().head_seq(&me);
+            }
+            // We wrote these: no need to fetch them back on the next pull.
+            self.store.seen_add(&pushed.uploaded)?;
             report.uploaded.extend(pushed.uploaded);
             report.store_forks.extend(pushed.store_forks);
+        }
+        self.store
+            .kv_set("pushed_through", &now_in_store.to_be_bytes())?;
+        if !delta {
+            self.store
+                .kv_set("last_full_listing", &now_ms().to_be_bytes())?;
         }
         self.publish_pointer(store)?;
         self.store.kv_set("last_sync", &now_ms().to_be_bytes())?;
         Ok(report)
+    }
+
+    /// Whether this sync may ask for names after what we hold, and not list
+    /// whole directories. Only when a directory is long enough for that to pay,
+    /// when we know how much of our own log the store holds, and when a whole
+    /// listing was done within the last day (it finds a segment the store lost,
+    /// and one that starts before what we hold). Anything that changes the store
+    /// clears the two notes this reads.
+    fn use_delta_listing(&self) -> Result<bool, Error> {
+        let be = |v: Vec<u8>| {
+            v.get(..8)
+                .and_then(|b| b.try_into().ok())
+                .map(u64::from_be_bytes)
+        };
+        let last_full = self.store.kv_get("last_full_listing")?.and_then(be);
+        let through = self.pushed_through()?;
+        let long = self.store.seen_all()?.len() >= DELTA_MIN_FILES;
+        Ok(long
+            && through > 0
+            && last_full.is_some_and(|t| now_ms().saturating_sub(t) < FULL_LISTING_EVERY_MS))
+    }
+
+    /// How much of our own log the store held after the last whole listing or
+    /// push. Zero when unknown.
+    fn pushed_through(&self) -> Result<u64, Error> {
+        Ok(self
+            .store
+            .kv_get("pushed_through")?
+            .and_then(|v| v.get(..8).and_then(|b| b.try_into().ok()))
+            .map_or(0, u64::from_be_bytes))
     }
 
     /// Write a bundle of everything this device holds, for sending by hand.
