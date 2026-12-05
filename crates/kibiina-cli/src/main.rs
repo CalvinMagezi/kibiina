@@ -275,6 +275,15 @@ fn home_dir(a: &Args) -> Result<PathBuf, String> {
         .ok_or_else(|| "no place to keep files: pass --home <folder>".to_string())
 }
 
+/// Text that another device wrote, made safe to print. A control character in a
+/// label or a record could move the cursor, rewrite earlier lines or set the
+/// terminal's title, so each one shows as a question mark (G-135).
+fn clean(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { '?' } else { c })
+        .collect()
+}
+
 fn short(d: &DeviceId) -> String {
     d.to_hex()[..8].to_string()
 }
@@ -563,9 +572,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 println!(
                     "{}  {:<12} {:<10} {:<10} last seen {}{}",
                     short(&row.device),
-                    row.label,
+                    clean(&row.label),
                     row.role,
-                    row.place,
+                    clean(&row.place),
                     when(row.last_seen_ms, r.now_ms),
                     if row.is_me { "  (this device)" } else { "" }
                 );
@@ -798,7 +807,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let code = friendly::read_code(&a.positional)?;
             friendly::expect_kind(&code, "invite")?;
             let inv = p.join(&code, a.folder.as_deref()).map_err(e)?;
-            println!("Joined the circle \"{}\".", inv.tag);
+            println!("Joined the circle \"{}\".", clean(&inv.tag));
             if p.folder().is_some() {
                 friendly::next(&["kibiina sync", "kibiina list"]);
             } else {
@@ -920,7 +929,13 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         "list" => {
             let rows = p.list().map_err(e)?;
             for r in &rows {
-                println!("{}  #{}  {}  {}", short(&r.author), r.seq, r.kind, r.text);
+                println!(
+                    "{}  #{}  {}  {}",
+                    short(&r.author),
+                    r.seq,
+                    clean(&r.kind),
+                    clean(&r.text)
+                );
             }
             if rows.is_empty() {
                 println!("No records yet.");
@@ -929,7 +944,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "members" => {
             for (d, label, role) in p.members().map_err(e)? {
-                println!("{}  {:<10} {}", short(&d), role, label);
+                println!("{}  {:<10} {}", short(&d), role, clean(&label));
             }
         }
         "export" => {
@@ -1010,5 +1025,19 @@ fn main() -> ExitCode {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clean;
+
+    #[test]
+    fn what_another_device_wrote_cannot_drive_the_terminal() {
+        let hostile = "ok\x1b[2K\x1b]0;owned\x07\r\nfake line\u{85}";
+        let shown = clean(hostile);
+        assert!(!shown.chars().any(char::is_control), "{shown:?}");
+        assert!(shown.starts_with("ok"));
+        assert_eq!(clean("Naïve café, 12 litres"), "Naïve café, 12 litres");
     }
 }
