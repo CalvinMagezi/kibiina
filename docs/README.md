@@ -11,7 +11,7 @@ Pick the line that sounds like you.
 | A coding session (human or AI) picking this up cold | `../CLAUDE.md`, `HANDOVER.md`, `NEXT.md` |
 | Reviewing the security | `THREAT_MODEL.md`, `../SECURITY.md`, `adr/0006-*`, `../spec/` |
 | Building an app on top | `CONSUMERS.md`, `IDEAS.md`, `ESTATE.md`, `../spec/README.md`, `../packages/kibiina-web` |
-| Choosing where the app page and backups live | `HOSTING.md` |
+| Choosing where the app page and backups live | `HOSTING.md`, `HUB.md` |
 | Cutting a release | `RELEASING.md` |
 
 ## What each file is
@@ -30,6 +30,7 @@ Pick the line that sounds like you.
 | `LAB-RUN-1.md` | the first morning on real devices: commands, expected output, time budgets, where results go |
 | `RELEASING.md` | how a release is made and what it does not yet promise |
 | `HOSTING.md` | where the static page and the blind store can live |
+| `HUB.md` | the hub: one command to serve a circle's sealed files to other devices, and how it stays safe on a poor road |
 | `LINK-BUDGET.md` | what a sync costs in bytes, time and shillings on weak and costly links, measured |
 | `THREAT_MODEL.md` | what Kibiina does and does not protect |
 | `GAPS.md` | everything surprising we found, numbered, with its status |
