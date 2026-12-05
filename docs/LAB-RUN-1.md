@@ -173,6 +173,9 @@ On Termux, `termux-clipboard-get` and `-set` need the Termux:API app (from
 F-Droid) and `pkg install termux-api`. Without them the scripts ask you to
 paste the code, which also works.
 
+`docs/ADD_A_DEVICE.md` is the plain-words version of the request, invite and
+join steps. If a step here is hard to follow, say which one in the notes.
+
 ### 6. Record the results
 
 Quick and from anywhere: open a new "Device report" issue on the repository
@@ -254,7 +257,8 @@ known failures. This page adds only what the run needs.
 
 ## When something fails
 
-- Do not fix it on the spot, except to carry on. Copy the output.
+- Do not fix it on the spot, except to carry on. Copy the output. Run `kibiina doctor`
+  and paste what it says: it checks the device and says what is wrong.
 - Put it in a Device report issue, or in `docs/GAPS.md` as the next gap
   number, with the step, the device and the build sha256.
 - A wrong or missing number is a result. An undetected wrong answer (the

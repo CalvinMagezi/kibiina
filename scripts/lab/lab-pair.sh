@@ -145,6 +145,7 @@ case "$step" in
     code="$(tail -n 1 "$lab/request.out")"
     case "$code" in kib1-*) ;; *) note "request to join" FAIL "$((e - s))" "no code made"; cat "$lab/request.out" >&2; exit 1 ;; esac
     note "request to join" ok "$((e - s))" "code is ${#code} characters"
+    sed -n '1p' "$lab/request.out"
     printf '%s\n' "$code"
     if printf '%s' "$code" | clip_set 2>/dev/null; then echo "(copied. Send it to the keeper.)"; else echo "(copy the line above and send it to the keeper.)"; fi
     savecode "$code" request
