@@ -19,6 +19,9 @@ use kibiina_core::membership::{
 };
 use kibiina_core::role::Role;
 use kibiina_crypto::{Ed25519Signer, Suite};
+use kibiina_net::HubUrl;
+use kibiina_net::auth::Covered;
+use kibiina_net::http::{HeadError, MAX_HEAD, MAX_HEADERS, Timed, read_body, read_head};
 use kibiina_node::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, open_blob, seal_blob};
 use kibiina_node::bundle::{decode_bundle, encode_bundle};
 use kibiina_node::checkpoint::{Checkpoint, verify};
@@ -56,6 +59,8 @@ pub const TARGETS: &[Target] = &[
     ("store_name", store_name),
     ("base32", base32),
     ("words", words_phrase),
+    ("hub_url", hub_url),
+    ("hub_head", hub_head),
     ("ingest", ingest),
 ];
 
@@ -450,6 +455,97 @@ const DEVICES: usize = 4;
 /// The fixture's devices write with real signatures, so entries get past every
 /// check and meet the membership rules with whatever payloads the bytes carry.
 /// After each run the replica is rebuilt in another order and must agree.
+/// A hub address as a person pastes it. Whatever it accepts must print back
+/// to an address that reads as the same hub, and the printed form without a
+/// token must never carry one (it is the form kept in files and logs).
+pub fn hub_url(data: &[u8]) {
+    let line = text(data);
+    let Ok(u) = HubUrl::parse(&line) else { return };
+    let bare = HubUrl::parse(&u.without_token()).expect("a printed address reads back");
+    assert_eq!(
+        (&bare.host, bare.port, &bare.token),
+        (&u.host, u.port, &None)
+    );
+    assert!(!u.without_token().contains('@'));
+    if let Some(t) = &u.token {
+        let full =
+            HubUrl::parse(&u.with_token(t)).expect("a printed address with token reads back");
+        assert_eq!(full, u);
+    }
+}
+
+/// A byte source that never waits, so the head reader can be fed bytes.
+struct Mem(std::io::Cursor<Vec<u8>>);
+
+impl std::io::Read for Mem {
+    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+        self.0.read(b)
+    }
+}
+
+impl std::io::BufRead for Mem {
+    fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+        self.0.fill_buf()
+    }
+    fn consume(&mut self, n: usize) {
+        self.0.consume(n)
+    }
+}
+
+impl Timed for Mem {
+    fn set_read_limit(&self, _: std::time::Duration) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// What a hub reads first from a stranger: a request head, then a body of the
+/// length the head claims. The head stays inside its bounds, the covered
+/// numbers read without a panic, and a body that arrives is the length asked.
+pub fn hub_head(data: &[u8]) {
+    use std::time::Duration;
+    let mut r = Mem(std::io::Cursor::new(data.to_vec()));
+    let head = match read_head(&mut r, Duration::from_secs(1)) {
+        Ok(h) => h,
+        Err(HeadError::Closed | HeadError::Bad(_) | HeadError::TimedOut | HeadError::Io(_)) => {
+            return;
+        }
+    };
+    assert!(head.headers.len() <= MAX_HEADERS);
+    let size: usize = head.first.len()
+        + head
+            .headers
+            .iter()
+            .map(|(k, v)| k.len() + v.len())
+            .sum::<usize>();
+    assert!(size <= MAX_HEAD, "a head over the bound was accepted");
+    assert!(
+        head.headers
+            .iter()
+            .all(|(k, _)| k.bytes().all(|b| !b.is_ascii_uppercase()))
+    );
+    let _ = Covered::from_head(&head);
+    let Ok(Some(len)) = head.content_length() else {
+        return;
+    };
+    let want = len.min(1 << 20);
+    let mut got = 0u64;
+    let done = read_body(
+        &mut r,
+        want,
+        Duration::from_secs(1),
+        Duration::from_secs(1),
+        |c| {
+            got += c.len() as u64;
+            Ok(())
+        },
+    );
+    if done.is_ok() {
+        assert_eq!(got, want);
+    } else {
+        assert!(got < want);
+    }
+}
+
 pub fn ingest(data: &[u8]) {
     let suite = Suite::default();
     let crypto = suite.crypto();

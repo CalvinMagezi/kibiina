@@ -31,10 +31,11 @@ leave its folder, or two replicas of the same entries that disagree.
 | `keep_record`, `keep_path` | the record a kept file leaves in the log, and the paths a folder may be written to |
 | `store_name` | names a blind store accepts |
 | `base32`, `words` | the code alphabet and the eight recovery words |
+| `hub_url`, `hub_head` | a pasted hub address, and the head and body a hub reads first from a stranger (PR 20) |
 | `ingest` | signed but hostile entries applied to a replica in any order, then the same entries rebuilt in another order. Both must judge every entry alike |
 
-Not covered yet, because the code is not on `main`: the hub request reader
-(PR 20 and 38), the snapshot note loader (PR 27). Each is a few lines to add:
+Not covered yet, because the code is not on `main`: the secure road of the hub
+(PR 38) and the snapshot note loader (PR 27). Each is a few lines to add:
 write a function in `targets.rs`, add it to `TARGETS`, add a file in
 `crates/kibiina-fuzz/fuzz/fuzz_targets/`, and a seed. The browser build's
 boundary is covered separately (see the end).
@@ -103,6 +104,7 @@ Found in the first session of running it (gap numbers in `docs/GAPS.md`):
 - G-171, strictness: a segment name was read with capitals or a plus sign, so one segment had several names.
 - G-172, panic and overflow: a checkpoint proof with numbers near 2^64 panicked a debug build and wrapped in a release build.
 - G-173, slow input: every control entry rebuilt the whole membership state. 4,000 entries from throwaway keys cost 5.5 s, and 0.28 s as a batch.
+- G-174, amplification: a refused entry from a throwaway key left an empty chain, so the list of known authors (and store listings per author) grew without bound.
 
 Two crashes the fuzzer reported were mistakes in the harness (a name segment
 `0..1` is legal), not in the product. Every other target ran without a crash

@@ -275,6 +275,24 @@ pub fn samples() -> Vec<Sample> {
         ..cp.clone()
     };
     let h = &suite.hasher;
+    out.push(s(
+        "hub_url",
+        "token",
+        b"http://abc123@192.168.1.5:8787/".to_vec(),
+    ));
+    out.push(s("hub_url", "v6", b"http://[fd00::1]:8787".to_vec()));
+    out.push(s("hub_url", "name", b"http://hub.example".to_vec()));
+    out.push(s(
+        "hub_head",
+        "put",
+        b"PUT /segments/abc HTTP/1.1\r\nHost: hub.example\r\nContent-Length: 5\r\nX-Kibiina-Sha256: 00\r\n\r\nhello"
+            .to_vec(),
+    ));
+    out.push(s(
+        "hub_head",
+        "get",
+        b"GET /list?after=0 HTTP/1.1\r\nHost: hub.example\r\n\r\n".to_vec(),
+    ));
     out.push(s("request_text", "code", req.to_code(h).into_bytes()));
     out.push(s("invite_text", "code", inv.to_code(h).into_bytes()));
     out.push(s("checkpoint_text", "code", cp.to_code().into_bytes()));

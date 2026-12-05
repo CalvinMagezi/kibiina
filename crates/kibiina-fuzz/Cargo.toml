@@ -12,6 +12,7 @@ publish = false
 kibiina-backup = { path = "../kibiina-backup" }
 kibiina-core = { path = "../kibiina-core" }
 kibiina-crypto = { path = "../kibiina-crypto" }
+kibiina-net = { path = "../kibiina-net" }
 kibiina-node = { path = "../kibiina-node", features = ["fuzzing"] }
 kibiina-sync = { path = "../kibiina-sync", features = ["fuzzing"] }
 kibiina-testkit = { path = "../kibiina-testkit" }

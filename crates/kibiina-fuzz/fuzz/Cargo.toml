@@ -190,3 +190,15 @@ path = "fuzz_targets/ingest.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "hub_url"
+path = "fuzz_targets/hub_url.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "hub_head"
+path = "fuzz_targets/hub_head.rs"
+test = false
+doc = false

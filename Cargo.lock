@@ -695,6 +695,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kibiina-fuzz"
+version = "0.0.0"
+dependencies = [
+ "kibiina-backup",
+ "kibiina-core",
+ "kibiina-crypto",
+ "kibiina-net",
+ "kibiina-node",
+ "kibiina-sync",
+ "kibiina-testkit",
+ "proptest",
+]
+
+[[package]]
 name = "kibiina-net"
 version = "0.0.0"
 dependencies = [
@@ -702,19 +716,6 @@ dependencies = [
  "kibiina-crypto",
  "kibiina-node",
  "kibiina-sync",
-]
-
-[[package]]
-name = "kibiina-fuzz"
-version = "0.0.0"
-dependencies = [
- "kibiina-backup",
- "kibiina-core",
- "kibiina-crypto",
- "kibiina-node",
- "kibiina-sync",
- "kibiina-testkit",
- "proptest",
 ]
 
 [[package]]
