@@ -410,10 +410,16 @@ fn fetch_names(
                 covered.push((name.first_seq, name.last_seq));
                 incoming.push((n, seg.entries));
             }
-            _ => {
+            // It opened under our key but names another circle: that never changes.
+            Ok(_) => {
                 report.unreadable += 1;
                 seen.insert(n);
             }
+            // It did not open: cut short by a sync tool, damaged on the way, or
+            // swapped by a store. Not remembered as dealt with, or that author's log
+            // stops here for good (G-130). Asked again next time. It covers nothing,
+            // so the narrow segments inside it are still read.
+            Err(_) => report.unreadable += 1,
         }
     }
     Ok(())

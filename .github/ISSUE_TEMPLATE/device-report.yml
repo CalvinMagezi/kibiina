@@ -17,14 +17,15 @@ body:
         - Release file (curl and install.sh)
         - Release file carried by hand (install.sh --file)
         - Built from source
+        - Termux on Android (release file or source)
         - Browser only (no command)
     validations:
       required: true
   - type: textarea
     id: output
     attributes:
-      label: The device check block
-      description: Paste everything between "paste into the lab results log" and "end". If it stopped early, paste what it printed and the output of `uname -a`.
+      label: The device check block, or the whole lab-run results file
+      description: Paste everything between "paste into the lab results log" and "end", or the whole file that `scripts/lab/lab-run.sh` wrote (docs/LAB-RUN-1.md). If it stopped early, paste what it printed and the output of `uname -srm` (not `uname -a`, which holds the computer name).
       render: text
     validations:
       required: true
@@ -33,3 +34,9 @@ body:
     attributes:
       label: Anything odd
       description: Pauses, warnings, a step that was hard to follow, how long a build took.
+  - type: textarea
+    id: crossdevice
+    attributes:
+      label: The cross-device steps (optional)
+      description: Paste the file that `sh scripts/lab/lab-pair.sh report` printed, if you ran the three-device part.
+      render: text
