@@ -22,7 +22,7 @@ grows? If an item does neither this quarter, it waits.
 - [ ] **Lab 0** (`docs/LAB.md`). Argon2 cost on the oldest phone (G-036), replay time on a cheap phone (G-027, G-037), uptime of the home laptop (Q19).
 - [ ] **S53, the cold start.** Someone who was not at setup restores from the paper card. Also watch for G-049 (a restore waiting on a dead turn) and G-033 (typing eight words once a month).
 - [ ] **S49 to S52 with real people**, the lost-device and lost-words drills, run by someone who did not build them.
-- [ ] **The dogfood week** on devices we already own. Start with `sh scripts/lab/dogfood-smoke.sh` on each device. `kibiina keep`, `fetch` and `sync --every` exist for it (BRIEF-04, G-057, G-058).
+- [ ] **The dogfood week** on devices we already own. Start with `sh scripts/lab/dogfood-smoke.sh` on each device. `kibiina keep`, `fetch`, `sync --every` and now `kibiina hub` exist for it (BRIEF-04, G-057, G-058, `docs/HUB.md`).
 - [ ] **Set the `PERSONAL_DENYLIST` Actions secret** (one pattern per line). CI fails until it is set.
 - [ ] **Add `PERSONAL_DENYLIST` to the cloud session environment**, if you accept the names living there, so cloud hooks catch names before a push.
 
@@ -38,11 +38,12 @@ grows? If an item does neither this quarter, it waits.
 
 In order of value to the farm:
 
+- [x] **A hub in one command and an HTTP store client** (G-058, ADR-0021, `docs/HUB.md`). `kibiina hub`, `kibiina link`, and `sync`, `fetch`, `restore` use it. Done in a cloud session, on loopback only. Still to do by a person: run it on a phone and the old laptop for 14 days (G-081, L1-1).
 - [ ] **The chosen store's adapter** once Q3 is answered (BRIEF-03). Do the capability check at start (G-012).
 - [x] **Browser tests in CI** (G-042). Done: the job is a required check.
 - [x] **`cargo audit` and `cargo deny` in CI** (G-020, S57).
 - [x] **Install road**: `scripts/package.sh`, `scripts/install.sh`, `scripts/device-smoke.sh`, a release workflow that makes a draft release from a tag, and a `packaging` job in CI (`docs/INSTALL.md`, `docs/RELEASING.md`).
-- [ ] **Sign releases** (G-067, Q32) and **release the browser bundle** (G-069). Needs the maintainers to choose where the release key lives.
+- [ ] **Sign releases** (G-067, Q32, ADR-0025). Built: the installer checks `SHA256SUMS.sig` and `scripts/sign-sums.sh` signs. Waiting on the maintainer: say yes to ADR-0025, make the key (`docs/RELEASING.md`, "The release key") and commit `release/allowed_signers`. Then **release the browser bundle** (G-069).
 - [ ] **Open time** (G-027, G-037). Opening replays every entry: about 17 s per 20,000 on a cheap phone. A trusted snapshot of state, checked by a checkpoint, would cut it. Do this before a farm has a year of history.
 - [ ] **Health for devices that only read** (G-031) and **unsent photos as a health risk** (G-044). Both make "your data is safe" more honest.
 - [ ] **Admin-set picture budget** (G-045) and **delete a photo** (G-047).

@@ -648,6 +648,8 @@ version = "0.0.0"
 dependencies = [
  "kibiina-backup",
  "kibiina-core",
+ "kibiina-crypto",
+ "kibiina-net",
  "kibiina-node",
  "kibiina-sync",
 ]
@@ -667,6 +669,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.2.17",
  "hkdf",
+ "hmac",
  "kibiina-backup",
  "kibiina-core",
  "kibiina-crypto",
@@ -676,6 +679,17 @@ dependencies = [
  "ml-dsa",
  "rand_core 0.6.4",
  "sha2",
+ "subtle",
+]
+
+[[package]]
+name = "kibiina-net"
+version = "0.0.0"
+dependencies = [
+ "kibiina-core",
+ "kibiina-crypto",
+ "kibiina-node",
+ "kibiina-sync",
 ]
 
 [[package]]

@@ -13,35 +13,63 @@
 #
 # Options:
 #   --file FILE     install from this tarball, with no network
-#   --sha256 HEX    the checksum you were given by the person who made the file
+#   --sums FILE     with --file: the signed SHA256SUMS that came with it
+#   --sig FILE      with --file: SHA256SUMS.sig, the maintainer's signature on it
+#   --sha256 HEX    instead of a signature: the checksum the maintainer sent you
+#   --key-fingerprint SHA256:...   refuse unless the release key has this fingerprint
+#   --allowed-signers FILE   use this key file instead of the one inside this script
+#   --unsigned-ok   install without checking a signature (not recommended)
 #   --dir DIR       where to put it (default: ~/.local/bin, or $PREFIX/bin in Termux)
 #   --version V     install this version instead of the one this script belongs to
 #   -h, --help      this text
 #
-# Environment: KIBIINA_REPO (<owner>/<repo>), KIBIINA_VERSION, KIBIINA_INSTALL_DIR.
+# Environment: KIBIINA_REPO (<owner>/<repo>), KIBIINA_VERSION, KIBIINA_INSTALL_DIR,
+# KIBIINA_KEY_FINGERPRINT, KIBIINA_BASE_URL (where the release files are, for tests
+# and mirrors).
 #
-# Honest limits: the checksum fetched from the same release catches a broken or
-# half-finished download. It does not stop someone who controls the release.
-# For that, get the checksum from the maintainer by another road (--sha256), or
-# build from source (docs/INSTALL.md).
+# What is checked: the release's SHA256SUMS must carry the maintainer's signature
+# (an Ed25519 key kept offline, checked with ssh-keygen, which Macs, Linux and
+# Termux's openssh package already have), and the tarball must match its line in
+# SHA256SUMS. A person who only controls the release page cannot forge that.
+# Honest limit: the key inside this script came with this script. If you got the
+# script from the same page as the files, compare the fingerprint it prints with
+# the one the maintainer gave you another way (docs/RELEASING.md), or pass it with
+# --key-fingerprint. docs/adr/0025-signed-releases.md has the reasoning.
 set -eu
 
-# These two words are filled in by the release workflow. In a clone they stay as they are.
+# These words are filled in by the release workflow (sed replaces every copy of each marker, so
+# the checks below spell the marker in two pieces, or the filled-in script would refuse itself).
+# In a clone they stay as they are.
 REPO="${KIBIINA_REPO:-__KIBIINA_REPO__}"
 VERSION="${KIBIINA_VERSION:-__KIBIINA_VERSION__}"
+# The release key, one line in the allowed_signers format ("kibiina-release namespaces=... ssh-ed25519 AAAA...").
+# The release workflow copies it from release/allowed_signers at the tagged commit.
+RELEASE_KEY='__KIBIINA_RELEASE_KEY__'
+SIG_NAMESPACE="kibiina-release"
+SIG_IDENTITY="kibiina-release"
 
 file=""
+sums_file=""
+sig_file=""
+signers_file=""
+unsigned_ok=0
 want_sha=""
+want_fp="${KIBIINA_KEY_FINGERPRINT:-}"
 dir="${KIBIINA_INSTALL_DIR:-}"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//'; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --file) [ $# -ge 2 ] || die "--file needs a file"; file="$2"; shift 2 ;;
+    --sums) [ $# -ge 2 ] || die "--sums needs a file"; sums_file="$2"; shift 2 ;;
+    --sig) [ $# -ge 2 ] || die "--sig needs a file"; sig_file="$2"; shift 2 ;;
+    --allowed-signers) [ $# -ge 2 ] || die "--allowed-signers needs a file"; signers_file="$2"; shift 2 ;;
+    --key-fingerprint) [ $# -ge 2 ] || die "--key-fingerprint needs a value"; want_fp="$2"; shift 2 ;;
+    --unsigned-ok) unsigned_ok=1; shift ;;
     --sha256) [ $# -ge 2 ] || die "--sha256 needs a checksum"; want_sha="$2"; shift 2 ;;
     --dir) [ $# -ge 2 ] || die "--dir needs a folder"; dir="$2"; shift 2 ;;
     --version) [ $# -ge 2 ] || die "--version needs a number"; VERSION="$2"; shift 2 ;;
@@ -108,22 +136,83 @@ fetch() { # fetch URL DEST
   fi
 }
 
+# ---- the signature --------------------------------------------------------------------------
+# Sets $signers (a file in the allowed_signers format) and prints the key's fingerprint.
+prepare_signers() {
+  command -v ssh-keygen >/dev/null 2>&1 || die "need ssh-keygen to check the signature (Termux: pkg install openssh; Debian: apt install openssh-client). Or use --sha256 with a checksum the maintainer sent you, or --unsigned-ok."
+  if [ -n "$signers_file" ]; then
+    [ -f "$signers_file" ] || die "no such file: $signers_file"
+    signers="$signers_file"
+  else
+    case "$RELEASE_KEY" in
+      "__KIBIINA""_RELEASE_KEY__" | "") die "this copy of install.sh has no release key inside it (it is a clone, not a release). Use the install.sh attached to a release, or --allowed-signers FILE, or --sha256, or --unsigned-ok." ;;
+    esac
+    printf '%s\n' "$RELEASE_KEY" > "$work/allowed_signers"
+    signers="$work/allowed_signers"
+  fi
+  # The key is the two words that start with ssh- (type and base64), whatever options come before.
+  awk '{ for (i = 1; i < NF; i++) if ($i ~ /^(sk-)?ssh-/) { print $i, $(i + 1); exit } }' "$signers" > "$work/key.pub"
+  [ -s "$work/key.pub" ] || die "the key file holds no ssh public key"
+  fp="$(ssh-keygen -l -f "$work/key.pub" 2>/dev/null | awk '{ print $2 }')"
+  [ -n "$fp" ] || die "could not read the release key"
+  say "Release key: $fp"
+  if [ -n "$want_fp" ] && [ "$fp" != "$want_fp" ]; then
+    die "the release key is $fp but you asked for $want_fp. Do not use this file."
+  fi
+  if [ -z "$want_fp" ]; then
+    say "  Compare that with the fingerprint the maintainer gave you (docs/RELEASING.md), or pass --key-fingerprint."
+  fi
+}
+
+# verify_sums SUMS SIG: stops unless the signature on SUMS is the release key's.
+verify_sums() {
+  prepare_signers
+  if ! ssh-keygen -Y verify -f "$signers" -I "$SIG_IDENTITY" -n "$SIG_NAMESPACE" -s "$2" < "$1" > "$work/sig.out" 2> "$work/sig.err"; then
+    die "the signature on SHA256SUMS is not valid, so nothing in it can be trusted. Do not use these files. ($(head -n 1 "$work/sig.err"))"
+  fi
+  say "Signature on SHA256SUMS is good."
+}
+
+# sum_for SUMS NAME: the checksum SUMS lists for NAME, and only if it lists it exactly once.
+sum_for() {
+  found="$(awk -v n="$2" '$2 == n { print $1 }' "$1")"
+  [ -n "$found" ] || die "$2 is not in the signed SHA256SUMS. Do not use it."
+  [ "$(printf '%s\n' "$found" | wc -l | tr -d ' ')" = 1 ] || die "$2 is listed more than once in SHA256SUMS"
+  printf '%s\n' "$found"
+}
+
 if [ -n "$file" ]; then
   [ -f "$file" ] || die "no such file: $file"
   tarball="$file"
+  if [ -n "$sums_file" ] || [ -n "$sig_file" ]; then
+    if ! [ -f "$sums_file" ] || ! [ -f "$sig_file" ]; then die "--sums and --sig must both name a file"; fi
+    verify_sums "$sums_file" "$sig_file"
+    want_sha="$(sum_for "$sums_file" "$(basename "$file")")"
+  elif [ -z "$want_sha" ] && [ "$unsigned_ok" != 1 ]; then
+    die "nothing to check $file against. Give --sums and --sig (from the release), or --sha256 with a checksum the maintainer sent you, or --unsigned-ok to install it unchecked."
+  fi
 else
   case "$REPO" in
-    __KIBIINA_REPO__ | "") die "this copy does not know where releases live. Set KIBIINA_REPO=<owner>/<repo>, or use the install.sh attached to a release, or use --file." ;;
+    "__KIBIINA""_REPO__" | "") die "this copy does not know where releases live. Set KIBIINA_REPO=<owner>/<repo>, or use the install.sh attached to a release, or use --file." ;;
   esac
   case "$VERSION" in
-    __KIBIINA_VERSION__ | "") die "this copy does not know which version to fetch. Set KIBIINA_VERSION=<number>, or use the install.sh attached to a release." ;;
+    "__KIBIINA""_VERSION__" | "") die "this copy does not know which version to fetch. Set KIBIINA_VERSION=<number>, or use the install.sh attached to a release." ;;
   esac
   name="kibiina-$VERSION-$target.tar.gz"
-  base="https://github.com/$REPO/releases/download/v$VERSION"
+  base="${KIBIINA_BASE_URL:-https://github.com/$REPO/releases/download/v$VERSION}"
+  if [ -z "$want_sha" ] && [ "$unsigned_ok" != 1 ]; then
+    # Signed road: the sums and their signature first, so a bad release stops before the big download.
+    say "Fetching the signed checksums"
+    fetch "$base/SHA256SUMS" "$work/SHA256SUMS" || die "could not download $base/SHA256SUMS"
+    fetch "$base/SHA256SUMS.sig" "$work/SHA256SUMS.sig" || die "this release has no SHA256SUMS.sig, so it is not signed. Do not use it. (If you got a checksum from the maintainer, use --sha256.)"
+    verify_sums "$work/SHA256SUMS" "$work/SHA256SUMS.sig"
+    want_sha="$(sum_for "$work/SHA256SUMS" "$name")"
+  fi
   say "Downloading $name"
   fetch "$base/$name" "$work/$name" || die "could not download $base/$name"
   tarball="$work/$name"
   if [ -z "$want_sha" ]; then
+    # Only with --unsigned-ok: the checksum from the same page catches a broken download, nothing more.
     fetch "$base/$name.sha256" "$work/$name.sha256" || die "could not download the checksum file"
     want_sha="$(cut -d ' ' -f 1 "$work/$name.sha256")"
   fi
@@ -135,7 +224,7 @@ if [ -n "$want_sha" ]; then
   [ "$got" = "$want" ] || die "the file does not match its checksum. Do not use it. Expected $want, got $got."
   say "Checksum matches."
 else
-  say "No checksum was given for this file, so it was not checked (use --sha256)."
+  say "WARNING: this file was not checked against any signature or checksum (--unsigned-ok)."
 fi
 
 tar -xzf "$tarball" -C "$work"

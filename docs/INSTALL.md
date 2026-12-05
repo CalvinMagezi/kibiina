@@ -58,15 +58,27 @@ curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh
 ```
 
 Replace `<owner>/<repo>` with this repository. It puts `kibiina` and
-`kibiina-device-check` in `~/.local/bin` (in Termux, in `$PREFIX/bin`). No root. It
-checks the download against the checksum published beside it, and stops if they
-differ.
+`kibiina-device-check` in `~/.local/bin` (in Termux, in `$PREFIX/bin`). No root.
 
-What that check does and does not do: it catches a broken or cut-off
-download. It does not protect you from someone who controls the release page.
-Until releases are signed with a key we keep offline (`docs/RELEASING.md`), get
-the checksum from the maintainer by another road, for example in a message, and
-pass it in:
+It downloads `SHA256SUMS` and `SHA256SUMS.sig`, checks the maintainer's signature
+with `ssh-keygen` (on a Mac and most Linux it is already there; in Termux run
+`pkg install openssh` first), then checks the download against the signed
+checksum, and stops if anything differs. A release with no signature is refused.
+
+**Do this once, it is the part that matters.** The installer prints the release key's
+fingerprint (`Release key: SHA256:...`). Compare it with the one the maintainer gave
+you in a message or in person, not with anything on the release page. To make the
+installer do the comparing for you:
+
+```sh
+curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh \
+  | sh -s -- --key-fingerprint SHA256:<the fingerprint the maintainer gave you>
+```
+
+Why: the key inside `install.sh` came with `install.sh`. Someone who could swap the
+files on the release page could swap the key too, and only your comparison would
+catch it (ADR-0025). If you hold a checksum the maintainer sent you instead, that
+works as well and needs no `ssh-keygen`:
 
 ```sh
 sh install.sh --sha256 <the checksum the maintainer sent you>
@@ -80,12 +92,17 @@ and `install.sh`). Carry both to the device by USB disk, Bluetooth or a chat
 document (check first that the road keeps the bytes: `docs/LAB.md`, L0-6). Then:
 
 ```sh
-sh install.sh --file kibiina-<version>-<target>.tar.gz --sha256 <checksum>
+sh install.sh --file kibiina-<version>-<target>.tar.gz \
+  --sums SHA256SUMS --sig SHA256SUMS.sig --key-fingerprint SHA256:<fingerprint>
 ```
 
+`SHA256SUMS` and `SHA256SUMS.sig` are two tiny files (about 1 KB together): carry
+them with the tarball. Or, with only the tarball, pass `--sha256 <checksum>` that
+the maintainer sent you.
+
 The `<target>` is `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,
-`aarch64-apple-darwin` or `x86_64-apple-darwin`. The checksum is in the
-`.sha256` file beside the tarball, or sent by the maintainer.
+`aarch64-apple-darwin` or `x86_64-apple-darwin`. A checksum from the
+`.sha256` file beside the tarball is only as trustworthy as the page it came from.
 
 You can also make the file yourself on a machine with the build tools, and
 carry it to the others:
