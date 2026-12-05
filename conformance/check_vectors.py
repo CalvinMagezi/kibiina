@@ -59,7 +59,8 @@ def uint(v): return head(0, v)
 def bstr(b): return head(2, len(b)) + b
 FORMAT_VERSION = 1   # 0 had no suite ids (ADR-0019) and is not read
 SUITE_X25519 = 1
-sw = lambda key: bytes([SUITE_X25519]) + key   # an agreement key on the wire
+SUITE_HYBRID = 2
+PUBLIC_LEN = {SUITE_X25519: 33, SUITE_HYBRID: 1217}   # an agreement key on the wire, suite byte included
 
 
 def tstr(t): u = t.encode(); return head(3, len(u)) + u
@@ -267,10 +268,10 @@ def encode_control(x):
     by_dev = lambda lst: head(4, len(lst)) + b"".join(
         head(4, 2) + bstr(h(i["device_hex"])) + bstr(h(i["sealed_hex"])) for i in lst)
     if k == "circle.create":
-        return (head(4, 5) + tstr(x["tag"]) + bstr(sw(h(x["creator_agreement_hex"]))) + bstr(h(x["recovery_hex"]))
-                + bstr(sw(h(x["recovery_agreement_hex"]))) + by_dev(x["sealed_keys"]))
+        return (head(4, 5) + tstr(x["tag"]) + bstr(h(x["creator_agreement_hex"])) + bstr(h(x["recovery_hex"]))
+                + bstr(h(x["recovery_agreement_hex"])) + by_dev(x["sealed_keys"]))
     if k == "member.add":
-        return (head(4, 6) + bstr(h(x["device_hex"])) + bstr(sw(h(x["agreement_hex"]))) + uint(ROLE[x["role"]])
+        return (head(4, 6) + bstr(h(x["device_hex"])) + bstr(h(x["agreement_hex"])) + uint(ROLE[x["role"]])
                 + tstr(x["label"]) + kinds(x["allowed_kinds"]) + head(4, len(x["sealed_keys"]))
                 + b"".join(head(4, 2) + uint(i["epoch"]) + bstr(h(i["sealed_hex"])) for i in x["sealed_keys"]))
     if k == "member.remove":
@@ -285,7 +286,7 @@ def encode_control(x):
     if k == "store.config":
         return head(4, 1) + bstr(h(x["sealed_hex"]))
     if k == "recovery.replace":
-        return head(4, 3) + bstr(h(x["device_hex"])) + bstr(sw(h(x["agreement_hex"]))) + uint(x["pin"])
+        return head(4, 3) + bstr(h(x["device_hex"])) + bstr(h(x["agreement_hex"])) + uint(x["pin"])
     raise AssertionError(k)
 
 
@@ -378,11 +379,16 @@ def run(v):
         assert seed.hex() == x["signing_seed_hex"] and agree.hex() == x["agreement_secret_hex"]
         sk = Ed25519PrivateKey.from_private_bytes(seed)
         assert sk.public_key().public_bytes_raw().hex() == x["device_id_hex"]
-        # The agreement public key is X25519 of the secret.
+        # The agreement public key is X-Wing (suite 2): the ML-KEM-768 key, then X25519.
+        # This reader has no ML-KEM, so it checks the X25519 half, the suite byte, the
+        # length and the tag. The ML-KEM half is checked by V027 (the draft's vectors).
         from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
-        pub = X25519PrivateKey.from_private_bytes(agree).public_key().public_bytes_raw()
-        assert pub.hex() == x["agreement_public_hex"]
+        pub = bytes.fromhex(x["agreement_public_hex"])
+        assert pub[0] == SUITE_HYBRID and len(pub) == PUBLIC_LEN[SUITE_HYBRID]
+        sk_x = hashlib.shake_256(agree).digest(96)[64:]
+        assert X25519PrivateKey.from_private_bytes(sk_x).public_key().public_bytes_raw() == pub[-32:]
         assert H("circle/v0/recovery-locate", pub)[:16].hex() == x["recovery_tag"]
+        return "partly checked: derivation, X25519 half and tag; the ML-KEM half is Rust only"
     elif vid == "V021":
         got = [encode_control(p).hex() for p in i["payloads"]]
         assert got == x["payload_hex"]
@@ -392,22 +398,42 @@ def run(v):
             assert r.head() == (4, 3)
             r.bstr(32)
             try:
-                wire = r.bstr(33)
-                if wire[0] != SUITE_X25519:
+                wire = r.bstr(maxlen=PUBLIC_LEN[SUITE_HYBRID])
+                if not wire:
+                    raise Reject("BadEncoding", 1)
+                if wire[0] not in PUBLIC_LEN:
                     raise Reject("UnknownSuite", 1)
+                if len(wire) != PUBLIC_LEN[wire[0]]:
+                    raise Reject("BadEncoding", 1)
                 r.uint()
                 got = "accepted"
             except Reject as rej:
                 got = rej.name
             assert got == verdict, (case["why"], got)
     elif vid == "V026":
-        # The box itself is X25519 plus XSalsa20-Poly1305, which this reader
-        # cannot open. It checks the suite byte and the length only.
-        sealed = bytes.fromhex(i["sealed_hex"])
-        assert sealed[0] == x["suite_byte"] == SUITE_X25519
-        assert len(sealed) == x["sealed_len"] == 1 + 32 + 16 + len(bytes.fromhex(x["plaintext_hex"]))
-        assert bytes.fromhex(i["sealed_unknown_suite_hex"])[0] != SUITE_X25519
-        return "partly checked: suite byte and length; opening is Rust only"
+        # The boxes are X25519 + XSalsa20-Poly1305 and X-Wing + XChaCha20-Poly1305,
+        # which this reader cannot open. It checks the suite byte and the length.
+        n = len(bytes.fromhex(x["plaintext_hex"]))
+        want = {SUITE_X25519: 1 + 32 + 16 + n, SUITE_HYBRID: 1 + 1088 + 32 + 24 + n + 16}
+        for box, ex in zip(i["boxes"], x["boxes"]):
+            sealed = bytes.fromhex(box["sealed_hex"])
+            assert sealed[0] == box["suite"] == ex["suite"]
+            assert len(sealed) == ex["sealed_len"] == want[box["suite"]]
+            assert len(bytes.fromhex(box["agreement_public_hex"])) == PUBLIC_LEN[box["suite"]]
+            assert bytes.fromhex(box["sealed_unknown_suite_hex"])[0] not in PUBLIC_LEN
+        return "partly checked: suite byte and lengths; opening is Rust only"
+    elif vid == "V027":
+        # The draft's own vectors. Checks what the standard library and X25519 allow:
+        # the SHAKE256 expansion's X25519 half, the ephemeral X25519 half of the ciphertext, sizes.
+        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        pk = lambda b: X25519PrivateKey.from_private_bytes(b).public_key().public_bytes_raw()
+        for inp, ex in zip(i["cases"], x["cases"]):
+            seed, eseed = bytes.fromhex(inp["seed_hex"]), bytes.fromhex(inp["eseed_hex"])
+            public, ct = bytes.fromhex(ex["public_key_hex"]), bytes.fromhex(ex["ciphertext_hex"])
+            assert len(public) == 1216 and len(ct) == 1120 and len(bytes.fromhex(ex["shared_secret_hex"])) == 32
+            assert pk(hashlib.shake_256(seed).digest(96)[64:]) == public[-32:]
+            assert pk(eseed[32:64]) == ct[-32:]
+        return "partly checked: X25519 halves and sizes; ML-KEM and the combiner are Rust only"
     elif vid == "V022":
         assert H("circle/v0/circle-id", bytes.fromhex(i["genesis_id_hex"])).hex() == x["circle_id_hex"]
     elif vid == "V023":
