@@ -18,13 +18,60 @@ use crate::membership::{ControlState, Status, evaluate_control};
 pub struct Circle {
     log: Log,
     state: ControlState,
+    /// Greater than zero inside [`Circle::batch`]: control entries are counted
+    /// but the state is rebuilt once at the end.
+    batching: u32,
+    stale: bool,
+    rebuilds: u64,
 }
 
 impl Circle {
     pub fn new(circle: CircleId) -> Self {
         let log = Log::new(circle);
         let state = evaluate_control(&log);
-        Self { log, state }
+        Self {
+            log,
+            state,
+            batching: 0,
+            stale: false,
+            rebuilds: 0,
+        }
+    }
+
+    /// How many times the membership state was rebuilt. For tests and
+    /// measurements: a batch should cost one.
+    pub fn rebuilds(&self) -> u64 {
+        self.rebuilds
+    }
+
+    /// Ingest many entries and rebuild the state once at the end, not after
+    /// every control entry. Rebuilding is not cheap (it replays the whole
+    /// control log), so a flood of control entries from throwaway keys made
+    /// every sync and every start cost more than the last (G-173). The state
+    /// must not be read inside `f`.
+    pub fn batch<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        self.batching += 1;
+        let out = f(self);
+        self.batching -= 1;
+        if self.batching == 0 && self.stale {
+            self.rebuild();
+            self.stale = false;
+        }
+        out
+    }
+
+    /// Rebuild the state now, or note that it is due when a batch ends.
+    fn rejudge(&mut self) {
+        if self.batching > 0 {
+            self.stale = true;
+        } else {
+            self.rebuild();
+        }
+    }
+
+    fn rebuild(&mut self) {
+        self.state = evaluate_control(&self.log);
+        self.rebuilds += 1;
     }
 
     pub fn id(&self) -> CircleId {
@@ -58,7 +105,7 @@ impl Circle {
         let control = entry.header.class == EntryClass::Control;
         let outcome = self.log.ingest(crypto, &AllowAll, now_ms, entry)?;
         if control && outcome != Ingested::Duplicate {
-            self.state = evaluate_control(&self.log);
+            self.rejudge();
         }
         Ok(outcome)
     }
@@ -68,7 +115,7 @@ impl Circle {
     pub fn add_epoch_key(&mut self, aead: &dyn Aead, epoch: Epoch, key: [u8; 32]) -> Vec<EntryId> {
         let opened = self.log.add_epoch_key(aead, epoch, key);
         if !opened.is_empty() {
-            self.state = evaluate_control(&self.log);
+            self.rejudge();
         }
         opened
     }
