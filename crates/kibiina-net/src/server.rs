@@ -5,8 +5,9 @@
 //! Safe by default, because a hub on a spare phone or an old laptop is a thing
 //! people forget is running:
 //!
-//! * Every request needs the token's proof (see [`crate::auth`]). There is no
-//!   open mode.
+//! * Every request needs the token's proof (see [`crate::auth`]) or, on the
+//!   secure road, a device on the roster (see [`crate::roster`], ADR-0023).
+//!   There is no open mode.
 //! * It binds to the address it is given, and the CLI gives loopback unless
 //!   the person asks for the network.
 //! * A quota (`max_bytes`), a size cap per object, a cap on connections,
@@ -18,7 +19,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
-use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -30,10 +31,12 @@ use kibiina_sync::validate_name;
 
 use crate::auth::{self, Covered, MIN_TOKEN, Verdict};
 use crate::http::{Head, HeadError, hex, read_body, read_head, skip_body, write_message};
+use crate::roster::{self, Level, Roster, RosterError};
+use crate::wire::{self, Tap, Wire};
 
 /// The largest object, in bytes. A segment is at most 8 MiB open (spec 05).
 pub const MAX_OBJECT: u64 = 16 << 20;
-/// Bad proofs from one address before it is shut out for a minute.
+/// Bad proofs from one address before it is shut out for a minute (the default).
 const MAX_FAILS: u32 = 10;
 const FAIL_WINDOW: Duration = Duration::from_secs(60);
 /// A half-sent upload is kept this long, then dropped.
@@ -41,6 +44,19 @@ const PART_TTL: Duration = Duration::from_secs(3600);
 /// A body this small is read and thrown away after an early answer, so the
 /// connection can carry on. A larger one closes the connection.
 const SKIP_LIMIT: u64 = 64 * 1024;
+
+/// The secure road of ADR-0023: a Noise channel, and a roster of devices.
+pub struct SecureConfig {
+    /// The hub's own agreement secret. Its public half is in the link line.
+    pub hub_secret: [u8; 32],
+    /// The secret in the link line, mixed into every key.
+    pub psk: [u8; 32],
+    /// Who may call. The hub keeps it, and admins and the runner replace it.
+    pub roster: Arc<Roster>,
+    /// A hub with an empty roster belongs to the first device that gets
+    /// through the handshake. False refuses everyone until the roster is set.
+    pub claim_open: bool,
+}
 
 pub struct HubConfig {
     /// The folder that holds everything.
@@ -51,9 +67,18 @@ pub struct HubConfig {
     pub max_bytes: u64,
     /// Accept the browser's `Authorization: Bearer`. Always on for loopback.
     pub allow_bearer: bool,
+    /// The secure road. With it set, a connection that opens with the secure
+    /// hello is served on it.
+    pub secure: Option<SecureConfig>,
+    /// Serve the plain road with the shared token as well. Turn it off to speak
+    /// only the secure road.
+    pub allow_plain: bool,
     /// Extra `Host` names to accept on loopback (a tunnel's name).
     pub allowed_hosts: Vec<String>,
     pub max_connections: usize,
+    /// Wrong proofs, failed hellos or unknown devices from one address before
+    /// it is shut out for a minute.
+    pub max_fails: u32,
     /// How long a request head may take to arrive.
     pub head_timeout: Duration,
     /// How long a quiet connection is kept for the next request.
@@ -73,8 +98,11 @@ impl HubConfig {
             token: token.into(),
             max_bytes: 1 << 30,
             allow_bearer: false,
+            secure: None,
+            allow_plain: true,
             allowed_hosts: Vec::new(),
             max_connections: 64,
+            max_fails: MAX_FAILS,
             head_timeout: Duration::from_secs(15),
             idle_timeout: Duration::from_secs(30),
             read_timeout: Duration::from_secs(30),
@@ -154,11 +182,12 @@ impl Shared {
             e.since = now;
         }
         e.count += 1;
-        if e.count >= MAX_FAILS && e.blocked_until.is_none() {
+        if e.count >= self.cfg.max_fails && e.blocked_until.is_none() {
             e.blocked_until = Some(now + FAIL_WINDOW);
             drop(f);
             self.log(&format!(
-                "{ip} gave a wrong token {MAX_FAILS} times: shut out for a minute"
+                "{ip} failed to get in {} times: shut out for a minute",
+                self.cfg.max_fails
             ));
         }
     }
@@ -187,6 +216,11 @@ impl HubHandle {
         *self.shared.used.lock().unwrap()
     }
 
+    /// The roster of the secure road, for the device that runs the hub.
+    pub fn roster(&self) -> Option<Arc<Roster>> {
+        self.shared.cfg.secure.as_ref().map(|s| s.roster.clone())
+    }
+
     pub fn stop(mut self) {
         self.shut();
     }
@@ -209,6 +243,12 @@ impl Drop for HubHandle {
 
 impl Hub {
     pub fn bind(addr: SocketAddr, cfg: HubConfig) -> io::Result<Hub> {
+        if !cfg.allow_plain && cfg.secure.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a hub with no plain road needs the secure road",
+            ));
+        }
         if cfg.token.len() < MIN_TOKEN {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -304,7 +344,7 @@ fn accept_loop(listener: &TcpListener, sh: &Arc<Shared>) {
 }
 
 struct Out<'a> {
-    w: &'a mut TcpStream,
+    w: &'a mut Wire,
 }
 
 impl Out<'_> {
@@ -332,6 +372,7 @@ impl Out<'_> {
             412 => "Precondition Failed",
             413 => "Payload Too Large",
             416 => "Range Not Satisfiable",
+            426 => "Upgrade Required",
             422 => "Unprocessable Content",
             429 => "Too Many Requests",
             503 => "Service Unavailable",
@@ -363,11 +404,36 @@ impl Out<'_> {
 
 fn handle(sh: &Arc<Shared>, stream: TcpStream) {
     let Ok(peer) = stream.peer_addr() else { return };
-    let Ok(mut writer) = stream.try_clone() else {
+    let ip = peer.ip();
+    let secure_hello = match &sh.cfg.secure {
+        Some(_) => match wire::peek_is_secure(&stream, sh.cfg.head_timeout) {
+            Ok(b) => b,
+            Err(_) => return,
+        },
+        None => false,
+    };
+    let (mut wire, who) = if secure_hello {
+        match meet(sh, stream, ip) {
+            Some((w, d)) => (w, Some(d)),
+            None => return,
+        }
+    } else {
+        (Wire::plain(stream, None), None)
+    };
+    let Ok(mut writer) = wire.take_writer() else {
         return;
     };
     let _ = writer.set_write_timeout(Some(sh.cfg.read_timeout));
-    let mut reader = BufReader::with_capacity(32 * 1024, stream);
+    let mut reader = BufReader::with_capacity(32 * 1024, wire);
+    if who.is_none() && !sh.cfg.allow_plain {
+        let _ = Out { w: &mut writer }.text(
+            426,
+            "this hub speaks only the secure road: link with the khub:// line it printed",
+            true,
+        );
+        let _ = writer.shutdown();
+        return;
+    }
     for n in 0..1000 {
         if sh.stop.load(Ordering::SeqCst) {
             break;
@@ -385,21 +451,56 @@ fn handle(sh: &Arc<Shared>, stream: TcpStream) {
             }
             Err(_) => break,
         };
-        match one_request(sh, &mut reader, &mut writer, &head, peer.ip()) {
+        match one_request(sh, &mut reader, &mut writer, &head, ip, who.as_ref()) {
             Ok(true) => {}
             Ok(false) | Err(_) => break,
         }
     }
-    let _ = writer.shutdown(Shutdown::Both);
+    let _ = writer.shutdown();
+}
+
+/// The secure hello. A device that cannot get through the handshake, or is not
+/// on the roster, gets no answer: the hub says nothing a scanner could use.
+fn meet(sh: &Arc<Shared>, stream: TcpStream, ip: IpAddr) -> Option<(Wire, [u8; 32])> {
+    let sc = sh.cfg.secure.as_ref()?;
+    if sh.blocked(ip) {
+        return None;
+    }
+    let _ = stream.set_write_timeout(Some(sh.cfg.read_timeout));
+    let hello = match wire::hear(Tap::new(stream, None), &sc.hub_secret, &sc.psk) {
+        Ok(h) => h,
+        Err(_) => {
+            sh.note_fail(ip);
+            return None;
+        }
+    };
+    let device = hello.device();
+    if sc.roster.level(&device).is_none() {
+        let claimed = sc.claim_open && sc.roster.claim(device).unwrap_or(false);
+        if claimed {
+            sh.log(&format!(
+                "the first device to link is now the owner of this hub: {}",
+                hex(&device[..6])
+            ));
+        } else {
+            sh.note_fail(ip);
+            return None;
+        }
+    }
+    match hello.accept() {
+        Ok(w) => Some((w, device)),
+        Err(_) => None,
+    }
 }
 
 /// Answer one request. `Ok(true)` keeps the connection for the next one.
 fn one_request(
     sh: &Arc<Shared>,
-    r: &mut BufReader<TcpStream>,
-    w: &mut TcpStream,
+    r: &mut BufReader<Wire>,
+    w: &mut Wire,
     head: &Head,
     ip: IpAddr,
+    who: Option<&[u8; 32]>,
 ) -> io::Result<bool> {
     let mut out = Out { w };
     let mut parts = head.first.split(' ');
@@ -430,7 +531,7 @@ fn one_request(
     // On loopback the Host must name this machine, or a web page could reach
     // the hub by DNS rebinding. The proof would stop it anyway; this is the
     // second lock.
-    if sh.loopback {
+    if sh.loopback && who.is_none() {
         let host = head.header("host").unwrap_or("").to_ascii_lowercase();
         let name = host
             .rsplit_once(':')
@@ -447,7 +548,24 @@ fn one_request(
             return Ok(false);
         }
     }
-    let verdict = auth::check(&sh.key, &sh.cfg.token, sh.bearer, method, target, head);
+    // On the secure road the handshake already proved who is calling. The
+    // roster is looked at on every request, so a device removed from it loses
+    // a connection that is already open.
+    let level = match (who, sh.cfg.secure.as_ref()) {
+        (Some(d), Some(sc)) => match sc.roster.level(d) {
+            Some(l) => Some(l),
+            None => {
+                out.text(403, "this device is not on the hub's list", true)?;
+                return Ok(false);
+            }
+        },
+        _ => None,
+    };
+    let verdict = if level.is_some() {
+        Verdict::Channel
+    } else {
+        auth::check(&sh.key, &sh.cfg.token, sh.bearer, method, target, head)
+    };
     if verdict == Verdict::No {
         sh.note_fail(ip);
         out.send(
@@ -502,11 +620,103 @@ fn one_request(
             )?;
             Ok(true)
         }
+        ("GET", "", "roster") => roster_get(sh, &mut out, level),
+        ("PUT", "", q) if q.starts_with("roster=") => {
+            roster_put(sh, r, &mut out, who, level, &cov, &q[7..])
+        }
         ("GET", name, "") => get(sh, &mut out, head, name),
-        ("PUT", name, "") => put(sh, r, &mut out, head, &cov, name, verdict == Verdict::Proof),
+        ("PUT", name, "") => put(
+            sh,
+            r,
+            &mut out,
+            head,
+            &cov,
+            name,
+            verdict != Verdict::Bearer,
+        ),
         _ => {
             out.text(400, "unknown request", true)?;
             Ok(false)
+        }
+    }
+}
+
+/// `GET /?roster`: an admin reads the roster.
+fn roster_get(sh: &Shared, out: &mut Out, level: Option<Level>) -> io::Result<bool> {
+    let (Some(Level::Admin), Some(sc)) = (level, sh.cfg.secure.as_ref()) else {
+        out.text(403, "only an admin device can read the roster", true)?;
+        return Ok(false);
+    };
+    out.send(
+        200,
+        &[("content-type", "text/plain".into())],
+        sc.roster.text().as_bytes(),
+        false,
+    )?;
+    Ok(true)
+}
+
+/// `PUT /?roster=<version>`: an admin replaces the roster (docs/HUB.md).
+fn roster_put(
+    sh: &Shared,
+    r: &mut BufReader<Wire>,
+    out: &mut Out,
+    who: Option<&[u8; 32]>,
+    level: Option<Level>,
+    cov: &Covered,
+    version: &str,
+) -> io::Result<bool> {
+    let (Some(who), Some(Level::Admin), Some(sc)) = (who, level, sh.cfg.secure.as_ref()) else {
+        out.text(403, "only an admin device can change the roster", true)?;
+        return Ok(false);
+    };
+    let (Ok(version), Some(len)) = (version.parse::<u64>(), cov.content_length) else {
+        out.text(400, "send a version and a Content-Length", true)?;
+        return Ok(false);
+    };
+    if len > roster::MAX_BODY {
+        out.text(413, "too big", true)?;
+        return Ok(false);
+    }
+    let mut body = Vec::with_capacity(len as usize);
+    read_body(r, len, sh.cfg.read_timeout, sh.cfg.read_timeout * 4, |c| {
+        body.extend_from_slice(c);
+        Ok(())
+    })?;
+    let devices = std::str::from_utf8(&body)
+        .map_err(|_| RosterError::Bad("not text"))
+        .and_then(roster::parse_devices);
+    let result = devices.and_then(|d| sc.roster.replace(Some(who), version, d));
+    match result {
+        Ok(()) => {
+            sh.log(&format!(
+                "the roster is now version {version} ({} devices)",
+                sc.roster.len()
+            ));
+            out.send(
+                200,
+                &[("x-kibiina-roster-version", version.to_string())],
+                b"",
+                false,
+            )?;
+            Ok(true)
+        }
+        Err(RosterError::Stale { held }) => {
+            out.send(
+                409,
+                &[("x-kibiina-roster-version", held.to_string())],
+                b"a roster this new or newer is already held",
+                false,
+            )?;
+            Ok(true)
+        }
+        Err(RosterError::Refused(why)) => {
+            out.text(403, why, false)?;
+            Ok(true)
+        }
+        Err(RosterError::Bad(why)) => {
+            out.text(400, why, false)?;
+            Ok(true)
         }
     }
 }
@@ -731,7 +941,7 @@ fn full_error(e: &io::Error) -> bool {
 /// A write that has to stop early says so, and drops the body if it is small
 /// enough to read through, so the connection can go on.
 fn early(
-    r: &mut BufReader<TcpStream>,
+    r: &mut BufReader<Wire>,
     out: &mut Out,
     code: u16,
     extra: &[(&str, String)],
@@ -748,7 +958,7 @@ fn early(
 
 fn put(
     sh: &Shared,
-    r: &mut BufReader<TcpStream>,
+    r: &mut BufReader<Wire>,
     out: &mut Out,
     head: &Head,
     cov: &Covered,
@@ -820,7 +1030,7 @@ fn link_into_place(sh: &Shared, tmp: &Path, name: &str) -> io::Result<bool> {
 
 fn put_whole(
     sh: &Shared,
-    r: &mut BufReader<TcpStream>,
+    r: &mut BufReader<Wire>,
     out: &mut Out,
     name: &str,
     len: u64,
@@ -891,7 +1101,7 @@ fn put_whole(
 #[allow(clippy::too_many_arguments)]
 fn put_piece(
     sh: &Shared,
-    r: &mut BufReader<TcpStream>,
+    r: &mut BufReader<Wire>,
     out: &mut Out,
     name: &str,
     len: u64,
@@ -912,7 +1122,7 @@ fn put_piece(
 #[allow(clippy::too_many_arguments)]
 fn piece_locked(
     sh: &Shared,
-    r: &mut BufReader<TcpStream>,
+    r: &mut BufReader<Wire>,
     out: &mut Out,
     name: &str,
     len: u64,

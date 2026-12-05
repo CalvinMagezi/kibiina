@@ -227,9 +227,29 @@ fn walk(root: &Path) -> Result<Walked, Error> {
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    // A hidden sibling, so a cut write is never mistaken for a kept file.
-    let tmp = path.with_file_name(format!(".kibiina-tmp-{}", std::process::id()));
-    fs::write(&tmp, bytes).map_err(io)?;
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    // A name nobody can have planted: made fresh, and never through a link (G-133).
+    let (tmp, mut file) = loop {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".kibiina-tmp-{}-{n}", std::process::id()));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)
+        {
+            Ok(f) => break (tmp, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(io(e)),
+        }
+    };
+    let done = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = done {
+        let _ = fs::remove_file(&tmp);
+        return Err(io(e));
+    }
     fs::rename(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         io(e)

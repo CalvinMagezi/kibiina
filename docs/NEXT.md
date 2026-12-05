@@ -19,7 +19,7 @@ grows? If an item does neither this quarter, it waits.
 
 - [ ] **Safari and the iPad** (G-043, G-046, G-005, G-041). Run `apps/hosting-probe` and the ledger scenarios on the farm iPad. Include camera photos (HEIC, large files), the service worker, Web Locks and storage eviction. This is the biggest unknown left, so it goes first.
 - [ ] **Lab run 1: M4 Mac, Intel Mac, Galaxy A32** (`docs/LAB-RUN-1.md`). One morning with exact commands. It covers the install, the device check, the dogfood test and a three-device circle carried by hand, and writes results files to paste or commit. It is the first run on real hardware and replaces the next item for those three devices.
-- [ ] **Install on every lab device and run `kibiina-device-check`** (`docs/INSTALL.md`, G-068). It is the quickest way to get the numbers below, and the first run of a prebuilt file on ARM Linux, a Mac and an Android phone. Paste each report into the results log.
+- [ ] **Install on every lab device and run `kibiina-device-check`** (`docs/INSTALL.md`, G-068). It is the quickest way to get the numbers below, and the first run of a prebuilt file on ARM Linux, a Mac and an Android phone. Paste each report into the results log. For an Android phone follow `docs/ANDROID.md` (Termux and the installed browser app).
 - [ ] **Lab 0** (`docs/LAB.md`). Argon2 cost on the oldest phone (G-036), replay time on a cheap phone (G-027, G-037), uptime of the home laptop (Q19).
 - [ ] **S53, the cold start.** Someone who was not at setup restores from the paper card. Also watch for G-049 (a restore waiting on a dead turn) and G-033 (typing eight words once a month).
 - [ ] **S49 to S52 with real people**, the lost-device and lost-words drills, run by someone who did not build them.

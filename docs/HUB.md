@@ -10,7 +10,9 @@ mounted share, a usb disk. Most phones have none of those. With a hub, the
 phone needs one line.
 
 Status: built and tested on one machine (G-058). Not yet run on a phone or over
-a real poor link (G-081). Other open gaps: G-080 to G-087. Decision record: `docs/adr/0021-the-hub.md`.
+a real poor link (G-081). Other open gaps: G-083 to G-087 and G-140 to G-149.
+Decision records: `docs/adr/0021-the-hub.md` (the hub) and
+`docs/adr/0023-hub-secure-road.md` (the encrypted road and a key for each device).
 
 ## Use it
 
@@ -20,39 +22,57 @@ On the always-on device:
 kibiina hub --lan
 ```
 
-It makes a key the first time and prints one line to paste on every other device:
+It makes its keys the first time and prints one line to paste on every other device:
 
 ```text
-kibiina link http://<key>@192.168.1.5:8787
+kibiina link khub://<hub key>:<secret>@192.168.1.5:8787
 ```
 
 On each other device, once, then as often as you like:
 
 ```sh
-kibiina link http://<key>@192.168.1.5:8787
+kibiina link khub://<hub key>:<secret>@192.168.1.5:8787
 kibiina sync
 ```
 
-A new device can use the line before it has joined: `kibiina join <invite code>`
-after `kibiina link ...`, and the invite travels through the hub like the rest.
-A blank device restores with `kibiina restore --hub <line>` and the eight words.
+**Who may use the hub.** The road is encrypted, and the hub talks only to
+devices the circle lists. The first device to link becomes the hub's owner, so
+link your own device first (or start the hub with `--owner <key>`, using the 64 hex digits `kibiina link` prints for the owner's device). From then on
+an admin device tells the hub who the circle has: every `kibiina sync`,
+`kibiina invite` and `kibiina remove` on an admin device sends the list when it
+changed. A new device can use the hub as soon as its admin has run `invite`. A
+device you remove from the circle is off the hub's list at the next admin sync.
+
+A new device can use the line before it has joined: `kibiina link ...`, then
+`kibiina join <invite code>`. A blank device restores with
+`kibiina restore --hub <line>` and the eight words (the words are the recovery
+member's key, which the hub always lists).
 
 To keep the hub's own copy of the circle fresh as well, run it as a member:
-`kibiina hub --lan --every 60`. That is the hub loop of `docs/LAB.md`, and it
-gives the circle one more full copy for `kibiina status` to count.
+`kibiina hub --lan --every 60`. That is the hub loop of `docs/LAB.md`. It gives
+the circle one more full copy for `kibiina status` to count, and the hub then
+sets its own list of devices from its own copy of the circle, so removing a
+device cuts it off at the next round and no list has to travel.
 
 A device can have a hub and a shared folder at once. `kibiina sync` uses both,
 which is two copies instead of one. If one cannot be reached it says so and
 carries on with the other.
+
+**The old road.** `kibiina hub --plain` (and a hub that listens on this machine
+only) also serves the shared-token road of ADR-0021, which a browser on the same
+machine can use. It is not encrypted. `--lan` without `--plain` never serves it.
 
 ## Safe by default
 
 | Risk | What stops it |
 |------|---------------|
 | A port nobody meant to open | `kibiina hub` listens on this device only. `--lan` is the act of opening it, and it says so |
-| A stranger on the Wi-Fi | Every request must carry a proof made with the key. No key, no answer. There is no open mode |
-| The key read off the Wi-Fi | The key never travels. Each request carries an HMAC of its own method, name, size and digest (`src/auth.rs`). A watcher cannot make a new request or change one |
-| Guessing the key | 192 random bits, kept in a file only its owner can read. A wrong proof ten times shuts that address out for a minute |
+| A stranger on the Wi-Fi | The road is an encrypted channel, and the hub answers only a device whose key is on its list. A device that is not on it gets no reply at all. There is no open mode |
+| Someone watching the Wi-Fi | Sees that a device talks to the hub and how many bytes. Names, sizes and times are inside the channel. A recorded road stays closed to a future quantum computer unless the link secret leaks (ADR-0023) |
+| A lost phone | Remove it from the circle. The hub's list drops it, an open connection is cut and a new one gets silence |
+| A stranger who gets the link line | The line alone is not enough: the device must also have a key on the hub's list |
+| Guessing | 256 random bits for the secret and for the hub's key, kept in `hub.channel`, which only its owner can read. Ten failed tries from one address shut it out for a minute |
+| The old road's key read off the Wi-Fi | On the old road the key never travels. Each request carries an HMAC of its own method, name, size and digest (`src/auth.rs`). A watcher cannot make a new request or change one |
 | A web page in a browser reaching the hub | A request with an `Origin` is refused, and on loopback the `Host` must name this machine |
 | Filling the disk | A limit on bytes held (`--max-bytes`, default 1 GiB, answer 507), a cap of 16 MiB on one object, a cap on connections, and half-sent uploads are dropped after an hour |
 | A slow client holding the hub | Time limits on the head and on every read |
@@ -60,16 +80,16 @@ carries on with the other.
 | A corrupted write that nobody can ever repair | A name is written once, so every write carries its SHA-256 and a bad one is refused before the name exists |
 | Reading a circle | The hub keeps ciphertext under names derived from keys. A thief of the hub sees sizes, times and tags |
 
-What it does not do yet: encrypt the road itself (the contents are already
-ciphertext, but names, sizes and times are visible to someone on the same
-Wi-Fi), give each device its own key (G-082), or answer a browser (G-083).
-Across the internet, put it behind a tunnel or a VPN you already trust.
+What it does not do yet: answer a browser off this machine (G-083, G-146),
+spend bytes on a lattice key exchange (G-140), put the whole link in the invite
+code (G-144), or limit what one listed device may store (G-022). Across the
+internet, put it behind a tunnel or a VPN you already trust.
 
 ## For a poor road
 
 The client assumes the link will drop.
 
-- One connection serves a whole sync, so there is one handshake and not one per file.
+- One connection serves a whole sync, so there is one handshake and not one per file. On the secure road the hello is one round trip and 150 bytes, and no proof header is sent with each request.
 - A listing that has not changed costs a 304 and a few hundred bytes. A sync with nothing new is about 4 KB over the wire in the tests.
 - A download that breaks carries on from the byte it reached (`Range`).
 - An upload larger than 256 KiB goes in pieces. After a break the client asks how much arrived and sends the rest. A cut costs at most the piece in flight.
@@ -79,7 +99,16 @@ The client assumes the link will drop.
 
 ## The wire, for anyone writing another client
 
-All calls need `Authorization: Kibiina-Proof <hex>` (or, on loopback and with
+**The secure road.** Open a TCP connection and send `KBN1`, a two byte big
+endian length, and the first message of `Noise_IKpsk0_25519_ChaChaPoly_SHA256`.
+The prologue is `kibiina-hub-channel/1`. The pre-shared key is the secret from
+the link line. The responder's static key is the hub key from the link line, and
+yours is the X25519 key inside your agreement key (`crates/kibiina-crypto/src/hubkey.rs`). The hub answers with a two byte length and the
+second message, or closes the connection. After that each frame is a two byte
+length and a Noise transport message with the next counter, up to 65,535 bytes.
+Inside the frames is the HTTP below, with no `Authorization` header.
+
+**The old road.** All calls need `Authorization: Kibiina-Proof <hex>` (or, on loopback and with
 `--allow-bearer`, `Bearer <key>`). The proof is
 `HMAC-SHA-256(HMAC-SHA-256("kibiina-hub/v1", key), text)` where `text` is
 `KIB1\n<METHOD>\n<target>\n<content-length>\n<sha256>\n<total>\n<offset>` and a
@@ -94,14 +123,23 @@ missing header is `-`. The exact rules are at the top of
 | `PUT /<name>` | with `If-None-Match: *` and `X-Kibiina-Sha256`. 201 written, 412 taken, 422 digest wrong, 507 full |
 | `PUT /<name>` in pieces | add `X-Kibiina-Total` and `X-Kibiina-Offset`. 202 with `X-Kibiina-Have` until the last piece, 409 with `X-Kibiina-Have` when the offset is not where the hub is. A zero length piece asks where the hub is |
 
-There is no delete and no overwrite. Replay of a request can only repeat
-something idempotent (G-084).
+Two more calls, on the secure road only, for an admin device:
+
+| Call | Meaning |
+|------|---------|
+| `GET /?roster` | the roster as text: `kibiina-roster 1`, `version N`, then one `<64 hex> admin` or `<64 hex> member` line for each device |
+| `PUT /?roster=<version>` | replace it. The body is the device lines. 200 taken, 409 with `X-Kibiina-Roster-Version` when the hub holds this version or a newer one, 403 when the caller is not an admin or the roster has no admin |
+
+There is no delete and no overwrite of a sealed file. Replay of a request on
+the old road can only repeat something idempotent (G-084). On the secure road a
+frame cannot be replayed at all.
 
 ## Running it on a phone or an old laptop
 
 - Linux, Mac, Termux: `kibiina hub --lan --every 60` in a terminal, or under the system's service manager. The key can come from `KIBIINA_HUB_TOKEN` so no file is needed.
 - `--dir` chooses where the sealed files live (default `<home>/hub-store`). `--max-bytes` sets the limit, 0 for none.
-- To change the key, delete `<home>/hub.token`, restart, and link every device again. This is the only way to cut a device off today (G-082).
+- To rotate the secrets (a link line leaked), delete `<home>/hub.channel`, restart, and link every device again. A lost device does not need this: remove it from the circle.
+- The hub's list of devices is `<home>/hub.roster`. Delete it and start with `--owner <key>` to reset who owns the hub (G-141). The old road's key is `<home>/hub.token`.
 - Battery saving on Android can stop a phone hub. That is exactly what Lab 0 L0-5 measures (G-081).
 
 ## What this is the base for

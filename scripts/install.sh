@@ -84,8 +84,14 @@ arch="$(uname -m)"
 case "$arch" in
   x86_64 | amd64) cpu="x86_64" ;;
   aarch64 | arm64) cpu="aarch64" ;;
+  armv7l | armv8l | arm*)
+    if [ "$(uname -o 2>/dev/null)" = "Android" ]; then
+      die "this phone runs 32-bit programs ('$arch'), and there is no prebuilt file for it. In Termux: pkg install rust clang git, then build from source (docs/ANDROID.md, 'If the phone is 32-bit')."
+    fi
+    die "no prebuilt file for a '$arch' processor. Build from source instead: see docs/INSTALL.md, 'Build from source'."
+    ;;
   *)
-    die "no prebuilt file for a '$arch' processor (32-bit phones are common). Build from source instead: see docs/INSTALL.md, 'Build from source'."
+    die "no prebuilt file for a '$arch' processor. Build from source instead: see docs/INSTALL.md, 'Build from source'."
     ;;
 esac
 case "$os" in
@@ -123,6 +129,9 @@ fetch() { # fetch URL DEST
   elif command -v wget >/dev/null 2>&1; then
     wget -q -O "$2" "$1"
   else
+    if [ "$(uname -o 2>/dev/null)" = "Android" ]; then
+      die "need curl to download. In Termux: pkg install curl. Or fetch the file another way and use --file."
+    fi
     die "need curl or wget to download. Or fetch the file another way and use --file."
   fi
 }

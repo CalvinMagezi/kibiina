@@ -32,7 +32,37 @@ function storeFromPage(): BlindStoreClient | undefined {
 let k: Kibiina;
 let showWords: string[] | null = null;
 
+/**
+ * A page opened from a plain http address on the local network (a laptop's
+ * Wi-Fi number) is not a secure context. The browser then has no service
+ * worker (so no offline use and no install), no Web Locks (so two windows can
+ * both write) and no WebCrypto digest. Say so, on screen, because a phone has
+ * no console. Opened from https, or from localhost, none of this applies (G-120).
+ */
+function warnIfInsecure(): void {
+  if (window.isSecureContext) return;
+  const box = $("insecure");
+  box.textContent =
+    "This address is not secure, so this app cannot work offline and two windows could write at once. Open it from an https address, or from localhost.";
+  box.hidden = false;
+}
+
+/**
+ * Ask the browser to keep this app's records when the phone runs low on
+ * space. Chrome decides without a question (an installed app is granted).
+ * Without it a phone that is nearly full may clear the page's storage (G-121).
+ */
+async function keepStorage(): Promise<void> {
+  try {
+    if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
+  } catch {
+    // Not every browser has it. The recovery words remain the backstop.
+  }
+}
+
 async function main(): Promise<void> {
+  warnIfInsecure();
+  void keepStorage();
   registerWorker();
   addEventListener("online", paintNet);
   addEventListener("offline", paintNet);

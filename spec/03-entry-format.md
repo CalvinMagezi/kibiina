@@ -36,7 +36,7 @@ stop at a version it does not know.
 An entry on the wire is a CBOR array of three items: the header, the sealed
 payload (24-byte nonce, then the ciphertext and 16-byte tag) and the 64-byte
 signature. **The id is not sent.** It is derived from the header and ciphertext,
-so it can never disagree with them. Payloads are capped at 1 MiB on the wire.
+so it can never disagree with them. A sealed payload is capped at 1 MiB on the wire, so a payload is at most 1,048,536 bytes. The writer refuses a bigger one (G-132).
 
 ## Sealing
 

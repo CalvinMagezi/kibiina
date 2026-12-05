@@ -64,6 +64,25 @@ if sh scripts/install.sh --file "$work/damaged.tar.gz" --sha256 "$want" --dir "$
   exit 1
 fi
 
+echo "== a 32-bit Android phone is told to build from source"
+mkdir "$work/fake-uname"
+cat > "$work/fake-uname/uname" <<'FAKE'
+#!/bin/sh
+case "$1" in
+  -s) echo Linux ;;
+  -m) echo armv8l ;;
+  -o) echo Android ;;
+  *) echo Linux ;;
+esac
+FAKE
+chmod 755 "$work/fake-uname/uname"
+if PATH="$work/fake-uname:$PATH" sh scripts/install.sh --file "$tarball" --dir "$work/bin5" 2>"$work/err"; then
+  echo "FAIL: a 32-bit phone was given a 64-bit file" >&2
+  exit 1
+fi
+grep -q "docs/ANDROID.md" "$work/err"
+test ! -e "$work/bin5/kibiina"
+
 echo "== an installer that does not know its repository says so"
 if sh scripts/install.sh --dir "$work/bin4" 2>"$work/err"; then
   echo "FAIL: installed with no source" >&2

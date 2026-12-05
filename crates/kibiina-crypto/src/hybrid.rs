@@ -57,6 +57,13 @@ fn expand(sk: &[u8; 32]) -> Expanded {
     }
 }
 
+/// The X25519 secret inside an X-Wing secret key. The hub road uses it as a
+/// device's channel key, so the key the hub sees is the one in the circle log
+/// (ADR-0023).
+pub(crate) fn x25519_secret(sk: &[u8; 32]) -> [u8; 32] {
+    expand(sk).x_secret
+}
+
 fn combiner(ss_m: &[u8; 32], ss_x: &[u8; 32], ct_x: &[u8; 32], pk_x: &[u8; 32]) -> [u8; 32] {
     let mut m = Vec::with_capacity(32 * 4 + 6);
     m.extend_from_slice(ss_m);
