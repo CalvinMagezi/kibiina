@@ -100,6 +100,19 @@ same build of `main` just before it.
 | Bytes added per entry in a segment (S47, 100 byte payload) | 132 | 132 |
 | The circle's start (genesis and keys, once) | about 0.4 KB | about 5.2 KB |
 
+## Post-quantum checkpoint signature (2026-12-05)
+
+ML-DSA-65 on `libcrux-ml-dsa` 0.0.12, a standalone WebAssembly module built
+with `--profile wasm`, timed in Node on a server core. Method as for ML-KEM.
+
+| What | Measured |
+|------|----------|
+| Module, raw / gzip level 9 | 166,963 / 40,435 bytes (not in the browser build: feature off) |
+| Browser build with the checkpoint code changes, feature off | 642,142 bytes (+1,864 over the hybrid wrap alone) |
+| Public key, signature | 1,952 and 3,309 bytes |
+| Key from seed, sign (including key), verify | 1.4 ms, 2.8 ms, 1.1 ms |
+| Checkpoint code, Ed25519 only / with the second signature | about 350 / about 10,500 characters |
+
 ## Not yet measured
 
 | What | Needed for | Where |

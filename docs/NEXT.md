@@ -51,7 +51,8 @@ In order of value to the farm:
 - [x] **Per-author storage cap** (G-022). Done for entries that do not count (ADR-0022). Live writers are G-096.
 - [x] **Suite id in the format** (G-064, ADR-0019 point 1). Format version 1: a suite byte on every agreement key and sealed box. Format 0 is not read.
 - [x] **Post-quantum key delivery, the hybrid wrap** (G-059, G-061, G-062, Q31, ADR-0019 point 2). Suite 2 is X-Wing on `libcrux-ml-kem` and passes the draft's vectors. **A person must read the libcrux audit reports before a release uses it** (G-070).
-- [ ] **Signed checkpoints that last** (G-063, ADR-0019 point 3), **a QR request code and a cheap-phone try of the long code** (G-072), **a suite 1 to suite 2 move** (G-071).
+- [x] **Signed checkpoints that last** (G-063, ADR-0019 point 3): ML-DSA-65 second signature, pinned by the partner. Native only for now (G-073).
+- [ ] **A QR request code and a cheap-phone try of the long code** (G-072), **a suite 1 to suite 2 move** (G-071).
 - [ ] The spike left over from BRIEF-01 (G-015): p2panda against our log, with numbers. Low priority now that the minimal log works.
 
 ## 4. The second layer: research for another session
