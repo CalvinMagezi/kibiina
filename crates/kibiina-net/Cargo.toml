@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 kibiina-core = { path = "../kibiina-core" }
-kibiina-crypto = { path = "../kibiina-crypto" }
+kibiina-crypto = { path = "../kibiina-crypto", features = ["channel"] }
 kibiina-sync = { path = "../kibiina-sync" }
 
 [dev-dependencies]

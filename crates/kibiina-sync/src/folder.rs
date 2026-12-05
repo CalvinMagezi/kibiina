@@ -21,6 +21,10 @@ use crate::segment::{
 };
 
 /// Epoch keys this device holds.
+/// Most sealed payload bytes one segment is written with. A reader refuses a
+/// segment over 8 MiB once opened, and the rest of the segment is headers.
+const SEGMENT_BYTE_BUDGET: usize = 4 << 20;
+
 pub type Keys = BTreeMap<Epoch, [u8; 32]>;
 
 /// What one sync did, in numbers a person can be told.
@@ -169,10 +173,15 @@ pub fn push_after(
             // One run: same epoch, at most 500 entries, within the hole.
             let epoch = chain[(first - 1) as usize].header.epoch;
             let mut last = first;
+            // A reader refuses a segment over 8 MiB (G-132), so a run also stops
+            // when the sealed payloads in it reach half of that.
+            let mut bytes = chain[(first - 1) as usize].ciphertext.len();
             while last < hole_last
                 && last - first + 1 < MAX_SEGMENT_ENTRIES
                 && chain[last as usize].header.epoch == epoch
+                && bytes + chain[last as usize].ciphertext.len() <= SEGMENT_BYTE_BUDGET
             {
+                bytes += chain[last as usize].ciphertext.len();
                 last += 1;
             }
             let Some(key) = keys.get(&epoch) else {

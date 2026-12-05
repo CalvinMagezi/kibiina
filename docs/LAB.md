@@ -93,7 +93,7 @@ Pass: under 2 percent downtime, and every gap explained.
 
 Many cheap Android phones kill background apps. We need to know what ours do.
 
-1. Install Termux from F-Droid (the Play Store build is out of date). Check free storage first.
+1. Install Termux from F-Droid (the Play Store build is out of date). Check free storage first. `ANDROID.md` has the full phone setup (battery settings, wake lock).
 2. Run `termux-wake-lock`, then `sh heartbeat.sh` inside Termux. No extra packages are needed. Copy the two scripts over by usb or by sending them as documents.
 3. Leave one phone on a charger with the screen off for 7 days. Leave the second on battery.
 4. Read the report as in L0-4.
@@ -154,7 +154,7 @@ anything else.
 
 An always-on device runs `kibiina hub --lan --every 60`. It serves its sealed
 files to the other devices over Wi-Fi, keeps its own copy of the circle fresh,
-and prints one line to paste into `kibiina link` on each device (`docs/HUB.md`).
+and prints one line to paste into `kibiina link` on each device (`docs/HUB.md`). The road is encrypted and each device has its own key: link the owner's device first, then run `kibiina invite` for each new device on an admin device, which tells the hub to let it in.
 A failed round is said and the loop goes on. No shared folder is needed. Run it
 in a terminal or under the system's own service manager. Without `--lan` it
 answers only the device it runs on, which is how a single-device trial goes.

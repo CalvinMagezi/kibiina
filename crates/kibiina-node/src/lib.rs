@@ -15,7 +15,7 @@ pub mod peek;
 pub mod profile;
 pub mod recover;
 
-pub use profile::{Created, Profile, Row, set_clock};
+pub use profile::{Created, HubRoster, Profile, Row, set_clock};
 
 /// Private parsers, opened for `crates/kibiina-fuzz` and nothing else.
 #[cfg(all(feature = "fuzzing", feature = "native"))]

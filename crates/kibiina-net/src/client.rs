@@ -13,7 +13,7 @@
 //! * It counts the bytes it used, so a person on paid data can be told.
 
 use std::collections::HashMap;
-use std::io::{self, BufReader, Read, Write};
+use std::io::BufReader;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -24,8 +24,10 @@ use kibiina_crypto::mac::sha256;
 use kibiina_sync::{BlindStore, StoreError, validate_name};
 
 use crate::auth::{self, Covered};
-use crate::http::{Head, HeadError, Timed, hex, read_body, read_head, write_message};
+use crate::http::{Head, HeadError, hex, read_body, read_head, write_message};
+use crate::roster::{self, Level};
 use crate::url::HubUrl;
+use crate::wire::{self, Link, Tap, Wire};
 
 /// How patient the client is.
 #[derive(Debug, Clone)]
@@ -71,8 +73,8 @@ impl Retry {
 /// What the client used, in bytes on the wire (heads included).
 #[derive(Debug, Default)]
 pub struct Stats {
-    sent: AtomicU64,
-    received: AtomicU64,
+    pub(crate) sent: AtomicU64,
+    pub(crate) received: AtomicU64,
     requests: AtomicU64,
     retries: AtomicU64,
 }
@@ -93,39 +95,6 @@ impl Stats {
             requests: self.requests.load(Ordering::Relaxed),
             retries: self.retries.load(Ordering::Relaxed),
         }
-    }
-}
-
-/// A socket that counts what passes through it.
-struct Counted {
-    s: TcpStream,
-    stats: Arc<Stats>,
-}
-
-impl Read for Counted {
-    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-        let n = self.s.read(b)?;
-        self.stats.received.fetch_add(n as u64, Ordering::Relaxed);
-        Ok(n)
-    }
-}
-
-impl Write for Counted {
-    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-        let n = self.s.write(b)?;
-        self.stats.sent.fetch_add(n as u64, Ordering::Relaxed);
-        Ok(n)
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        self.s.flush()
-    }
-}
-
-impl Timed for BufReader<Counted> {
-    fn set_read_limit(&self, d: Duration) -> io::Result<()> {
-        self.get_ref()
-            .s
-            .set_read_timeout(Some(d.max(Duration::from_millis(1))))
     }
 }
 
@@ -193,8 +162,10 @@ const MAX_LIST_BYTES: u64 = 8 << 20;
 pub struct HttpStore {
     url: HubUrl,
     key: [u8; 32],
+    /// The secure road, when the link line has the hub's key (ADR-0023).
+    link: Option<Link>,
     retry: Retry,
-    conn: Mutex<Option<BufReader<Counted>>>,
+    conn: Mutex<Option<BufReader<Wire>>>,
     lists: Mutex<HashMap<String, (String, Vec<String>)>>,
     stats: Arc<Stats>,
 }
@@ -209,10 +180,50 @@ impl HttpStore {
         Self {
             url,
             key: auth::derive_key(token),
+            link: None,
             retry,
             conn: Mutex::new(None),
             lists: Mutex::new(HashMap::new()),
             stats: Arc::new(Stats::default()),
+        }
+    }
+
+    /// A client for the secure road: the device's own key, the hub's pinned
+    /// key and the secret from the link line. No token is sent, because the
+    /// handshake already says who is calling.
+    pub fn secure(url: HubUrl, link: Link) -> Self {
+        Self::secure_with_retry(url, link, Retry::default())
+    }
+
+    pub fn secure_with_retry(url: HubUrl, link: Link, retry: Retry) -> Self {
+        let mut s = Self::with_retry(url, "unused-on-the-secure-road", retry);
+        s.link = Some(link);
+        s
+    }
+
+    /// Send the roster of devices the hub talks to (an admin device only).
+    /// `Ok(false)` means the hub holds one this new or newer.
+    pub fn send_roster(
+        &self,
+        version: u64,
+        devices: &[([u8; 32], Level)],
+    ) -> Result<bool, StoreError> {
+        let body = roster::render_devices(devices).into_bytes();
+        let target = format!("/?roster={version}");
+        let reply = self.run_raw(|_| {
+            let mut r = Req::get(target.clone());
+            r.method = "PUT";
+            r.cov.content_length = Some(body.len() as u64);
+            r.body = body.clone();
+            r
+        })?;
+        match reply.code {
+            200 => Ok(true),
+            409 => Ok(false),
+            403 => Err(io_err(
+                "this device is not an admin of the hub, so it cannot change who may use it",
+            )),
+            c => Err(io_err(&format!("the hub answered {c} to the roster"))),
         }
     }
 
@@ -242,7 +253,7 @@ impl HttpStore {
         }
     }
 
-    fn connect(&self) -> Result<BufReader<Counted>, Fail> {
+    fn connect(&self) -> Result<BufReader<Wire>, Fail> {
         let addrs: Vec<_> = self
             .url
             .authority()
@@ -255,13 +266,19 @@ impl HttpStore {
                 Ok(s) => {
                     let _ = s.set_nodelay(true);
                     let _ = s.set_write_timeout(Some(self.retry.io_timeout));
-                    return Ok(BufReader::with_capacity(
-                        32 * 1024,
-                        Counted {
-                            s,
-                            stats: self.stats.clone(),
-                        },
-                    ));
+                    let _ = s.set_read_timeout(Some(self.retry.io_timeout));
+                    let wire = match &self.link {
+                        None => Wire::plain(s, Some(self.stats.clone())),
+                        Some(l) => wire::connect(Tap::new(s, Some(self.stats.clone())), l)
+                            .map_err(|e| {
+                                Fail::transient(format!(
+                                    "the secure hello to the hub failed ({e}). The hub may be \
+                                     off, may not have this device on its list, or the link line \
+                                     may be wrong"
+                                ))
+                            })?,
+                    };
+                    return Ok(BufReader::with_capacity(32 * 1024, wire));
                 }
                 Err(e) => last = e.to_string(),
             }
@@ -304,19 +321,24 @@ impl HttpStore {
         }
     }
 
-    fn exchange_on(&self, c: &mut BufReader<Counted>, req: &Req) -> Result<(Reply, bool), Fail> {
+    fn exchange_on(&self, c: &mut BufReader<Wire>, req: &Req) -> Result<(Reply, bool), Fail> {
         self.stats.requests.fetch_add(1, Ordering::Relaxed);
         let mut h: Vec<(&str, String)> = vec![
             ("host", self.url.authority()),
-            (
-                "authorization",
-                auth::header_value(&self.key, req.method, &req.target, &req.cov),
-            ),
             (
                 "user-agent",
                 format!("kibiina/{}", env!("CARGO_PKG_VERSION")),
             ),
         ];
+        // The secure road proves the caller in the handshake. Spending 90
+        // bytes on every request to say it again would cost a person on
+        // paid data for nothing.
+        if self.link.is_none() {
+            h.push((
+                "authorization",
+                auth::header_value(&self.key, req.method, &req.target, &req.cov),
+            ));
+        }
         if let Some(n) = req.cov.content_length {
             h.push(("content-length", n.to_string()));
         }
@@ -409,13 +431,19 @@ impl HttpStore {
 
     /// Run a request until it gets an answer, waiting longer each time. `build`
     /// makes the request for each try.
-    fn run(&self, mut build: impl FnMut(u32) -> Req) -> Result<Reply, StoreError> {
+    fn run(&self, build: impl FnMut(u32) -> Req) -> Result<Reply, StoreError> {
+        let r = self.run_raw(build)?;
+        self.definite(r)
+    }
+
+    /// Like [`Self::run`], but the refusals come back as replies.
+    fn run_raw(&self, mut build: impl FnMut(u32) -> Req) -> Result<Reply, StoreError> {
         let mut stuck = 0u32;
         let mut n = 0u32;
         loop {
             let req = build(n);
             match self.exchange(&req) {
-                Ok(r) => return self.definite(r),
+                Ok(r) => return Ok(r),
                 Err(f) if f.transient => {
                     stuck += 1;
                     self.pause(stuck, &f)?;
@@ -449,6 +477,9 @@ impl HttpStore {
         match r.code {
             401 => Err(io_err(
                 "the hub did not accept this device's token. Link this device to the hub again",
+            )),
+            403 if self.link.is_some() => Err(io_err(
+                "the hub no longer has this device on its list. If it was removed from the circle that is right. If not, ask someone who looks after the circle",
             )),
             403 => Err(io_err("the hub refused this request")),
             507 => Err(io_err(

@@ -8,5 +8,5 @@ description = "Conformance vectors hold throwaway keys, labelled as such in each
 paths = ['''^conformance/vectors/V\d{3}\.json$''']
 
 [[allowlists]]
-description = "Cargo.lock lists crate names such as crypto_secretbox, which are not secrets"
+description = "Any Cargo.lock (the fuzz crate has its own) lists crate names such as crypto_secretbox, which are not secrets"
 paths = ['''(^|/)Cargo\.lock$''']

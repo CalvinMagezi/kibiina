@@ -26,7 +26,7 @@ and follow the Linux steps, or build from source.
 | Linux laptop, 64-bit Intel or AMD (`uname -m` says `x86_64`) | release file | static build, no libraries needed |
 | Linux or a Raspberry Pi, 64-bit ARM (`aarch64`) | release file | same |
 | Mac, Apple chip or Intel | release file | a file saved by a browser carries a quarantine mark. The installer removes it |
-| Android phone, 64-bit | release file inside Termux | install Termux from F-Droid (the Play Store build is out of date). The static Linux build should run there. Not yet tried. If it does not run, use "Build from source" |
+| Android phone, 64-bit | release file inside Termux | install Termux from F-Droid (the Play Store build is out of date). The static Linux build should run there. Not yet tried. If it does not run, use "Build from source". Step by step, with the browser app too: `ANDROID.md` |
 | Android phone, 32-bit (`armv7l` or `armv8l`) | build from source inside Termux | no prebuilt file. Many cheap phones are 32-bit, so this matters. Slow. Say how long it took |
 | iPad and iPhone | no command | use the browser: the hosting probe, then the ledger page |
 | Windows | WSL2, or build from source | not tested |

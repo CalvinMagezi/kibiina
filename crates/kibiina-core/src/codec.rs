@@ -24,6 +24,9 @@ pub const MAX_SEALED: usize = 1 << 20;
 pub const NONCE_LEN: usize = 24;
 /// Bytes of authentication tag at the end of the ciphertext.
 pub const TAG_LEN: usize = 16;
+/// The longest payload that fits in one entry: a sealed payload is the payload
+/// plus the nonce and the tag, and must not pass [`MAX_SEALED`].
+pub const MAX_PAYLOAD: usize = MAX_SEALED - NONCE_LEN - TAG_LEN;
 /// Ed25519 signature length.
 pub const SIGNATURE_LEN: usize = 64;
 
