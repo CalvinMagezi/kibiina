@@ -15,20 +15,19 @@ pub fn request_summary(request_code: &str) -> Result<(DeviceId, String), Error> 
     Ok((req.device, req.label))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 mod tests {
     use super::*;
+    use crate::Profile;
 
     #[test]
     fn a_request_names_its_device_and_label() {
-        let r = JoinRequest {
-            device: DeviceId([7; 32]),
-            agreement: [9; 32],
-            label: "farm iPad".into(),
-        };
-        let code = r.to_code(&Suite::default().hasher);
-        let (d, l) = request_summary(&code).unwrap();
-        assert_eq!((d, l.as_str()), (DeviceId([7; 32]), "farm iPad"));
+        let dir = std::env::temp_dir().join(format!("kibiina-peek-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = Profile::open(&dir, "farm iPad").unwrap();
+        let (d, l) = request_summary(&p.join_request_code()).unwrap();
+        assert_eq!((d, l.as_str()), (p.device_id(), "farm iPad"));
         assert!(request_summary("kib1-req-nonsense").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
