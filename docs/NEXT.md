@@ -64,6 +64,8 @@ For each, write down: the problem it solves for a person with little money, how
 many people it reaches, what it costs in minutes, bytes and things to remember,
 and what we can measure first.
 
+A proposed path that uses several of these at once is in `docs/briefs/BRIEF-04-lab-circle-self-hosting.md`: one real project, with its history and releases, hosted inside a circle on devices we already own. It waits for the maintainer's yes and does not move anything above.
+
 ## Rules that still hold
 
 No invented cryptography. No consensus or tokens. `kibiina-core` stays pure.
