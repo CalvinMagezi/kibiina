@@ -16,6 +16,10 @@ use crate::recover::h;
 
 /// Domain label for checkpoints (spec 01).
 pub const LABEL_CHECKPOINT: &str = "circle/v0/checkpoint";
+/// The post-quantum signature scheme in a checkpoint: ML-DSA-65 (spec 08).
+pub const PQ_SUITE_MLDSA65: u64 = 1;
+const PQ_PUBLIC_LEN: usize = 1952;
+const PQ_SIGNATURE_LEN: usize = 3309;
 const MAX_AUTHORS: u64 = 4096;
 const MAX_CHAIN: u64 = 5_000_000;
 
@@ -28,6 +32,28 @@ pub struct Checkpoint {
     pub root: [u8; 32],
     pub signer: DeviceId,
     pub signature: Vec<u8>,
+    /// A second signature that a quantum computer cannot forge. Without it a
+    /// checkpoint only stands as long as Ed25519 does (spec 08).
+    pub pq: Option<PqSignature>,
+}
+
+/// The second, post-quantum signature of a checkpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PqSignature {
+    pub suite: u64,
+    pub public: Vec<u8>,
+    pub signature: Vec<u8>,
+}
+
+/// What the second signature adds, as far as this program could check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Durable {
+    /// It carries a post-quantum signature and it verified. Holds the fingerprint of the key.
+    Yes([u8; 32]),
+    /// It has none: it stands only as long as Ed25519 does.
+    No,
+    /// It carries one, but this build cannot check it (the browser build). Not a pass.
+    Unchecked([u8; 32]),
 }
 
 type Heads = Vec<(DeviceId, u64, EntryId)>;
@@ -57,33 +83,77 @@ fn statement(circle: &CircleId, ms: u64, count: u64, root: &[u8; 32]) -> [u8; 32
     )
 }
 
+/// What the post-quantum signature covers: the statement, who signed with
+/// Ed25519, and the scheme, so none of them can be swapped.
+fn pq_statement(cp: &Checkpoint, suite: u64) -> [u8; 32] {
+    h(
+        LABEL_CHECKPOINT,
+        &[
+            b"pq-statement",
+            &statement(&cp.circle, cp.moment_ms, cp.count, &cp.root),
+            &cp.signer.0,
+            &suite.to_be_bytes(),
+        ],
+    )
+}
+
+/// The fingerprint of a post-quantum public key: all 256 bits of a hash, so a
+/// partner who keeps it is safe against a quantum search too.
+pub fn pq_fingerprint(public: &[u8]) -> [u8; 32] {
+    h(LABEL_CHECKPOINT, &[b"pq-key", public])
+}
+
 impl Checkpoint {
+    /// The code. With a post-quantum signature it is long (about 10,500
+    /// characters), so it is best kept and sent as a file.
     pub fn to_code(&self) -> String {
         let mut e = Enc::new();
-        e.array(6)
+        e.array(if self.pq.is_some() { 9 } else { 6 })
             .bytes(&self.circle.0)
             .uint(self.moment_ms)
             .uint(self.count)
             .bytes(&self.root)
             .bytes(&self.signer.0)
             .bytes(&self.signature);
+        if let Some(pq) = &self.pq {
+            e.uint(pq.suite).bytes(&pq.public).bytes(&pq.signature);
+        }
         wrap(&Suite::default().hasher, "chk", e.finish())
     }
 
     pub fn from_code(code: &str) -> Result<Self, Error> {
         let body = unwrap_code(&Suite::default().hasher, "chk", code)?;
         let mut d = Dec::new(&body);
-        if d.array()? != 6 {
+        let items = d.array()?;
+        if items != 6 && items != 9 {
             return Err(Error::BadEncoding("checkpoint shape"));
         }
-        let c = Self {
+        let mut c = Self {
             circle: CircleId(d.bytes_exact::<32>()?),
             moment_ms: d.uint()?,
             count: d.uint()?,
             root: d.bytes_exact::<32>()?,
             signer: DeviceId(d.bytes_exact::<32>()?),
             signature: d.bytes_exact::<64>()?.to_vec(),
+            pq: None,
         };
+        if items == 9 {
+            let suite = d.uint()?;
+            if suite != PQ_SUITE_MLDSA65 {
+                return Err(Error::UnknownSuite(u8::try_from(suite).unwrap_or(u8::MAX)));
+            }
+            c.pq = Some(PqSignature {
+                suite,
+                public: d.bytes(PQ_PUBLIC_LEN)?.to_vec(),
+                signature: d.bytes(PQ_SIGNATURE_LEN)?.to_vec(),
+            });
+            let pq = c.pq.as_ref().expect("just set");
+            if pq.public.len() != PQ_PUBLIC_LEN || pq.signature.len() != PQ_SIGNATURE_LEN {
+                return Err(Error::BadEncoding(
+                    "post-quantum signature has the wrong size",
+                ));
+            }
+        }
         d.end()?;
         Ok(c)
     }
@@ -95,6 +165,31 @@ impl Checkpoint {
             &statement(&self.circle, self.moment_ms, self.count, &self.root),
             &self.signature,
         )
+    }
+
+    /// What the second signature adds. An invalid one is an error: a checkpoint
+    /// that claims to be durable and is not must never pass as an old one.
+    pub fn durable(&self) -> Result<Durable, Error> {
+        let Some(pq) = &self.pq else {
+            return Ok(Durable::No);
+        };
+        let fp = pq_fingerprint(&pq.public);
+        #[cfg(feature = "pq-checkpoint")]
+        {
+            if kibiina_crypto::pq_sign::verify(
+                &pq.public,
+                &pq_statement(self, pq.suite),
+                &pq.signature,
+            ) {
+                Ok(Durable::Yes(fp))
+            } else {
+                Err(Error::BadSignature)
+            }
+        }
+        #[cfg(not(feature = "pq-checkpoint"))]
+        {
+            Ok(Durable::Unchecked(fp))
+        }
     }
 }
 
@@ -148,20 +243,39 @@ impl Profile {
             .device
             .signer
             .sign(&statement(&circle, ms, count, &root));
+        let signer = self.device_id();
         let mut e = Enc::new();
         put_heads(&mut e, &heads);
         self.store.kv_set(
             &format!("checkpoint/{}", kibiina_core::hex::encode(&root)),
             &e.finish(),
         )?;
-        Ok(Checkpoint {
+        #[allow(unused_mut)]
+        let mut cp = Checkpoint {
             circle,
             moment_ms: ms,
             count,
             root,
-            signer: self.device_id(),
+            signer,
             signature,
-        })
+            pq: None,
+        };
+        // The second signature, from a key made from this device's signing seed.
+        #[cfg(feature = "pq-checkpoint")]
+        {
+            let msg = pq_statement(&cp, PQ_SUITE_MLDSA65);
+            let sig =
+                kibiina_crypto::pq_sign::sign(&self.device.seed, &msg, &kibiina_crypto::OsEntropy)
+                    .ok_or(Error::BadEncoding(
+                        "could not make the post-quantum signature",
+                    ))?;
+            cp.pq = Some(PqSignature {
+                suite: PQ_SUITE_MLDSA65,
+                public: kibiina_crypto::pq_sign::public_from_signing_seed(&self.device.seed),
+                signature: sig,
+            });
+        }
+        Ok(cp)
     }
 
     /// For each author in a checkpoint, the links from the checkpoint to today,
@@ -203,13 +317,41 @@ pub struct Verified {
     pub authors_checked: usize,
     /// Entries added since the checkpoint, by those authors.
     pub entries_since: u64,
+    /// Whether the checkpoint also stands against a quantum computer.
+    pub durable: Durable,
 }
 
 /// Check a checkpoint and a proof. Needs no account, no circle and no key
 /// except the public key inside the checkpoint.
 pub fn verify(cp: &Checkpoint, proof: &[u8]) -> Result<Verified, Error> {
+    verify_pinned(cp, proof, None)
+}
+
+/// As [`verify`], and when `pinned` is given (the fingerprint of the
+/// post-quantum key from the first checkpoint this partner kept), the
+/// checkpoint must be signed by that same key. Without a pin, a later forger
+/// could bring a checkpoint under a key of their own. The pin is what makes the
+/// second signature mean something, so a partner should keep the fingerprint of
+/// the first one they get.
+pub fn verify_pinned(
+    cp: &Checkpoint,
+    proof: &[u8],
+    pinned: Option<[u8; 32]>,
+) -> Result<Verified, Error> {
     if !cp.signature_ok() {
         return Err(Error::BadSignature);
+    }
+    let durable = cp.durable()?;
+    if let Some(pin) = pinned {
+        let seen = match durable {
+            Durable::Yes(fp) | Durable::Unchecked(fp) => Some(fp),
+            Durable::No => None,
+        };
+        if seen != Some(pin) {
+            return Err(Error::BadEncoding(
+                "this checkpoint is not signed by the long-term key you pinned",
+            ));
+        }
     }
     let mut d = Dec::new(proof);
     if d.array()? != 2 {
@@ -265,5 +407,6 @@ pub fn verify(cp: &Checkpoint, proof: &[u8]) -> Result<Verified, Error> {
     Ok(Verified {
         authors_checked: heads.len(),
         entries_since: since,
+        durable,
     })
 }
