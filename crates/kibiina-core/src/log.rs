@@ -136,7 +136,9 @@ impl Log {
             return Err(Error::BadSignature);
         }
         // 5. chain
-        let chain = self.chains.entry(h.author).or_default();
+        // Read the chain without creating one: an entry that is turned away
+        // must leave no trace, or throwaway keys fill `authors()` (G-174).
+        let chain: &[Entry] = self.chains.get(&h.author).map_or(&[], Vec::as_slice);
         let have = chain.len() as u64;
         if h.seq <= have {
             let existing = &chain[(h.seq - 1) as usize];
@@ -189,10 +191,7 @@ impl Log {
         if is_clock_suspect(now_ms, h.hlc) {
             self.suspect.insert(entry.id);
         }
-        self.chains
-            .get_mut(&h.author)
-            .expect("just used")
-            .push(entry);
+        self.chains.entry(h.author).or_default().push(entry);
         Ok(outcome)
     }
 
