@@ -278,7 +278,10 @@ export class Kibiina {
   }
 
   /** Check a checkpoint and a proof. Needs no circle. */
-  verifyProof(code: string, proof: Uint8Array): { authors: number; entriesSince: number } {
+  verifyProof(
+    code: string,
+    proof: Uint8Array,
+  ): { authors: number; entriesSince: number; durable: "yes" | "no" | "unchecked" } {
     return JSON.parse(this.wasm.verifyProof(code, proof));
   }
 
