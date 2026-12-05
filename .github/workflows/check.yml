@@ -202,9 +202,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: npm install -g playwright@1.65.2 typescript@6.0.3 && playwright install --with-deps chromium # zizmor: ignore[adhoc-packages]
-      - run: ./scripts/web-test.sh
-        env:
-          NODE_PATH: /usr/local/lib/node_modules
+      # setup-node installs into the tool cache, not /usr/local, so ask npm where globals live.
+      - name: Run the browser scenarios
+        run: NODE_PATH="$(npm root -g)" ./scripts/web-test.sh
 
   all-green:
     # Named by event, so the push run (the branch's own scanner) cannot satisfy the required check.
