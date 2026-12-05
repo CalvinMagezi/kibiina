@@ -134,6 +134,33 @@ fn s09_a_cut_segment_is_dropped_whole_and_earlier_ones_are_kept() {
 }
 
 #[test]
+fn s09b_a_cut_segment_is_read_again_once_it_is_whole() {
+    // G-130: a segment that did not open used to be remembered as dealt with, so a
+    // half-synced folder (or a store that served junk once) hid that author's
+    // entries for good, even after the file was whole again.
+    let (f, a) = owner_with(1100);
+    let store = MemBlindStore::new();
+    do_push(&a, &f, &store).unwrap();
+    let last = store.names().last().unwrap().clone();
+    let whole = store.get(&last).unwrap().unwrap();
+    store.tamper(&last, whole[..whole.len() / 2].to_vec());
+    let mut b = blank(&f);
+    let mut seen = BTreeSet::new();
+    let r = do_pull(&mut b, &store, &mut seen).unwrap();
+    assert_eq!(r.unreadable, 1);
+    assert_eq!(b.log().len(), 1000);
+    assert!(
+        !seen.contains(&last),
+        "a segment that did not open is not remembered"
+    );
+    store.tamper(&last, whole);
+    let r = do_pull(&mut b, &store, &mut seen).unwrap();
+    assert_eq!(r.unreadable, 0);
+    assert_eq!(b.log().len(), 1101, "the rest arrives on the next pull");
+    assert_eq!(hash(&a), hash(&b));
+}
+
+#[test]
 fn s12_serving_old_segments_again_changes_nothing() {
     let (f, a) = owner_with(20);
     let store = MemBlindStore::new();

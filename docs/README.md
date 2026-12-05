@@ -27,6 +27,7 @@ Pick the line that sounds like you.
 | `LAB.md` | the device lab: tests that need real devices and people |
 | `INSTALL.md` | getting the command onto a device, checking it, running the tests |
 | `ADD_A_DEVICE.md` | bringing a new device into a circle, step by step, with files instead of pasted codes |
+| `LAB-RUN-1.md` | the first morning on real devices: commands, expected output, time budgets, where results go |
 | `RELEASING.md` | how a release is made and what it does not yet promise |
 | `HOSTING.md` | where the static page and the blind store can live |
 | `HUB.md` | the hub: one command to serve a circle's sealed files to other devices, and how it stays safe on a poor road |
