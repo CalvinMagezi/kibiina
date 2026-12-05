@@ -16,15 +16,23 @@ A new device cannot open the `member.add` that admits it, since the entry is
 sealed under a key it lacks (G-021, ADR-0013). So the first keys travel in a
 code, outside the log:
 
-1. The new device makes its keys and shows a **request code**: device id, agreement public key and a label. Nothing in it is secret.
+1. The new device makes its keys and shows a **request code**: device id, agreement public key (with its suite byte, spec 01) and a label. Nothing in it is secret.
 2. An admin runs `invite` on it. This writes `member.add` and prints an **invite code**: the circle id, the circle's name and every epoch key the device may read, each sealed to its agreement key.
 3. The new device opens the keys with its own agreement secret, learns the circle and syncs the history.
+
+The **request code** of a suite 2 device is about 2,400 characters, because it holds the 1,217 byte key. That is too long to type and long for a chat line, so it travels as a file (`kibiina request --out file`, then `kibiina invite @file`) or, later, a QR code (about 2,900 bytes fit). It is not a secret. The invite code carries one 1,193 byte box per epoch.
 
 Both codes are `kib1-`, a kind word and base32 with a four-byte check, so a
 mistyped or cut-off code is refused with a plain message. The device id
 fingerprint, not only the label, must be shown to the person who approves (G-023).
 
 ## Control entry kinds
+
+Wherever the table names an **agreement key**, the payload holds the 33 byte
+wire form: the suite byte, then the key (spec 01, rule 5). A payload that names
+an unknown suite, has the wrong length for its suite (33 bytes for suite 1, 1,217 for
+suite 2), or holds a bare 32 byte key, cannot be decoded, so the entry
+is invalid under rule 5 below. Vectors V021 and V025 pin this.
 
 | Kind | Payload | Signed by |
 |------|---------|-----------|

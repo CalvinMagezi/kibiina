@@ -75,7 +75,7 @@ fn vector(id: &str, purpose: &str, inputs: J, expected: J) -> (String, String) {
             "note",
             s("Keys and secrets in this file are throwaway test values."),
         ),
-        ("format_version", J::N(0)),
+        ("format_version", J::N(1)),
         ("inputs", inputs),
         ("expected", expected),
     ]);
@@ -85,10 +85,21 @@ fn vector(id: &str, purpose: &str, inputs: J, expected: J) -> (String, String) {
     (id.to_string(), out)
 }
 
+/// A well-formed suite 1 key made of one repeated byte. Not a real key.
+fn key(b: u8) -> Vec<u8> {
+    [&[1u8][..], &[b; 32]].concat()
+}
+
+/// A suite 2 sized key made of one repeated byte. The right shape, not a real key.
+fn key2(b: u8) -> Vec<u8> {
+    [&[2u8][..], &vec![b; 1216]].concat()
+}
+
 fn err_name(e: &Error) -> &'static str {
     match e {
         Error::BadEncoding(_) => "BadEncoding",
         Error::UnknownVersion(_) => "UnknownVersion",
+        Error::UnknownSuite(_) => "UnknownSuite",
         Error::WrongCircle => "WrongCircle",
         Error::BadId => "BadId",
         Error::BadSignature => "BadSignature",
@@ -105,7 +116,7 @@ fn err_name(e: &Error) -> &'static str {
 
 fn check_no(e: &Error) -> u64 {
     match e {
-        Error::BadEncoding(_) | Error::UnknownVersion(_) => 1,
+        Error::BadEncoding(_) | Error::UnknownVersion(_) | Error::UnknownSuite(_) => 1,
         Error::WrongCircle => 2,
         Error::BadId => 3,
         Error::BadSignature => 4,
@@ -344,10 +355,10 @@ fn all_vectors() -> Vec<(String, String)> {
         "BadEncoding",
     ));
     let mut b = encode_header(&min);
-    b[1] = 1;
+    b[1] = 2;
     v.push(header_negative(
         "V012",
-        "Unknown format version",
+        "Unknown format version (2). Format 0 had no suite ids and is not read either",
         &b,
         "UnknownVersion",
     ));
@@ -438,6 +449,7 @@ fn all_vectors() -> Vec<(String, String)> {
     ));
 
     v.extend(membership_vectors());
+    v.extend(suite_vectors());
     v.push(recovery_vector());
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
@@ -445,7 +457,7 @@ fn all_vectors() -> Vec<(String, String)> {
 
 fn header_json(h: &Header) -> J {
     J::O(vec![
-        ("v", J::N(0)),
+        ("v", J::N(1)),
         ("circle_hex", hx(&h.circle.0)),
         ("author_hex", hx(&h.author.0)),
         ("seq", J::N(h.seq)),
@@ -574,14 +586,14 @@ fn membership_vectors() -> Vec<(String, String)> {
     let payloads = [
         Control::Create {
             tag: "farm".into(),
-            creator_agreement: [1; 32],
+            creator_agreement: key(1),
             recovery: d(2),
-            recovery_agreement: [3; 32],
+            recovery_agreement: key(3),
             sealed_keys: vec![(d(4), vec![9; 8])],
         },
         Control::Add {
             device: d(5),
-            agreement: [6; 32],
+            agreement: key2(6),
             role: Role::Contributor,
             label: "phone".into(),
             allowed_kinds: vec!["farm.old_record".into()],
@@ -612,7 +624,7 @@ fn membership_vectors() -> Vec<(String, String)> {
         },
         Control::RecoveryReplace {
             device: d(8),
-            agreement: [9; 32],
+            agreement: key(9),
             pin: 4,
         },
     ];
@@ -791,9 +803,9 @@ fn membership_vectors() -> Vec<(String, String)> {
     };
     let create = Control::Create {
         tag: "farm".into(),
-        creator_agreement: [0xA1; 32],
+        creator_agreement: key(0xA1),
         recovery: recovery.device_id(),
-        recovery_agreement: [0xA2; 32],
+        recovery_agreement: key(0xA2),
         sealed_keys: vec![],
     };
     let genesis = mk(
@@ -808,7 +820,7 @@ fn membership_vectors() -> Vec<(String, String)> {
     let circle = circle_id_of(&suite.hasher, &genesis.id);
     let add = Control::Add {
         device: writer.device_id(),
-        agreement: [0xA3; 32],
+        agreement: key(0xA3),
         role: Role::Writer,
         label: "farm iPad".into(),
         allowed_kinds: vec![],
@@ -883,6 +895,116 @@ fn membership_vectors() -> Vec<(String, String)> {
 
 /// V024: the recovery phrase and the keys it gives. At the production settings,
 /// so the vector also pins the Argon2id cost.
+/// V025 and V026: suite ids on keys and on sealed boxes (ADR-0019).
+fn suite_vectors() -> Vec<(String, String)> {
+    use kibiina_core::cbor::Enc;
+    use kibiina_core::crypto::KeyAgreement;
+    use kibiina_core::membership::Control;
+
+    let suite = Suite::default();
+    let mut out = Vec::new();
+
+    // V025: a control payload whose agreement key names an unknown suite, has
+    // the wrong length for its suite, or has no suite byte, is rejected.
+    let device = [8u8; 32];
+    let payload = |agreement: &[u8]| {
+        let mut e = Enc::new();
+        e.array(3).bytes(&device).bytes(agreement).uint(4);
+        e.finish()
+    };
+    let cases: Vec<(&str, Vec<u8>, &str)> = vec![
+        ("suite 1, 33 bytes", payload(&key(9)), "accepted"),
+        ("suite 2, 1217 bytes", payload(&key2(9)), "accepted"),
+        (
+            "unknown suite 9",
+            payload(&[&[9u8][..], &[9u8; 32]].concat()),
+            "UnknownSuite",
+        ),
+        (
+            "suite 0",
+            payload(&[&[0u8][..], &[9u8; 32]].concat()),
+            "UnknownSuite",
+        ),
+        (
+            "no suite byte, a bare 32 byte key that starts with 1",
+            payload(&[1u8; 32]),
+            "BadEncoding",
+        ),
+        (
+            "suite 2 but only 33 bytes",
+            payload(&[&[2u8][..], &[9u8; 32]].concat()),
+            "BadEncoding",
+        ),
+        (
+            "suite 1 but 1217 bytes",
+            payload(&[&[1u8][..], &[9u8; 1216]].concat()),
+            "BadEncoding",
+        ),
+        ("empty", payload(&[]), "BadEncoding"),
+    ];
+    let mut inputs = Vec::new();
+    let mut verdicts = Vec::new();
+    for (why, bytes, want) in &cases {
+        let got = Control::decode("recovery.replace", bytes);
+        match &got {
+            Ok(_) => assert_eq!(*want, "accepted", "{why}"),
+            Err(e) => assert_eq!(err_name(e), *want, "{why}"),
+        }
+        verdicts.push(s(want));
+        inputs.push(J::O(vec![("why", s(why)), ("payload_hex", hx(bytes))]));
+    }
+    out.push(vector(
+        "V025",
+        "A recovery.replace payload: the agreement key starts with a suite byte and must have that suite's length (suite 1: 33 bytes, suite 2: 1217). Unknown suites, wrong lengths and the old suite-less form are rejected. The key itself is not checked at decode",
+        J::O(vec![("kind", s("recovery.replace")), ("cases", J::A(inputs))]),
+        J::O(vec![("verdicts", J::A(verdicts))]),
+    ));
+
+    // V026: a sealed box starts with the suite byte. Throwaway secret.
+    let secret = [0x26u8; 32];
+    let mut boxes = Vec::new();
+    let mut expect = Vec::new();
+    for (suite_no, seed) in [(1u8, 26u64), (2u8, 27u64)] {
+        let public = suite.boxes.agreement_public_in(&secret, suite_no).unwrap();
+        let sealed = suite
+            .boxes
+            .seal_to(&public, b"epoch key", &TestEntropy::new(seed))
+            .unwrap();
+        assert_eq!(sealed[0], suite_no);
+        assert_eq!(
+            suite.boxes.open_sealed(&secret, &sealed).as_deref(),
+            Some(&b"epoch key"[..])
+        );
+        let mut bad = sealed.clone();
+        bad[0] = 9;
+        assert!(suite.boxes.open_sealed(&secret, &bad).is_none());
+        boxes.push(J::O(vec![
+            ("suite", J::N(u64::from(suite_no))),
+            ("agreement_public_hex", hx(&public)),
+            ("sealed_hex", hx(&sealed)),
+            ("sealed_unknown_suite_hex", hx(&bad)),
+        ]));
+        expect.push(J::O(vec![
+            ("suite", J::N(u64::from(suite_no))),
+            ("sealed_len", J::N(sealed.len() as u64)),
+        ]));
+    }
+    out.push(vector(
+        "V026",
+        "A sealed box starts with a suite byte (1 = X25519 sealed box, 2 = X-Wing hybrid with XChaCha20-Poly1305). A box with another first byte never opens. The same throwaway secret serves both suites. Suite 2 is 1 + 1088 + 32 + 24 + plaintext + 16 bytes",
+        J::O(vec![
+            ("agreement_secret_hex", hx(&secret)),
+            ("boxes", J::A(boxes)),
+        ]),
+        J::O(vec![
+            ("plaintext_hex", hx(b"epoch key")),
+            ("unknown_suite_opens", s("false")),
+            ("boxes", J::A(expect)),
+        ]),
+    ));
+    out
+}
+
 fn recovery_vector() -> (String, String) {
     use kibiina_core::crypto::KeyAgreement;
     use kibiina_crypto::recovery::{PRODUCTION, derive};
