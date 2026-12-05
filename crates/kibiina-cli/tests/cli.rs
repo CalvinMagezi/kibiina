@@ -653,3 +653,21 @@ fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
     assert!(list.contains("bought feed"), "{list}");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// Any command opens a home, and that used to fix the device's name for good.
+#[test]
+fn a_label_given_later_still_names_a_device_that_has_not_joined() {
+    let base = scratch("label");
+    let (a, b) = (
+        base.join("a").to_string_lossy().into_owned(),
+        base.join("b").to_string_lossy().into_owned(),
+    );
+    kibiina(&["init", "farm", "--home", &a]);
+    // The first thing a new person types is not always `request`.
+    let (code, _, _) = kibiina(&["status", "--home", &b]);
+    assert_eq!(code, Some(1));
+    let (_, out, _) = kibiina(&["request", "--home", &b, "--label", "farm iPad"]);
+    let request = out.lines().last().unwrap().to_string();
+    let (_, out, _) = kibiina(&["invite", &request, "--home", &a]);
+    assert!(out.contains("Letting in \"farm iPad\""), "{out}");
+}

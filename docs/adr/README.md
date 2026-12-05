@@ -27,5 +27,6 @@ says it supersedes the old one.
 | 0019 | Post-quantum: a suite id now, a hybrid key wrap, signed checkpoints that last | points 1 and 2 accepted and built, point 3 proposed |
 | 0020 | The explainer page may carry its own pictures and video | accepted, amends 0018 |
 | 0021 | The hub: a blind store over HTTP, in the command, with proofs and no TLS stack | proposed |
+| 0025 | Releases are signed with an offline key, and the installer checks it | proposed |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

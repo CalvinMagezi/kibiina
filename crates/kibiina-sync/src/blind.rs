@@ -39,6 +39,18 @@ pub trait BlindStore {
 
     /// Every name that starts with `prefix`, sorted.
     fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError>;
+
+    /// The names that start with `prefix` and sort after `after`, sorted. A store
+    /// that can answer this without sending the names before `after` saves a
+    /// slow link most of a listing (G-151). The default lists everything and
+    /// filters, so every store stays correct.
+    fn list_after(&self, prefix: &str, after: &str) -> Result<Vec<String>, StoreError> {
+        Ok(self
+            .list(prefix)?
+            .into_iter()
+            .filter(|n| n.as_str() > after)
+            .collect())
+    }
 }
 
 /// A borrowed store is a store, so two devices can share one in a test.
@@ -53,6 +65,10 @@ impl<T: BlindStore + ?Sized> BlindStore for &T {
 
     fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
         (**self).list(prefix)
+    }
+
+    fn list_after(&self, prefix: &str, after: &str) -> Result<Vec<String>, StoreError> {
+        (**self).list_after(prefix, after)
     }
 }
 
