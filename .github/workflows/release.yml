@@ -24,6 +24,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0 # the guard below needs main's history
+      # A release comes from main, so its checks have all run on the way in.
+      - name: The tagged commit is on main
+        if: github.ref_type == 'tag'
+        run: |
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "the tagged commit $GITHUB_SHA is not on main: merge it first, then tag" >&2
+            exit 1
+          fi
       - name: Work out the version
         id: version
         env:

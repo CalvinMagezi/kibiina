@@ -22,7 +22,7 @@ licences and `docs/INSTALL.md`.
 
 ## Cutting one
 
-1. Pick the commit. Its `check` run on `main` must be green: the personal-data
+1. Pick the commit. It must be on `main` (the workflow refuses a tag on any other commit). Its `check` run must be green: the personal-data
    scan, secret scan, supply chain, workflow lint, gates and the install road
    (`packaging`). A release is a publication, and nothing here replaces those.
 2. Set the version in the root `Cargo.toml` (`[workspace.package]`). It is
