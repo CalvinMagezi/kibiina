@@ -279,6 +279,18 @@ impl Profile {
         self.folder.as_deref()
     }
 
+    /// Change this device's name, but only while it is in no circle. Once it has
+    /// joined, its name is part of the circle's history and does not change here.
+    /// Returns whether the name was changed.
+    pub fn rename_before_joining(&mut self, label: &str) -> Result<bool, Error> {
+        if self.circle.is_some() || label == self.label {
+            return Ok(false);
+        }
+        self.store.kv_set("label", label.as_bytes())?;
+        self.label = label.to_string();
+        Ok(true)
+    }
+
     pub fn set_folder(&mut self, folder: &Path) -> Result<(), Error> {
         self.store
             .kv_set("folder", folder.to_string_lossy().as_bytes())?;
