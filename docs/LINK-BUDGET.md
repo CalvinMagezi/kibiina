@@ -1,0 +1,256 @@
+# Link budget: what a sync costs on weak and costly links
+
+Measured on the code, in virtual time, with one command. Written 2026-12-05.
+Gaps G-150 and up in `GAPS.md` come from this page.
+
+## Why this page exists
+
+The people we build for pay for every megabyte and lose the connection in the
+middle of a transfer. If a sync costs too much, takes too long or cannot finish
+after a cut, the farm app is a toy, however good the cryptography is. This page
+puts numbers on that so we fix the biggest problem first and not the most
+interesting one.
+
+The short version, before the detail:
+
+1. **Money is not the main problem. Finishing is.** At about UGX 5,000 a
+   gigabyte (below), a writer's phone spends under UGX 100 a month on sync at a
+   history of 500 notes. What hurts is a catch-up or a photograph that never
+   completes on a link that drops every few tens of kilobytes (G-150, G-153), and
+   a catch-up of 500 notes that takes 4 minutes on 2G because it makes 507
+   requests (G-152).
+2. **An idle sync costs more the longer a farm has been using Kibiina** (G-151).
+   At 500 notes in 500 files an idle sync reads a 36 KB listing, and a device
+   that writes reads it twice. At 5,000 notes that is ten times more, every sync,
+   to learn that nothing changed.
+3. **The payload is small. The overhead is large.** A 100-byte note costs about
+   236 bytes in the store and one request of about 500 bytes of headers on top.
+   Joining records into fewer, larger files (G-152) cut a 500 note catch-up from
+   4.4 minutes to 19.5 seconds on EDGE, with no change to the wire format.
+
+## How to reproduce
+
+```sh
+cargo test -p kibiina-node --test link_budget                      # the guards, quick
+cargo test -p kibiina-node --test link_budget report -- --ignored --nocapture   # the table below
+```
+
+Real devices (SQLite, real keys, real sealing) sync through one shared blind
+store. Two small wrappers sit between them (`crates/kibiina-sync`):
+
+- `MeteredStore` counts store calls and payload bytes. It costs nothing when
+  unused, and an app can read it to show "data used" (G-157).
+- `SimLink` pretends to be a bad link on a virtual clock: rate, round trip,
+  packet loss, a cut part way through a transfer, a link that is up for 20 seconds
+  and down for 40. Same seed, same numbers, on any machine, with no root and no
+  real waiting. Linux `tc netem` needs root and does not run on a laptop or on
+  every CI, so it is not the base. It is still worth running once on a lab
+  device against the hub (G-156).
+
+The links, all in `LinkProfile`:
+
+| Name | Rate (down/up) | Round trip | Packet loss | Cuts |
+|------|----------------|-----------:|------------:|------|
+| 3G | 1.5 Mbit/s, 0.5 Mbit/s | 120 ms | 1% | none |
+| 2G (EDGE) | 50 kbit/s both | 300 ms | 5% | none |
+| 2G, cut about every 100 KB | as EDGE | 300 ms | 5% | mean 100 KB per connection |
+| 2G, cut about every 30 KB | as EDGE | 300 ms | 5% | mean 30 KB per connection |
+| 3G, up 20 s then down 40 s | as 3G | 120 ms | 1% | link gone 2 of every 3 minutes |
+
+What each request adds: 300 bytes of request headers and 200 of reply headers,
+and a new connection costs 3 round trips and 3.7 KB (a TLS handshake with a
+certificate chain). These are estimates for a plain HTTPS road, not measured on
+the hub, and they matter: **On the wire** below includes them, **Payload** does
+not.
+
+A cut that lands while a request is still going up leaves the store untouched. A
+cut that lands while the reply comes down leaves the write done and the caller
+unsure. Both must end with equal devices, and `link_budget.rs` checks that.
+
+## What the model leaves out
+
+TCP slow start (large transfers come out a little faster than real), other apps
+sharing the link, radio sleep and tower changes, and any real phone. Treat time as
+a floor and bytes as a close guide. Nothing here has run on a real phone or over
+the real hub (G-156).
+
+## Results
+
+Each row is one job. **Payload** is what Kibiina asked of the store (names and
+bodies). **On the wire** adds headers, handshakes and resent packets, and counts
+what was wasted on tries that failed. **Tries** is how many times the sync was
+started (with 1 s, 2 s, 4 s back-off up to a minute), and gives up at 40.
+
+| What | Link | Store calls | Payload up | Payload down | On the wire | Time | Tries | Wasted |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| Idle sync, reader, 0 notes in 0 files | 3G | 4 | 287 B | 573 B | 6.6 KB | 0.9 s | 1 | 0 B |
+| Idle sync, reader, 0 notes in 0 files | 2G (EDGE) | 3 | 216 B | 288 B | 6.2 KB | 3.4 s | 1 | 0 B |
+| Idle sync, writer, 0 notes in 0 files | 2G (EDGE) | 3 | 216 B | 360 B | 6.3 KB | 3.4 s | 1 | 0 B |
+| Idle sync, reader, 10 notes in 10 files | 3G | 4 | 287 B | 1221 B | 7.2 KB | 0.9 s | 1 | 0 B |
+| Idle sync, reader, 10 notes in 10 files | 2G (EDGE) | 3 | 216 B | 936 B | 6.8 KB | 3.5 s | 1 | 0 B |
+| Idle sync, writer, 10 notes in 10 files | 2G (EDGE) | 3 | 216 B | 1656 B | 7.6 KB | 3.6 s | 1 | 0 B |
+| Idle sync, reader, 100 notes in 100 files | 3G | 4 | 287 B | 7701 B | 13.9 KB | 0.9 s | 1 | 0 B |
+| Idle sync, reader, 100 notes in 100 files | 2G (EDGE) | 3 | 216 B | 7416 B | 14.9 KB | 5.4 s | 1 | 0 B |
+| Idle sync, writer, 100 notes in 100 files | 2G (EDGE) | 3 | 216 B | 14.6 KB | 24.6 KB | 7.5 s | 1 | 0 B |
+| Idle sync, reader, 500 notes in 500 files | 3G | 4 | 287 B | 36.5 KB | 43.5 KB | 1.1 s | 1 | 0 B |
+| Idle sync, reader, 500 notes in 500 files | 2G (EDGE) | 3 | 216 B | 36.2 KB | 47.8 KB | 11.8 s | 1 | 0 B |
+| Idle sync, writer, 500 notes in 500 files | 2G (EDGE) | 3 | 216 B | 72.2 KB | 86.2 KB | 18.6 s | 1 | 0 B |
+| Add one note and sync (100 notes before) | 3G | 4 | 629 B | 14.6 KB | 23.0 KB | 1.5 s | 1 | 0 B |
+| Other device fetches that one note | 3G | 5 | 358 B | 8115 B | 14.9 KB | 1.1 s | 1 | 0 B |
+| Add one note and sync (100 notes before) | 2G (EDGE) | 4 | 629 B | 14.6 KB | 23.2 KB | 7.6 s | 1 | 0 B |
+| Other device fetches that one note | 2G (EDGE) | 5 | 358 B | 8115 B | 14.9 KB | 4.8 s | 1 | 0 B |
+| New device catches up, 100 notes, one file each | 3G | 107 | 7885 B | 43.3 KB | 109.1 KB | 14.5 s | 1 | 0 B |
+| New device catches up, 100 notes, one file each | 2G (EDGE) | 107 | 7885 B | 43.3 KB | 111.3 KB | 54.4 s | 1 | 0 B |
+| New device catches up, 100 notes, one file each | 2G, cut about every 100 KB | 108 | 7902 B | 50.7 KB | 124.4 KB | 59.6 s | 2 | 899 B |
+| New device catches up, 100 notes, one file each | 2G, cut about every 30 KB | 111 | 7953 B | 73.0 KB | 162.6 KB | 86.0 s | 5 | 2252 B |
+| New device catches up, 500 notes, one file each | 3G | 507 | 36.3 KB | 209.3 KB | 505.6 KB | 66.9 s | 1 | 0 B |
+| New device catches up, 500 notes, one file each | 2G (EDGE) | 507 | 36.3 KB | 209.3 KB | 523.3 KB | 4.4 min | 1 | 0 B |
+| New device catches up, 500 notes, one file each | 2G, cut about every 100 KB | 516 | 36.4 KB | 535.2 KB | 925.1 KB | 9.9 min | 10 | 3968 B |
+| New device catches up, 500 notes, one file each | 2G, cut about every 30 KB | 19 | 971 B | 258.1 KB | 1292.9 KB | did not finish in 38.8 min | 40 | 989.9 KB |
+| New device catches up, 500 notes, one file | 3G | 9 | 927 B | 85.3 KB | 94.4 KB | 2.0 s | 1 | 0 B |
+| New device catches up, 500 notes, one file | 2G (EDGE) | 9 | 927 B | 85.3 KB | 95.8 KB | 19.5 s | 1 | 0 B |
+| New device catches up, 500 notes, one file | 2G, cut about every 100 KB | 12 | 978 B | 86.4 KB | 322.2 KB | 71.5 s | 4 | 210.8 KB |
+| New device catches up, 500 notes, one file | 2G, cut about every 30 KB | 41 | 751 B | 15.0 KB | 1233.4 KB | did not finish in 38.7 min | 40 | 1044.7 KB |
+| Restore from the words, 100 notes | 2G (EDGE) | 113 | 8588 B | 50.3 KB | 122.6 KB | 59.2 s | 1 | 0 B |
+| Send one 60 KB photograph | 3G | 6 | 60.9 KB | 360 B | 69.4 KB | 2.4 s | 1 | 0 B |
+| Send one 60 KB photograph | 2G (EDGE) | 6 | 60.9 KB | 360 B | 70.8 KB | 15.2 s | 1 | 0 B |
+| Send one 60 KB photograph | 2G, cut about every 100 KB | 6 | 60.9 KB | 360 B | 70.8 KB | 15.2 s | 1 | 0 B |
+| Send one 60 KB photograph | 2G, cut about every 30 KB | 162 | 10.2 KB | 20.5 KB | 1207.2 KB | did not finish in 39.6 min | 40 | 932.2 KB |
+| Send one 300 KB photograph | 3G | 10 | 301.6 KB | 360 B | 315.0 KB | 7.5 s | 1 | 0 B |
+| Send one 300 KB photograph | 2G (EDGE) | 10 | 301.6 KB | 360 B | 328.9 KB | 64.3 s | 1 | 0 B |
+| Send one 300 KB photograph | 2G, cut about every 100 KB | 27 | 302.6 KB | 3948 B | 457.1 KB | 1.9 min | 5 | 100.3 KB |
+| Send one 300 KB photograph | 2G, cut about every 30 KB | 162 | 10.5 KB | 20.8 KB | 1256.7 KB | did not finish in 39.8 min | 40 | 981.5 KB |
+| Add one note and sync | 3G, up 20 s then down 40 s | 4 | 616 B | 14.6 KB | 21.3 KB | 1.0 s | 1 | 0 B |
+| A day, writer's phone (500 notes before) | 3G | 40 | 105.2 KB | 440.8 KB | 605.9 KB | 12.7 s | 6 | 0 B |
+| A day, reader's phone (500 notes before) | 3G | 36 | 4572 B | 225.4 KB | 280.8 KB | 9.1 s | 6 | 0 B |
+| A day, writer's phone (500 notes before) | 2G (EDGE) | 40 | 105.2 KB | 440.8 KB | 633.4 KB | 2.2 min | 6 | 0 B |
+| A day, reader's phone (500 notes before) | 2G (EDGE) | 36 | 4572 B | 225.4 KB | 297.1 KB | 73.9 s | 6 | 0 B |
+
+Reading the table:
+
+- **Idle sync grows with history.** Reader: 0.6 KB of payload at 0 notes, 7.4 KB
+  at 100, 36 KB at 500. Writer: double that, because pull and push each list the
+  circle. The one new note that a sync is for costs 629 bytes up.
+- **Catch-up is one request per file.** 500 notes written one per sync make 500
+  files and 507 requests. The same notes in one file make 9 requests.
+- **A cut ends the old catch-up for good.** Before G-150 was fixed, a catch-up
+  that was cut kept nothing, so any history larger than one run of the link never
+  arrived. That is why the first run of the 60-note test could not finish in 200
+  tries. It is fixed here: progress is kept on every try.
+- **Rows that did not finish** are not a model quirk. On a link that drops every
+  30 KB, a 36 KB listing, an 85 KB file or a 64 KB photograph piece cannot be
+  transferred whole, and nothing in the store calls can be resumed part way (G-153).
+
+## The cost in shillings
+
+Prices, from Uganda press and operator pages read in 2026: a 1 GB to 1.5 GB
+no-expiry bundle is UGX 5,000, and a monthly 10 GB bundle is UGX 20,000 to 26,000
+(about UGX 2,000 a gigabyte at the big end). Small top-ups cost more per
+megabyte and many people buy them a few hundred shillings at a time. This page
+uses **UGX 5 per megabyte** and shows the range UGX 2 to UGX 10 in the last
+column. Prices move; check them before quoting. Sources: Kampala Edge Times
+(May 2026), MTN Uganda monthly bundle notice.
+
+A day for a writer's phone and a reader's phone on a farm with 500 notes already:
+six syncs each, six notes written by each side, one 100 KB photograph from the
+writer. The "A day" rows above, at 3G:
+
+| | On the wire a day | UGX a day at 5/MB | UGX a month | Range a month (2 to 10 UGX/MB) |
+|---|---:|---:|---:|---:|
+| Writer's phone | 606 KB | 3.0 | 91 | 36 to 182 |
+| Reader's phone | 281 KB | 1.4 | 42 | 17 to 84 |
+
+Other one-off costs at UGX 5 per MB, on 3G or EDGE (the bytes are the same):
+
+| Job | On the wire | UGX |
+|---|---:|---:|
+| One 60 KB photograph | 71 KB | 0.4 |
+| One 300 KB photograph | 329 KB | 1.6 |
+| New phone catches up on 500 notes, one file each | 523 KB | 2.6 |
+| The same 500 notes in one file | 96 KB | 0.5 |
+| Restore from the words, 100 notes | 123 KB | 0.6 |
+| Idle sync at 500 notes (writer) | 86 KB | 0.4 |
+| Idle sync at 0 notes | 6.3 KB | 0.03 |
+
+How it grows: the daily cost has two parts. The part that grows is listing. At
+500 notes the writer's day is about 440 KB of listing, so a farm with 5,000 notes
+in as many files would spend about 4.4 MB a day (UGX 22, about UGX 660 a month)
+until G-151 is fixed. That is still small money. It is a lot of **time** on 2G: 86
+KB of idle listing is 18.6 seconds per sync, and the phone keeps its radio
+awake all that time.
+
+What this says about priorities: UGX 100 a month is cheap next to what a dairy
+sale is worth, so do not spend a month saving bytes that cost UGX 5. Spend it on
+making sure a sync always finishes, on keeping the number of requests low
+because round trips and headers are most of the time on EDGE, and on never
+sending a photograph twice.
+
+## Findings, in order of what to fix
+
+| # | Finding | Evidence | Gap | State |
+|---|---------|----------|-----|-------|
+| 1 | A cut pull kept nothing it had fetched, so a catch-up bigger than one run of the link never finished | 60 notes, EDGE cut about 30 KB: failed 200 tries. After: finishes | G-150 | fixed in this change |
+| 2 | Idle sync lists the whole circle, twice for a writer | 36 KB reader, 72 KB writer at 500 notes | G-151 | open |
+| 3 | One request per file, and one file per sync that had news | 507 requests for 500 notes, 4.4 min on EDGE, against 9 requests and 19.5 s for one file | G-152 | open |
+| 4 | A file or a photograph piece larger than one run of the link cannot be sent or fetched | 85 KB segment and 64 KB piece never finish at a cut about every 30 KB. At 100 KB they finish with 210 KB wasted | G-153 | open, needs a decision |
+| 5 | Browsers ask the store for permission before every call from another site, and the reference store lets them remember it for 5 seconds | not measured here, see the gap | G-154 | open |
+| 6 | An empty idle sync costs 6.3 KB for 0.5 KB of payload: the handshake and three sets of headers | table | G-155 | open |
+| 7 | The model is unproven against a real link | none yet | G-156 | open |
+
+## What was fixed in this change
+
+- **G-150.** `pull` now ingests every segment that arrived before it returns a
+  store error, and `sync` and restore save that progress. Ingest judges no roles
+  (roles are judged by seq at replay, ADR-0012), so a part of the history is safe
+  to ingest alone. Test: `a_cut_catch_up_keeps_what_it_fetched_and_the_retry_fetches_only_the_rest`.
+- The harness itself: `MeteredStore`, `SimLink`, `LinkProfile`, a borrowed store
+  that is a store (`&T`), and `crates/kibiina-node/tests/link_budget.rs` with
+  three guards (cut catch-up converges, flapping link converges, a lost reply
+  duplicates nothing).
+
+## Proposals that need a decision (not done here)
+
+None of these touch the wire formats owned by the suite id, hybrid and checkpoint
+work (PRs 19, 21 and 24).
+
+1. **Listing deltas (G-151).** Add `list_after(prefix, after)` to `BlindStore`,
+   with a default that lists and filters so every store still works. Pull asks
+   for each known author's directory after the newest name it has seen. A
+   member's author tag is computable from the roster, so no listing of the
+   whole circle is needed. No change to names or files. The HTTP stores take an
+   `after` parameter.
+2. **Bigger, fewer files (G-152).** Push already writes one file per run of up to
+   500 entries. Add compaction: when an author has many small files, write one
+   file with the wider range, and let pull skip any file whose range a wider
+   listed file covers. Spec 05 already says "readers prefer the widest range" but
+   the code does not do it yet. No change to the format.
+3. **Resumable pieces (G-153).** Ranged GET for files (HTTP `Range`, a new
+   optional store call), and a byte cap on a segment (about 32 KB) and a smaller
+   photograph piece (16 KB instead of 64 KB) so that one piece fits in one run of
+   the link. Piece size is in the blob record, so readers that follow the record
+   handle any size, but that needs checking against the suite id change before it
+   is done.
+4. **Browser permission cache (G-154).** Send `access-control-max-age` from the
+   reference store and the hub so the browser asks once an hour and not every few
+   seconds. When the page and the store share one origin there is no such request.
+5. **Pointer and handshake (G-155).** Do not send the recovery pointer on every
+   sync (it is a body that the store then refuses). Remember per store that it is
+   there. A cheaper "anything new?" probe would let an idle sync cost one small
+   request: a single listing of just the newest name per author.
+6. **Compression.** Measured on 200 sample sale records of about 99 bytes each:
+   compressing each one alone saves 7%, because every entry is sealed on its own.
+   Compressing 200 together saves 96%, but that needs the app to write them as one
+   entry. So protocol-level compression is not worth building. An app that can
+   write a day of records as one entry should. Photographs are already compressed.
+7. **Show the data used (G-157).** Apps can read `MeteredStore` and show "this
+   sync used 12 KB". People on prepaid bundles budget by the kilobyte, and a
+   number they can see is a number they trust. Also offer "sync only on wifi" and a
+   sync that stays quiet when the balance is zero.
+
+## Still to measure
+
+Real phone and real network (Samsung A32, Intel and Apple-chip Macs on a throttled
+hotspot): run the hub with `tc netem` or a Network Link Conditioner profile and
+compare with this model. Slow start for large files. Battery. HTTP/2 headers
+(smaller than the 500 bytes assumed). The browser path through the HTTP store,
+including preflight (G-154).

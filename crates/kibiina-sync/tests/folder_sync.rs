@@ -484,3 +484,49 @@ fn segments_split_at_a_key_change_and_each_is_sealed_under_its_own_epoch() {
     .unwrap();
     assert_eq!(full.log().len(), 7);
 }
+
+/// G-150: a link that dies part way through a catch-up keeps what it fetched.
+/// Before, nothing was ingested until every segment had arrived, so a link
+/// that could not carry the whole history in one go (a cut every 30 KB, say)
+/// never finished, however often it tried.
+#[test]
+fn a_cut_catch_up_keeps_what_it_fetched_and_the_retry_fetches_only_the_rest() {
+    struct Cut<'a> {
+        inner: &'a MemBlindStore,
+        left: Cell<usize>,
+    }
+    impl BlindStore for Cut<'_> {
+        fn put_if_absent(&self, n: &str, b: &[u8]) -> Result<bool, StoreError> {
+            self.inner.put_if_absent(n, b)
+        }
+        fn get(&self, n: &str) -> Result<Option<Vec<u8>>, StoreError> {
+            if self.left.get() == 0 {
+                return Err(StoreError::Io("link dropped".into()));
+            }
+            self.left.set(self.left.get() - 1);
+            self.inner.get(n)
+        }
+        fn list(&self, p: &str) -> Result<Vec<String>, StoreError> {
+            self.inner.list(p)
+        }
+    }
+    // 1,200 entries make three segments (500 + 500 + 200) from one author.
+    let (f, a) = owner_with(1_200);
+    let store = MemBlindStore::new();
+    do_push(&a, &f, &store).unwrap();
+    assert_eq!(store.names().len(), 3);
+
+    let mut b = blank(&f);
+    let mut seen = BTreeSet::new();
+    let cut = Cut {
+        inner: &store,
+        left: Cell::new(2),
+    };
+    assert!(do_pull(&mut b, &cut, &mut seen).is_err());
+    assert_eq!(seen.len(), 2, "the two segments that arrived are done");
+    assert!(b.log().len() >= 1_000, "and their entries are kept");
+
+    let r = do_pull(&mut b, &store, &mut seen).unwrap();
+    assert_eq!(r.fetched, 1, "the retry fetches only what is missing");
+    assert_eq!(hash(&a), hash(&b));
+}
