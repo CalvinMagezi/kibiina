@@ -1,4 +1,6 @@
-<p align="center"><img src="brand/logo/kibiina-horizontal-color-on-light.svg" alt="kibiina" width="320"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="brand/logo/kibiina-horizontal-color-on-dark.svg"><img src="brand/logo/kibiina-horizontal-color-on-light.svg" alt="kibiina" width="320"></picture></p>
+
+<p align="center"><a href="https://calvinmagezi.github.io/kibiina/#video"><img src="site/media/video-poster.jpg" alt="Watch: Kibiina explained in three and a half minutes" width="640"></a><br><a href="https://calvinmagezi.github.io/kibiina/#video">Watch: Kibiina explained in three and a half minutes</a> (two AI voices, captions)</p>
 
 # Kibiina
 
@@ -70,9 +72,7 @@ source.
 
 ## See the idea first
 
-[![Watch: Kibiina explained in three and a half minutes (two AI voices, captions)](site/media/video-poster.jpg)](https://calvinmagezi.github.io/kibiina/#video)
-
-Watch it above, or read the page online: <https://calvinmagezi.github.io/kibiina/>
+Watch the video at the top of this page, or read the page online: <https://calvinmagezi.github.io/kibiina/>
 
 `site/` is one page that explains Kibiina in plain words, with a small live demonstration of the log. Open `site/index.html` in a browser or run `node tools/static-server.mjs site 8080`. It states the limits as plainly as the benefits (ADR-0018).
 
