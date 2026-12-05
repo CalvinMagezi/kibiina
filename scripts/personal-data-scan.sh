@@ -9,7 +9,8 @@
 # and committer identities and ref names, in every branch ($SCAN_REVS narrows the
 # revisions). --message scans a commit message, --text any other text, comments included.
 # Anything git sees as binary is refused outside brand assets, as are env, key
-# and log files.
+# and log files. Page media under site/media/ is allowed only when its SHA-256
+# and path are listed in site/media/SHA256SUMS, so a person reviews every byte.
 #
 # Patterns: the in-repo baseline (scripts/personal-data-baseline.txt), plus an
 # optional extra denylist (extended regexes, one per line) from the file
@@ -26,6 +27,15 @@ ALLOW="${PERSONAL_ALLOW:-.personal-data-allow}"
 # File types the text scan cannot read, so they may not be committed at all.
 BLOCKED='\.(png|jpe?g|heic|heif|gif|webp|tiff?|bmp|mov|mp4|pdf|db|sqlite3?|circle|log|pem|key|p12|pfx|zip|gz)$|(^|/)(\.env(\..*)?|denylist)$'
 BLOCKED_OK='^(brand/png/[^/]+|apps/hosting-probe/icon-[0-9]+)\.png$'
+MEDIA='^site/media/[a-z0-9-]+\.(webp|jpg|mp4)$'
+MEDIA_LIST=site/media/SHA256SUMS
+# True when stdin holds the exact bytes the manifest lists for this path.
+listed_media() {
+    local sum
+    [[ "$1" =~ $MEDIA ]] && [ -f "$MEDIA_LIST" ] || return 1
+    sum=$(shasum -a 256) || die "shasum failed"
+    grep -qxF -- "${sum%% *}  $1" "$MEDIA_LIST"
+}
 # Names arrive unquoted, and an extension in capitals is the same file type.
 gitq() { git -c core.quotepath=off "$@"; }
 blocked() {
@@ -53,6 +63,9 @@ raw_blobs() {
 refused_files() {
     local sha path
     while IFS=$'\t' read -r sha path; do
+        if [[ "$path" =~ $MEDIA ]] && git cat-file blob "$sha" | listed_media "$path"; then
+            continue
+        fi
         if blocked "$path"; then
             echo "file type not allowed: $path"
         elif ! [[ "$path" =~ $BLOCKED_OK ]] && has_nul "$sha"; then
@@ -195,6 +208,7 @@ while IFS= read -r -d '' file; do
     if [ "$staged" -eq 0 ] && [ ! -f "$file" ]; then continue; fi
     # Allowed brand images have no text to scan.
     if [[ "$file" =~ $BLOCKED_OK ]]; then continue; fi
+    if [[ "$file" =~ $MEDIA ]] && content "$file" | listed_media "$file"; then continue; fi
     cleaned=$(content "$file" | tr '\000' ' ' | strip_benign)
     # grep: 0 = matches, 1 = none, 2+ = error. An empty denylist file matches nothing.
     a=""; b=""
