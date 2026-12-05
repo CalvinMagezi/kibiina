@@ -25,7 +25,7 @@ contract it speaks is in `packages/kibiina-web/src/http-store.ts`:
 | get | `GET /<name>` returns the bytes or 404 |
 | put-if-absent | `PUT /<name>` with `If-None-Match: *`: 201 written, 412 taken |
 
-### Running the reference store safely (G-054)
+### Running the reference store safely (G-060)
 
 `tools/blind-server.mjs` is a stand-in, but people will leave it running on a
 laptop or a spare phone, so it is safe by default:
@@ -46,7 +46,7 @@ KIBIINA_STORE_TOKEN="$(openssl rand -base64 24)" \
 It holds ciphertext, so a leak shows names, sizes and times only (spec 05).
 Put it behind HTTPS (a tunnel or a reverse proxy) before any phone outside the
 building uses it: the token travels in a header. It is still not a product: no
-rate limit per client, no deletion, one process. A Rust hub that needs no Node is proposed in G-055.
+rate limit per client, no deletion, one process. A hub that needs no Node is still to do (docs/NEXT.md, section 4).
 
 A real store needs a small adapter that makes these three calls out of its own API, and
 must answer the browser's cross-origin check (CORS) for the app's address. What to
