@@ -1,6 +1,6 @@
 # 03. Entry format
 
-Status: proposed. Conformance vectors (V001 to V009, V011 to V026) are
+Status: proposed. Conformance vectors (V001 to V009, V011 to V027) are
 committed in `conformance/vectors/`, so the layout below is now pinned for
 format version 1. A change is a new vector set and an ADR. Format version 0 had
 no suite ids (ADR-0019). It was retired before any data that matters existed

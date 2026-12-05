@@ -17,6 +17,11 @@ use common::TestEntropy;
 
 const NOW: u64 = 2_000_000_000_000;
 
+/// A well-formed suite 1 key made of one repeated byte. Not a real key.
+fn key(b: u8) -> Vec<u8> {
+    [&[1u8][..], &[b; 32]].concat()
+}
+
 fn epoch_key(e: u32) -> [u8; 32] {
     [0x10 + e as u8; 32]
 }
@@ -25,7 +30,7 @@ fn epoch_key(e: u32) -> [u8; 32] {
 struct Dev {
     signer: Ed25519Signer,
     secret: [u8; 32],
-    agreement: [u8; 32],
+    agreement: Vec<u8>,
     seq: u64,
     prev: Option<EntryId>,
     wall: u64,
@@ -118,6 +123,7 @@ fn seal_to(dev: &Dev, epoch: u32, e: &dyn Entropy) -> Vec<u8> {
     Suite::default()
         .boxes
         .seal_to(&dev.agreement, &epoch_key(epoch), e)
+        .unwrap()
 }
 
 /// A circle with an owner (admin), a recovery member, and the genesis entry.
@@ -136,9 +142,9 @@ fn fixture() -> Fixture {
     let recovery = Dev::new(2);
     let create = Control::Create {
         tag: "farm".into(),
-        creator_agreement: owner.agreement,
+        creator_agreement: owner.agreement.clone(),
         recovery: recovery.id(),
-        recovery_agreement: recovery.agreement,
+        recovery_agreement: recovery.agreement.clone(),
         sealed_keys: vec![
             (owner.id(), seal_to(&owner, 0, &owner.entropy)),
             (recovery.id(), seal_to(&recovery, 0, &owner.entropy)),
@@ -167,7 +173,7 @@ impl Fixture {
     fn add(&mut self, who: &Dev, role: Role, kinds: &[&str]) -> Entry {
         let c = Control::Add {
             device: who.id(),
-            agreement: who.agreement,
+            agreement: who.agreement.clone(),
             role,
             label: "device".into(),
             allowed_kinds: kinds.iter().map(|k| k.to_string()).collect(),
@@ -212,14 +218,14 @@ fn control_payloads_round_trip_and_reject_the_wrong_shape() {
     let all = [
         Control::Create {
             tag: "farm".into(),
-            creator_agreement: [1; 32],
+            creator_agreement: key(1),
             recovery: DeviceId([2; 32]),
-            recovery_agreement: [3; 32],
+            recovery_agreement: key(3),
             sealed_keys: vec![(DeviceId([4; 32]), vec![9; 80])],
         },
         Control::Add {
             device: owner.id(),
-            agreement: [5; 32],
+            agreement: key(5),
             role: Role::Contributor,
             label: "phone".into(),
             allowed_kinds: vec!["farm.note".into()],
@@ -819,7 +825,7 @@ fn g034_the_recovery_member_can_be_replaced_by_an_admin_and_the_old_one_is_close
     let newer = Dev::new(40);
     let c = Control::RecoveryReplace {
         device: newer.id(),
-        agreement: newer.agreement,
+        agreement: newer.agreement.clone(),
         pin: 0,
     };
     let replace = f.ctl(c);
@@ -846,7 +852,7 @@ fn g034_the_recovery_member_can_be_replaced_by_an_admin_and_the_old_one_is_close
     let third = Dev::new(41);
     let again = f.ctl(Control::RecoveryReplace {
         device: third.id(),
-        agreement: third.agreement,
+        agreement: third.agreement.clone(),
         pin: 0,
     });
     feed(&mut c, &[&again]);
@@ -863,7 +869,7 @@ fn g034_a_writer_cannot_replace_the_recovery_member_and_nobody_can_reuse_a_membe
         fm.f.circle,
         &Control::RecoveryReplace {
             device: newer.id(),
-            agreement: newer.agreement,
+            agreement: newer.agreement.clone(),
             pin: 0,
         },
         0,
