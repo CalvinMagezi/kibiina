@@ -104,6 +104,18 @@ fn check_5_a_gap_in_seq_is_non_contiguous() {
 }
 
 #[test]
+fn g174_a_turned_away_entry_leaves_no_chain_behind() {
+    let mut w = Writer::new(1);
+    let es = w.chain(3, 10);
+    let mut log = log_with_key();
+    // Out of order: refused, and the author must not appear as known.
+    assert!(ingest(&mut log, &es[2]).is_err());
+    assert_eq!(log.authors().count(), 0);
+    assert_eq!(ingest(&mut log, &es[0]), Ok(Ingested::Stored));
+    assert_eq!(log.authors().count(), 1);
+}
+
+#[test]
 fn check_5_a_wrong_prev_is_a_broken_chain() {
     let suite = Suite::default();
     let mut w = Writer::new(1);

@@ -139,6 +139,9 @@ This decides whether the farm hub can serve the local network with no outside he
 
 ## Lab 1: needs the CLI (M3 onward)
 
+The first run on real devices has its own page with exact commands and a results
+file: `docs/LAB-RUN-1.md`.
+
 ### Smoke test first (a minute, any device)
 
 `sh scripts/lab/dogfood-smoke.sh` runs two devices, a shared folder, a kept
