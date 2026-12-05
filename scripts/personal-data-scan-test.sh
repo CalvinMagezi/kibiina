@@ -128,13 +128,46 @@ printf '# Zebra Farm heading\n' > text
 LEAK="Zebra Farm" expect_hit --text text "$deny"
 rm -f text "$deny"
 
+printf 'Zebra Farm\n' > "$work/names.deny"
+printf 'a\0b' > rows.xlsx; git add rows.xlsx
+LEAK="no-text" expect_hit --staged
+git commit -qm sheet
+LEAK="no-text" expect_hit
+git rm -q rows.xlsx; git commit -qm gone
+expect_clean
+LEAK="no-text" expect_hit --history
+rewind
+
+echo '*.bin diff' > .gitattributes
+printf 'a\0b' > forced.bin; git add -A
+LEAK="no-text" expect_hit --staged
+git rm -qf forced.bin .gitattributes
+{ head -c 9000 /dev/zero | tr '\000' a; printf '\0 Zebra Farm\n'; } > late; git add late; git commit -qm late
+LEAK="Zebra Farm" expect_hit "$work/names.deny"
+git rm -q late; git commit -qm gone
+LEAK="Zebra Farm" expect_hit --history "$work/names.deny"
+rewind
+: > "Zebra Farm.txt"; git add -A
+LEAK="Zebra Farm" expect_hit --staged "$work/names.deny"
+git commit -qm named
+LEAK="Zebra Farm" expect_hit --history "$work/names.deny"
+rewind
+printf 'Zebra Farm\r\n' > "$work/crlf.deny"
+printf 'Zebra Farm\n' > z; git add z
+LEAK="Zebra Farm" expect_hit --staged "$work/crlf.deny"
+git rm -qf z
+mkdir 'q"d'; : > 'q"d/.env'; git add -A; git commit -qm quoted
+LEAK="no-text" expect_hit --history
+rewind
+
 python3 -I - "$root/scripts/claude-guard.py" <<'PY'
 import runpy, sys
 refused = runpy.run_path(sys.argv[1])["refused"]
-for bad in ["git commit -m x --no-verify", "git commit -m wip -n", "git commit -nm x", "git push --no-verif",
+for bad in ["git commit -m x --no-verify", "git commit -m wip -n", "git commit -nm x", "git push --no-verif", "git push --no-veri", "echo hi # note\ngit push -f", "git push \\\n -f", "git push --mirror",
+            "git rebase --no-verify main", "/usr/bin/git push -f",
             "git push origin +main", "git push --force-with-lease", "git -c core.hooksPath=/dev/null commit"]:
     assert refused(bad), bad
-for ok in ["grep -- --no-verify scripts/", "git commit -m 'add -n flag'", "git push origin x", "git log -n 3",
+for ok in ["grep -- --no-verify scripts/", "git commit -m 'add -n flag'", "git push origin x", "git log -n 3", "git commit -uno -m x", "git merge --no-verify-signatures x",
            "git commit -m x && head -n 1 f"]:
     assert not refused(ok), ok
 PY
