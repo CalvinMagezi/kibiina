@@ -11,6 +11,9 @@ permissions:
   contents: read
 
 env:
+  # Each run judges what it checked out (the branch, or the pull request merged into its base), so
+  # one bad branch cannot fail every other run. A tag push scans everything, tag messages included.
+  SCAN_REVS: ${{ github.ref_type != 'tag' && 'HEAD' || '' }}
   GITLEAKS_VERSION: "8.30.1"
   GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
   ACTIONLINT_VERSION: "1.7.12"
@@ -45,7 +48,7 @@ jobs:
           } >> "$GITHUB_ENV"
       - name: Scan files, history and pull request text
         env:
-          PR_TEXT: ${{ github.event.pull_request.title }} ${{ github.event.pull_request.body }}
+          PR_TEXT: ${{ github.head_ref || github.ref_name }} ${{ github.event.pull_request.title }} ${{ github.event.pull_request.body }}
         run: |
           scan="${SCAN:-scripts/personal-data-scan.sh}"
           bash "$scan"
@@ -88,7 +91,7 @@ jobs:
       - name: Scan files, history and pull request text against the private denylist
         env:
           PERSONAL_DENYLIST: ${{ secrets.PERSONAL_DENYLIST }}
-          PR_TEXT: ${{ github.event.pull_request.title }} ${{ github.event.pull_request.body }}
+          PR_TEXT: ${{ github.head_ref || github.ref_name }} ${{ github.event.pull_request.title }} ${{ github.event.pull_request.body }}
         run: |
           if [ -z "$PERSONAL_DENYLIST" ]; then echo "the PERSONAL_DENYLIST secret is not set"; exit 1; fi
           scan="${SCAN:-scripts/personal-data-scan.sh}"
@@ -116,7 +119,7 @@ jobs:
             "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$tarball"
           echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$tarball" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" gitleaks
-      - name: Scan every commit
+      - name: Scan the commits
         env:
           BASE: ${{ github.base_ref }}
         run: |
@@ -125,7 +128,7 @@ jobs:
           if [ -n "$BASE" ] && git show "origin/$BASE:.gitleaks.toml" > "$RUNNER_TEMP/gitleaks.toml" 2>/dev/null; then
             config="$RUNNER_TEMP/gitleaks.toml"
           fi
-          "$RUNNER_TEMP/gitleaks" git . --config "$config" --redact --no-banner --log-opts=--all
+          "$RUNNER_TEMP/gitleaks" git . --config "$config" --redact --no-banner --log-opts="${SCAN_REVS:---all}"
 
   supply-chain:
     name: Supply chain (audit, deny)
@@ -202,9 +205,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
       - run: npm install -g playwright@1.65.2 typescript@6.0.3 && playwright install --with-deps chromium # zizmor: ignore[adhoc-packages]
-      - run: ./scripts/web-test.sh
-        env:
-          NODE_PATH: /usr/local/lib/node_modules
+      # setup-node installs into the tool cache, not /usr/local, so ask npm where globals live.
+      - name: Run the browser scenarios
+        run: NODE_PATH="$(npm root -g)" ./scripts/web-test.sh
 
   all-green:
     # Named by event, so the push run (the branch's own scanner) cannot satisfy the required check.
