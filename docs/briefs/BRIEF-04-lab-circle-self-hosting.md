@@ -66,7 +66,7 @@ Checked by reading the files at 6b6724d. Nothing below was run for this brief.
 
 ## What a code circle needs that is not there
 
-These are recorded in `docs/GAPS.md` (G-050 to G-052) and in
+These are recorded in `docs/GAPS.md` (G-054 to G-056) and in
 `docs/OPEN_QUESTIONS.md` (Q27 to Q30). They are findings, not tasks for this repository.
 
 1. **Storage rules for code.** A blob is at most 32 MiB and nothing is ever deleted. A repository's history will grow forever unless the app decides what it keeps. The app stores source and documents, never build output or downloaded dependencies, and records a growth number per commit.

@@ -1,7 +1,8 @@
 # Generic personal-data and secret patterns for scripts/personal-data-scan.sh.
 # Plain lines are extended regexes that count as findings. Lines starting with
 # "!" are benign shapes removed from a line before the findings are matched
-# (documentation placeholders, public no-reply addresses).
+# (documentation placeholders, public no-reply addresses). Lines starting with
+# "%" are removed only at the start of a word.
 #
 # Instance-specific names, family or business names, hosts and addresses belong
 # in the private denylist (the PERSONAL_DENYLIST Actions secret, or the file
@@ -29,11 +30,12 @@ xox[abprs]-[0-9A-Za-z-]{10,}
 -----BEGIN [A-Z ]*PRIVATE KEY-----
 AIza[0-9A-Za-z_-]{35}
 
-!/Users/(user|username|you|example|runner|Shared|Public)([^A-Za-z0-9_-]|$)
-!/home/(user|username|you|example|runner|gha-runner|ubuntu|git|linuxbrew)([^A-Za-z0-9_-]|$)
+!/Users/(user|username|you|example|runner|Shared|Public)([^A-Za-z0-9_.-]|\.([^A-Za-z0-9]|$)|$)
+!/home/(user|username|you|example|runner|gha-runner|ubuntu|git|linuxbrew)([^A-Za-z0-9_.-]|\.([^A-Za-z0-9]|$)|$)
 !/(Users|home)/<[^>]*>
 !/(Users|home)/\$[{A-Za-z]
 !/(Users|home)/\*
 !@(example\.(com|org|net)|users\.noreply\.github\.com|localhost|domain\.tld)([^A-Za-z0-9_-]|$)
-!(noreply|no-reply|git|me|you|user|admin|name|email|alerts?|ops|security|hello|test|foo|someone)@[A-Za-z0-9.-]+
+%(noreply|no-reply|git|me|you|user|admin|name|email|alerts?|ops|security|hello|test|foo|someone)@[A-Za-z0-9.-]+
 !@anthropic\.com([^A-Za-z0-9_-]|$)
+!support@github\.com

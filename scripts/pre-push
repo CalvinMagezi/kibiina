@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# The repository is public, so a push is publication. Scan what is about to leave.
+set -euo pipefail
+DENYLIST="${KIBIINA_DENYLIST:-$HOME/.config/kibiina/denylist}"
+if [ ! -s "$DENYLIST" ] && [ -z "${PERSONAL_DENYLIST:-}" ]; then
+    echo "warning: no private denylist here, so names are not checked ($DENYLIST)" >&2
+fi
+zero=0000000000000000000000000000000000000000
+while read -r _ sha remote_ref _; do
+    [ "$sha" = "$zero" ] && continue
+    ref_text=$(mktemp)
+    printf '%s\n' "$remote_ref" > "$ref_text"
+    object=$sha
+    while [ "$(git cat-file -t "$object")" = tag ]; do
+        git cat-file tag "$object" >> "$ref_text"
+        object=$(git cat-file tag "$object" | sed -n '1s/^object //p')
+    done
+    if [ "$(git cat-file -t "$object")" != commit ]; then
+        echo "pre-push: $remote_ref does not point at a commit, so it cannot be scanned" >&2
+        exit 1
+    fi
+    bash scripts/personal-data-scan.sh --text "$ref_text" "$DENYLIST"
+    rm -f "$ref_text"
+    SCAN_REVS="$sha --not --remotes=$1" bash scripts/personal-data-scan.sh --history "$DENYLIST"
+done

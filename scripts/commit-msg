@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Block personal data in commit messages.
+set -euo pipefail
+exec bash scripts/personal-data-scan.sh --message "$1" "${KIBIINA_DENYLIST:-$HOME/.config/kibiina/denylist}"
