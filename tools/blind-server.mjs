@@ -3,7 +3,7 @@
 // already run (ADR-0010). It keeps named byte strings in a folder and knows
 // nothing about circles. The contract is in packages/kibiina-web/src/http-store.ts:
 //
-//   GET  /?list=<prefix>   JSON array of names starting with the prefix
+//   GET  /?list=<prefix>[&after=<name>]   JSON array of names starting with the prefix (and sorting after the name)
 //   GET  /<name>           the bytes, or 404
 //   PUT  /<name>           with If-None-Match: * writes once. 201 written, 412 taken
 //
@@ -131,6 +131,10 @@ const server = createServer(async (req, res) => {
   const headers = {
     "access-control-allow-headers": "authorization, if-none-match, content-type",
     "access-control-allow-methods": "GET, PUT, OPTIONS",
+    // A page on another origin asks before every call that carries an
+    // Authorization header or uses PUT. Without this the browser remembers the
+    // answer for 5 seconds, so on a slow link every call pays a second round trip.
+    "access-control-max-age": "7200",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
     vary: "Origin",
@@ -155,7 +159,12 @@ const server = createServer(async (req, res) => {
   try {
     if (req.method === "GET" && url.searchParams.has("list")) {
       const prefix = url.searchParams.get("list");
-      const names = (await walk(root)).filter((n) => n.startsWith(prefix) && okName(n)).sort();
+      // `after=<name>`: only names that sort after it, so a caught-up device is
+      // not sent the whole directory each time.
+      const after = url.searchParams.get("after") ?? "";
+      const names = (await walk(root))
+        .filter((n) => n.startsWith(prefix) && n > after && okName(n))
+        .sort();
       return send(200, JSON.stringify(names), "application/json");
     }
     let name;

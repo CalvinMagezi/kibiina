@@ -59,6 +59,8 @@ named so nobody believes the system covers them.
 | The recovery pointer or a recorded invite opened later the same way | closed for suite 2: the pointer and invite boxes are X-Wing, and the recovery ML-KEM key comes from the words | G-062, ADR-0019 |
 | History rewritten and re-signed by a store holder after such a machine exists | closed for a partner who pins the first checkpoint's key: checkpoints carry an ML-DSA-65 signature a quantum computer cannot forge. Entry signatures stay Ed25519. A partner with no pin is not protected | G-063, ADR-0019 |
 | A web page, or a stranger on the Wi-Fi, writes to or fills the reference blind store | closed: loopback by default, token off loopback, Host and origin checks, a storage limit | G-060 |
+| A stranger on the Wi-Fi, a web page or a guesser reaches the hub, fills its disk, or holds its connections | closed for the first three: loopback unless `--lan`, a proof of every request that never sends the key, `Origin` and `Host` checks, lock-out after ten wrong proofs, quota and size caps, connection cap and read timeouts. Not closed: someone who holds the key can fill the quota (one key for everyone) | G-082, ADR-0021 |
+| Someone on the same Wi-Fi watches the hub road | sees tags, sizes and times, not the key and not content. A replay repeats only idempotent calls. Not closed: the road is not encrypted | G-080, G-084 |
 | Hostile or buggy dependency | minimal dependencies, audit and deny in CI, no `unsafe` | S57 |
 | Parser crash on hostile input | strict decoding, size limits, fuzzing | S56 |
 

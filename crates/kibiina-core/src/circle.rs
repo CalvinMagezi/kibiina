@@ -55,7 +55,10 @@ impl Circle {
         now_ms: u64,
         entry: Entry,
     ) -> Result<Ingested, Error> {
-        let control = entry.header.class == EntryClass::Control;
+        // A data entry matters here too when a control entry names it as its
+        // head: the control entry is then invalid, not waiting (found by fuzzing).
+        let control =
+            entry.header.class == EntryClass::Control || self.state.awaited.contains(&entry.id);
         let outcome = self.log.ingest(crypto, &AllowAll, now_ms, entry)?;
         if control && outcome != Ingested::Duplicate {
             self.state = evaluate_control(&self.log);
