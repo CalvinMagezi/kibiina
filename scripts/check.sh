@@ -34,6 +34,8 @@ if command -v node >/dev/null 2>&1; then
   echo "== probe script syntax"
   node --check apps/hosting-probe/probe.js
   node --check apps/hosting-probe/sw.js
+  echo "== reference blind store"
+  node --test tools/blind-server.test.mjs
 fi
 
 echo "all gates green"
