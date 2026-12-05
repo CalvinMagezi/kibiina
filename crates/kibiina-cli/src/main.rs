@@ -186,10 +186,10 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--label" => a.label = value()?,
             "--store-hint" => a.store_hint = value()?,
             "--card" => a.card = Some(value()?.into()),
+            "--out" => a.out = Some(value()?.into()),
             "--role" => a.role = value()?,
             "--kinds" => a.kinds = value()?.split(',').map(str::to_string).collect(),
             "--prune" => a.prune = true,
-            "--out" => a.out = Some(value()?.into()),
             "--every" => {
                 let n: u64 = value()?
                     .parse()

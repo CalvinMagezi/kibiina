@@ -65,8 +65,8 @@ Do this once per new device. After that, `kibiina sync` is all you run.
 
 ## Why files, and not a pasted code
 
-The request is about 170 characters today. After the post-quantum change
-(ADR-0019) a request and an invite are each about 2,400. That is too long to
+A suite 1 request is about 170 characters. For a suite 2 device (the
+post-quantum one, ADR-0019) a request and an invite are each about 2,400. That is too long to
 read out, wraps and breaks in chat, and a terminal on a Mac can cut a pasted
 line short (G-105). So the road is files. The commands accept all of these for a
 code, and ignore wrapping and spaces:

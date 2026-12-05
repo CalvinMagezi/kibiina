@@ -13,6 +13,7 @@ use crate::error::Error;
 use crate::ids::{DeviceId, EntryId, Epoch};
 use crate::log::Log;
 use crate::role::Role;
+use crate::suite::{AgreementPublic, MAX_AGREEMENT_LEN, check_public};
 
 pub const KIND_CREATE: &str = "circle.create";
 pub const KIND_ADD: &str = "member.add";
@@ -28,7 +29,8 @@ pub const MAX_ADMINS: usize = 3;
 const MAX_LABEL: usize = 64;
 const MAX_KINDS: u64 = 64;
 const MAX_SEALED_LIST: u64 = 256;
-const MAX_SEALED: usize = 1024;
+// Room for one hybrid sealed key (1,193 bytes for a 32 byte key) with margin.
+const MAX_SEALED: usize = 2048;
 
 /// A parsed control payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,15 +38,15 @@ pub enum Control {
     Create {
         /// Names the circle for humans ("farm").
         tag: String,
-        creator_agreement: [u8; 32],
+        creator_agreement: AgreementPublic,
         recovery: DeviceId,
-        recovery_agreement: [u8; 32],
+        recovery_agreement: AgreementPublic,
         /// Epoch 0 key sealed to the creator and the recovery member.
         sealed_keys: Vec<(DeviceId, Vec<u8>)>,
     },
     Add {
         device: DeviceId,
-        agreement: [u8; 32],
+        agreement: AgreementPublic,
         role: Role,
         label: String,
         allowed_kinds: Vec<String>,
@@ -81,7 +83,7 @@ pub enum Control {
     /// member is closed with a pin and a new one takes its place (G-034).
     RecoveryReplace {
         device: DeviceId,
-        agreement: [u8; 32],
+        agreement: AgreementPublic,
         /// Last seq of the old recovery member the admin has seen.
         pin: u64,
     },
@@ -128,6 +130,13 @@ fn put_by_device(e: &mut Enc, v: &[(DeviceId, Vec<u8>)]) {
     for (d, s) in v {
         e.array(2).bytes(&d.0).bytes(s);
     }
+}
+
+/// An agreement key on the wire: the suite byte, then the key (ADR-0019).
+fn get_agreement(d: &mut Dec) -> Result<AgreementPublic, Error> {
+    let key = d.bytes(MAX_AGREEMENT_LEN)?.to_vec();
+    check_public(&key)?;
+    Ok(key)
 }
 
 fn get_by_device(d: &mut Dec) -> Result<Vec<(DeviceId, Vec<u8>)>, Error> {
@@ -263,16 +272,16 @@ impl Control {
                 want(&mut d, 5)?;
                 Control::Create {
                     tag: d.text(MAX_LABEL)?.to_string(),
-                    creator_agreement: d.bytes_exact::<32>()?,
+                    creator_agreement: get_agreement(&mut d)?,
                     recovery: DeviceId(d.bytes_exact::<32>()?),
-                    recovery_agreement: d.bytes_exact::<32>()?,
+                    recovery_agreement: get_agreement(&mut d)?,
                     sealed_keys: get_by_device(&mut d)?,
                 }
             }
             KIND_ADD => {
                 want(&mut d, 6)?;
                 let device = DeviceId(d.bytes_exact::<32>()?);
-                let agreement = d.bytes_exact::<32>()?;
+                let agreement = get_agreement(&mut d)?;
                 let role = role_from(d.uint()?)?;
                 let label = d.text(MAX_LABEL)?.to_string();
                 let allowed_kinds = get_kinds(&mut d)?;
@@ -347,7 +356,7 @@ impl Control {
                 want(&mut d, 3)?;
                 Control::RecoveryReplace {
                     device: DeviceId(d.bytes_exact::<32>()?),
-                    agreement: d.bytes_exact::<32>()?,
+                    agreement: get_agreement(&mut d)?,
                     pin: d.uint()?,
                 }
             }
@@ -381,7 +390,7 @@ struct Span {
 /// A device the control log has admitted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Member {
-    pub agreement: [u8; 32],
+    pub agreement: AgreementPublic,
     pub label: String,
     /// The paper-card member that can admit a new device after loss.
     pub recovery: bool,
@@ -589,7 +598,7 @@ pub fn evaluate_control(log: &Log) -> ControlState {
 }
 
 fn new_member(
-    agreement: [u8; 32],
+    agreement: AgreementPublic,
     label: &str,
     recovery: bool,
     role: Role,

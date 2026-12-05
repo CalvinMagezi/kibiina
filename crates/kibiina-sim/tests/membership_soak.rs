@@ -33,7 +33,7 @@ fn key(epoch: u32) -> [u8; 32] {
 
 struct Dev {
     signer: Ed25519Signer,
-    agreement: [u8; 32],
+    agreement: Vec<u8>,
     seq: u64,
     prev: Option<EntryId>,
     wall: u64,
@@ -118,15 +118,15 @@ fn story(seed: u64) -> Story {
     );
     let boxes = suite.boxes;
     let zero = CircleId([0; 32]);
-    let sealed = |d: &Dev, epoch: u32| boxes.seal_to(&d.agreement, &key(epoch), &ent);
+    let sealed = |d: &Dev, epoch: u32| boxes.seal_to(&d.agreement, &key(epoch), &ent).unwrap();
     let mut es: Vec<Entry> = Vec::new();
     let (mut never, mut counts) = (Vec::new(), Vec::new());
 
     let create = Control::Create {
         tag: "farm".into(),
-        creator_agreement: owner.agreement,
+        creator_agreement: owner.agreement.clone(),
         recovery: recovery.id(),
-        recovery_agreement: recovery.agreement,
+        recovery_agreement: recovery.agreement.clone(),
         sealed_keys: vec![
             (owner.id(), sealed(&owner, 0)),
             (recovery.id(), sealed(&recovery, 0)),
@@ -155,11 +155,14 @@ fn story(seed: u64) -> Story {
                counts: &mut Vec<EntryId>| {
         let c = Control::Add {
             device: who.id(),
-            agreement: who.agreement,
+            agreement: who.agreement.clone(),
             role,
             label: "device".into(),
             allowed_kinds: kinds.iter().map(|k| k.to_string()).collect(),
-            sealed_keys: vec![(Epoch(0), boxes.seal_to(&who.agreement, &key(0), &ent))],
+            sealed_keys: vec![(
+                Epoch(0),
+                boxes.seal_to(&who.agreement, &key(0), &ent).unwrap(),
+            )],
         };
         let e = owner.write(
             &ent,

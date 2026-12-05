@@ -24,6 +24,7 @@ pub mod log;
 pub mod membership;
 pub mod role;
 pub mod seal;
+pub mod suite;
 
 pub use entry::{Entry, EntryClass, Header, Hlc};
 pub use error::Error;
