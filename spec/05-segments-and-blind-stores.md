@@ -73,7 +73,7 @@ finished with. It opens each segment, ingests the entries (control first) and
 remembers a name only when all its entries are stored or refused for good. A
 segment with entries still waiting for earlier ones is fetched again later, so a
 lost segment (S34) costs nothing once it is replaced. Push uploads only the
-device's own log, in runs of at most 500 entries, and fills any hole left by a
+device's own log, in runs of at most 500 entries and 4 MiB of sealed payload (a reader refuses a segment over 8 MiB), and fills any hole left by a
 lost segment. If put-if-absent says the name is taken, the device compares the
 entries inside: the same entries are fine, different ones are fork evidence (S35).
 
