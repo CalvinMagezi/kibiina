@@ -65,6 +65,13 @@ The 4x figure is an estimate of a phone, not a measurement of one. A circle of
 100,000 entries would take about 80 s at that speed, past the one-minute stop
 number in ADR-0008. See G-037.
 
+## ML-KEM-768 in WebAssembly (2026-12-05, spike outside the workspace)
+
+Full table and method in ADR-0019. In short: RustCrypto `ml-kem` adds 42 KB
+raw (18 KB gzipped), `libcrux-ml-kem` adds 88 KB raw (26 KB gzipped), against
+515 KB (202 KB gzipped) today. Decapsulation is under 1 ms on a server core in
+Node for both. The two libraries give identical bytes.
+
 ## Not yet measured
 
 | What | Needed for | Where |

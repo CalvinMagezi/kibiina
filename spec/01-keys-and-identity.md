@@ -18,8 +18,14 @@ Use audited implementations only. Do not write primitives.
 2. A device key MUST NOT be exported, backed up or copied to another device. Restoring a backup of a device's disk onto a second device creates two devices with one key, which breaks I2 (see fork handling in 03). The restore path always creates a new device key and re-admits it (06).
 3. The epoch key is the only symmetric key that protects payloads. It is sealed to each member's agreement key when shared, with a sealed box: an ephemeral X25519 key and XSalsa20-Poly1305, the libsodium `crypto_box_seal` construction (ADR-0006). A new member cannot open the `member.add` that admits it, since that entry is sealed under a key it lacks. Its first key arrives with the invite, outside the log (G-021).
 4. Every hash and every key derivation uses a domain label from the table below. A value made for one purpose MUST never verify for another.
+5. **Suite ids (ADR-0019).** Every public agreement key on the wire is 33 bytes: one suite byte, then the key. Every sealed box starts with one suite byte, then the box. Suite 1 is the X25519 sealed box described in rule 3, and it is the only suite today. A reader MUST NOT guess at a suite it does not know: a control payload that names one cannot be decoded, so the entry is judged invalid under rule 5 of spec 02 and kept as evidence, and a sealed box that names one does not open. The suite byte is not secret and does not authenticate itself. Changing it only makes a box fail to open. A later suite (a hybrid with ML-KEM, ADR-0019 point 2) adds a number and a wire length. It does not change the entry header again.
 
 ## Domain labels
+
+The `v0` in a label names the protocol family. It is not the format version
+(that is the `v` field of the entry header, spec 03), and it does not change
+when the format version does. Changing a label would change every hash made
+with it.
 
 | Label | Used for |
 |-------|----------|

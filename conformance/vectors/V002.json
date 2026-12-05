@@ -2,10 +2,10 @@
   "id": "V002",
   "purpose": "Header with every field set, including non-null prev and control_head",
   "note": "Keys and secrets in this file are throwaway test values.",
-  "format_version": 0,
+  "format_version": 1,
   "inputs": {
     "header": {
-      "v": 0,
+      "v": 1,
       "circle_hex": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
       "author_hex": "8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c",
       "seq": 2,
@@ -20,6 +20,6 @@
     }
   },
   "expected": {
-    "header_hex": "8b005820c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c158208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c025820cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd0101821b0000018bcfe56800035820abababababababababababababababababababababababababababababababab6e6661726d2e6d696c6b5f73616c6501"
+    "header_hex": "8b015820c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c158208a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c025820cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd0101821b0000018bcfe56800035820abababababababababababababababababababababababababababababababab6e6661726d2e6d696c6b5f73616c6501"
   }
 }
