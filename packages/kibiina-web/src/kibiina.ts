@@ -117,6 +117,7 @@ export class Kibiina {
       s.entryBytes,
       s.seen,
     );
+    await this.refreshWaiting();
   }
 
   private async takeWriterLock(): Promise<void> {
@@ -222,6 +223,15 @@ export class Kibiina {
     this.engine.add(kind, typeof payload === "string" ? payload : JSON.stringify(payload));
     await this.commit();
     this.emit();
+  }
+
+  /**
+   * Tell the health report how many pieces of pictures wait to be sent (G-044).
+   * Called after a picture is saved, after a send, and on open.
+   */
+  private async refreshWaiting(): Promise<void> {
+    const w = await this.db.chunkBytes();
+    this.engine.setWaiting(w.pendingCount, w.pending, w.oldestPending);
   }
 
   /** The records that count, oldest first. */
@@ -378,6 +388,7 @@ export class Kibiina {
     const dir = this.engine.blobDir(meta.epoch);
     try {
       await this.db.putChunks(chunks.map(([hash, bytes]) => ({ hash, bytes, dir, mine: true })));
+      await this.refreshWaiting();
     } catch (e) {
       const full = e instanceof DOMException && e.name === "QuotaExceededError";
       throw new KibiinaError(full ? "This device is full, so the picture was not saved. Free some space and try again." : "The picture could not be saved on this device. Try again.", full ? "storage-full" : "storage");
@@ -444,6 +455,7 @@ export class Kibiina {
     } catch {
       // A bad link. What was not sent stays on this device and goes next time.
     }
+    await this.refreshWaiting();
     return { sent, pending: (await this.db.chunkBytes()).pendingCount };
   }
 

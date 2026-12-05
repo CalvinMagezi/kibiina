@@ -13,5 +13,6 @@ pub mod keep;
 pub mod listed;
 pub mod profile;
 pub mod recover;
+pub mod snapshot;
 
 pub use profile::{Created, Profile, Row, set_clock};

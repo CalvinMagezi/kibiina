@@ -68,6 +68,19 @@ A replica MUST run all of these. Checks 1 to 5 and 7 stop the entry being stored
 6. Judge membership and role (02): a verdict of valid, pending or invalid by author and seq, including the pin. This check never stops an entry being stored (ADR-0012). It decides whether the entry counts.
 7. Open the payload under the epoch key. If the key is missing, hold as pending (S14).
 
+### What a replica keeps of entries that do not count
+
+Check 6 never refuses, so on its own a removed, demoted or read-only member
+could fill a replica with evidence (G-022). A replica therefore MAY, before
+the checks, turn away a new entry whose author has used up a local allowance
+for entries that would not count: those the author may not write, and
+heartbeats from a role that may write nothing else. It does not apply to
+entries the author may write. It is a local limit, not a verdict: two replicas
+may keep different amounts of evidence, and the state hash covers only
+entries that count, so they still agree on history. The reference limits are
+4,096 entries or 2 MiB per author, and 20,000 entries or 16 MiB together for
+authors no `member.add` has named yet (ADR-0022).
+
 ## Ordering and clocks
 
 Every replica sorts entries by `(hlc, author, seq)`. This is the display and

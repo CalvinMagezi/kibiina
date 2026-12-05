@@ -49,6 +49,10 @@ under the epoch key like data, so a blind store sees no difference.
 | contributor | yes | only the kinds listed for them | no |
 | reader | yes | no | no |
 
+Every role may also write one reserved kind, `kibiina.heartbeat`, with an
+empty payload: how a reader's copy is seen to be alive (spec 06, G-031). It
+changes nothing about what a reader may do to the records.
+
 Every role reads, because every member holds the epoch key. A person who
 should see only a summary (an investor, a partner) is not a role. They get an
 export or a separate view circle (OPEN_QUESTIONS Q9).
@@ -67,7 +71,7 @@ An entry from author A at seq `s` is judged like this:
 
 1. A is not a member yet (no valid `member.add` or genesis names it): **pending**. The add may still arrive.
 2. A was removed and `s` is above A's pin: **invalid**, whatever head the entry names.
-3. A's role at `s` is the newest role span whose floor is below `s`. A control entry needs the admin role. A data entry needs a role that allows its kind (a contributor only the kinds it was given). Otherwise **invalid**.
+3. A's role at `s` is the newest role span whose floor is below `s`. A control entry needs the admin role. A data entry needs a role that allows its kind (a contributor only the kinds it was given), or is the reserved heartbeat kind, which every role may write. Otherwise **invalid**.
 4. A control entry is judged after the control head it names, and a head that has not arrived leaves it **pending**. A head that is not a control entry makes it **invalid**.
 5. Its control payload must decode and its effect must be allowed (below), or it is **invalid**.
 
