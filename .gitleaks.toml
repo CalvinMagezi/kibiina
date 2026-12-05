@@ -9,4 +9,4 @@ paths = ['''^conformance/vectors/V\d{3}\.json$''']
 
 [[allowlists]]
 description = "Cargo.lock lists crate names such as crypto_secretbox, which are not secrets"
-paths = ['''^Cargo\.lock$''']
+paths = ['''(^|/)Cargo\.lock$''']
