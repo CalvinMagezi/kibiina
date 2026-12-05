@@ -37,6 +37,8 @@ if command -v node >/dev/null 2>&1; then
   echo "== explainer page"
   node site/check.mjs
   node --check site/sw.js
+  echo "== reference blind store"
+  node --test tools/blind-server.test.mjs
 fi
 
 echo "all gates green"
