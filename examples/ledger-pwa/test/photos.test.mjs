@@ -269,11 +269,16 @@ test("S55 for photographs: the store sees hex names, the word blobs and sizes, a
     await window.__kibiina.addPhoto(blob, { kind: "ledger.old_record", caption: "a very identifiable caption" });
     await window.__kibiina.sync();
   });
+  // A JPEG made by the browser starts ff d8 ff e0 00 10 "JFIF" 00. Three bytes alone (ff d8 ff)
+  // turn up by chance in random ciphertext about once in 16 million bytes, which made this test
+  // fail now and then. The whole header cannot turn up by chance, and a plain file would begin with it.
+  const jfif = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00]);
   for (const n of storeNames()) {
     assert.ok(/^(blobs\/)?[0-9a-f/-]+(\.seg|\.ptr)?$/.test(n), `name ${n}`);
     const bytes = readFileSync(join(env.storeDir, n));
     assert.ok(!bytes.includes("identifiable"), "no caption in the clear");
-    assert.ok(!bytes.includes(Buffer.from([0xff, 0xd8, 0xff])), "no picture header in the clear");
+    assert.ok(!bytes.includes(jfif), "no picture header in the clear");
+    assert.ok(!bytes.subarray(0, 3).equals(jfif.subarray(0, 3)), "no file starts like a picture");
   }
   await a.context.close();
 });
