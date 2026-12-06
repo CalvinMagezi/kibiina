@@ -348,6 +348,10 @@ fn three_admins_each_removing_a_different_writer_end_with_one_circle_whatever_th
 
 #[test]
 fn a_device_admitted_while_another_admin_removes_someone_is_given_the_new_key_too() {
+    // G-179, ADR-0031. The manager removes x and writes a record under the new
+    // key. Before the owner hears of it, the owner admits z with the one key it
+    // holds. z must read the record from the gap, and a carry gives it the key
+    // without a new rotation for everyone.
     let mut farm = Farm::new();
     let mut manager = farm.join("manager", Role::Admin);
     let mut x = farm.join("x", Role::Writer);
@@ -357,9 +361,8 @@ fn a_device_admitted_while_another_admin_removes_someone_is_given_the_new_key_to
     );
     sync_all(&mut [&mut owner, &mut manager, &mut x]);
 
-    // The manager removes x. Before the owner hears of it, the owner admits z
-    // with the one key it holds.
     manager.remove(&short(&x)).unwrap();
+    manager.add("note", "written in the gap").unwrap();
     let mut z = Profile::open(&farm.t.0.join("z"), "z").unwrap();
     let invite = owner
         .invite(&z.join_request_code(), Role::Writer, &[])
@@ -367,9 +370,90 @@ fn a_device_admitted_while_another_admin_removes_someone_is_given_the_new_key_to
     z.join(&invite, Some(&farm.folder)).unwrap();
     sync_all(&mut [&mut owner, &mut manager, &mut z, &mut x]);
 
+    assert_eq!(
+        owner.circle().unwrap().state().epoch.0,
+        1,
+        "a carry is enough: no second rotation"
+    );
+    assert!(reads(&z, "written in the gap"), "{:?}", texts(&z));
+    assert!(!reads(&x, "written in the gap"), "x was removed");
     owner.add("note", "after they met").unwrap();
     sync_all(&mut [&mut owner, &mut manager, &mut z, &mut x]);
     assert!(reads(&z, "after they met"), "{:?}", texts(&z));
     assert!(reads(&manager, "after they met"));
     assert!(!reads(&x, "after they met"));
+
+    // z writes, and the admins read it.
+    z.add("note", "from z").unwrap();
+    sync_all(&mut [&mut owner, &mut manager, &mut z, &mut x]);
+    assert!(reads(&owner, "from z") && reads(&manager, "from z"));
+    assert!(!reads(&x, "from z"));
+
+    // The carried keys survive a restart.
+    let dir = farm.t.0.join("z");
+    drop(z);
+    let z = Profile::open(&dir, "z").unwrap();
+    assert!(reads(&z, "written in the gap"), "{:?}", texts(&z));
+}
+
+#[test]
+fn only_an_admin_that_holds_the_missing_key_carries_it_and_only_once() {
+    // z is admitted by the owner while the manager removes x. The owner has not
+    // heard of the removal and holds no epoch 1 key, so it cannot carry it. The
+    // manager does.
+    let mut farm = Farm::new();
+    let mut manager = farm.join("manager", Role::Admin);
+    let mut x = farm.join("x", Role::Writer);
+    let mut owner = std::mem::replace(
+        &mut farm.owner,
+        Profile::open(&farm.t.0.join("unused"), "unused").unwrap(),
+    );
+    sync_all(&mut [&mut owner, &mut manager, &mut x]);
+    manager.remove(&short(&x)).unwrap();
+    let mut z = Profile::open(&farm.t.0.join("z"), "z").unwrap();
+    let invite = owner
+        .invite(&z.join_request_code(), Role::Writer, &[])
+        .unwrap();
+    z.join(&invite, Some(&farm.folder)).unwrap();
+    // The owner syncs before it has seen anything of the manager: nothing to
+    // carry, and it must not error.
+    let report = owner.sync().unwrap();
+    assert_eq!(report.carried, 0);
+    let report = manager.sync().unwrap();
+    assert_eq!(report.carried, 1, "the manager holds the key z lacks");
+    let again = manager.sync().unwrap();
+    assert_eq!(again.carried, 0, "once is enough");
+}
+
+#[test]
+fn an_admin_whose_chain_the_member_cannot_read_leaves_the_carry_to_one_it_can() {
+    // The manager wrote under the new key before z joined, so a carry from the
+    // manager would sit behind an entry z cannot fetch. It writes none, and the
+    // owner, whose chain z reads, writes it. Without this z would never get the
+    // key: the state would say it holds it.
+    let mut farm = Farm::new();
+    let mut manager = farm.join("manager", Role::Admin);
+    let mut x = farm.join("x", Role::Writer);
+    let mut owner = std::mem::replace(
+        &mut farm.owner,
+        Profile::open(&farm.t.0.join("unused"), "unused").unwrap(),
+    );
+    sync_all(&mut [&mut owner, &mut manager, &mut x]);
+    manager.remove(&short(&x)).unwrap();
+    manager.add("note", "under the new key").unwrap();
+    let mut z = Profile::open(&farm.t.0.join("z"), "z").unwrap();
+    let invite = owner
+        .invite(&z.join_request_code(), Role::Writer, &[])
+        .unwrap();
+    z.join(&invite, Some(&farm.folder)).unwrap();
+    // The owner hears of the removal first and carries; the manager, which hears
+    // of z after, writes none.
+    let before = manager.sync().unwrap();
+    assert_eq!(before.carried, 0, "the manager does not know z yet");
+    let report = owner.sync().unwrap();
+    assert_eq!(report.carried, 1, "the owner's chain is open to z");
+    let report = manager.sync().unwrap();
+    assert_eq!(report.carried, 0, "the manager's chain is closed to z");
+    sync_all(&mut [&mut owner, &mut manager, &mut z]);
+    assert!(reads(&z, "under the new key"), "{:?}", texts(&z));
 }

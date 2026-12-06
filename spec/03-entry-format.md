@@ -91,10 +91,15 @@ The hybrid logical clock is `max(local wall clock, last hlc seen) + counter`.
 To stop one bad clock from poisoning everyone:
 
 - A replica MUST NOT move its own clock more than 24 hours past its wall clock because of a received entry. The entry is still accepted and stored with its claimed hlc, and is flagged `clock_suspect`.
+- A device stamps its entries with the larger of its wall clock and the newest stamp it holds that is not more than 24 hours ahead of its wall clock (G-201). What it writes after reading something therefore sorts after it, even when its own clock runs behind.
 - A device whose own clock steps backward keeps its hlc monotonic by holding the last value and incrementing the counter (S39).
 
 Apps that need real dates put them in the payload and treat the hlc as an
 ordering aid.
+
+Control entries are judged in replay order, except that an entry waits for the
+`control_head` it names, and a rotation that skips an epoch waits for the epoch
+to move (spec 02, rule 10). A wrong clock cannot make a rotation lose its key.
 
 ## Size budget
 
