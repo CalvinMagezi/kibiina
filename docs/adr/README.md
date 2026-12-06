@@ -31,5 +31,6 @@ says it supersedes the old one.
 | 0023 | The hub's secure road: an encrypted channel, and a key for each device that follows the circle | proposed, amends 0021 |
 | 0025 | Releases are signed with an offline key, and the installer checks it | proposed |
 | 0030 | Two removals at once both hold, and a rotation heals what a race leaves | proposed, amends 0012 |
+| 0031 | A key carry for members admitted mid change, and rotations that no clock can lose | proposed, amends 0030 |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

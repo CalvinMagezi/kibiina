@@ -14,8 +14,8 @@ use kibiina_core::crypto::{Hasher, KeyAgreement, Signer};
 use kibiina_core::entry::EntryClass;
 use kibiina_core::ids::{CircleId, DeviceId, EntryId, Epoch};
 use kibiina_core::membership::{
-    Control, KIND_ADD, KIND_CREATE, KIND_PIN, KIND_RECOVERY, KIND_REMOVE, KIND_ROLE, KIND_ROTATE,
-    KIND_STORE,
+    Control, KIND_ADD, KIND_CARRY, KIND_CREATE, KIND_PIN, KIND_RECOVERY, KIND_REMOVE, KIND_ROLE,
+    KIND_ROTATE, KIND_STORE,
 };
 use kibiina_core::role::Role;
 use kibiina_crypto::{Ed25519Signer, Suite};
@@ -152,7 +152,7 @@ pub fn entry(data: &[u8]) {
     }
 }
 
-const KINDS: [&str; 8] = [
+const KINDS: [&str; 9] = [
     KIND_CREATE,
     KIND_ADD,
     KIND_REMOVE,
@@ -161,6 +161,7 @@ const KINDS: [&str; 8] = [
     KIND_ROTATE,
     KIND_STORE,
     KIND_RECOVERY,
+    KIND_CARRY,
 ];
 
 /// The first byte picks the control kind, the rest is the payload.
@@ -638,7 +639,7 @@ pub fn ingest(data: &[u8]) {
                 let pin = u64::from(a).wrapping_mul(0x0101_0101_0101) % 40;
                 let role = [Role::Admin, Role::Writer, Role::Contributor, Role::Reader]
                     [usize::from(a) % 4];
-                let c = match (a / 4) % 6 {
+                let c = match (a / 4) % 7 {
                     0 => Control::Add {
                         device: target,
                         agreement: agreement.clone(),
@@ -666,6 +667,10 @@ pub fn ingest(data: &[u8]) {
                     4 => Control::Rotate {
                         new_epoch: Epoch(u32::from(b) % 4),
                         sealed_keys: vec![(target, vec![2; 80])],
+                    },
+                    5 => Control::Carry {
+                        device: target,
+                        sealed_keys: vec![(Epoch(u32::from(b) % 4), vec![3; 80])],
                     },
                     _ => Control::RecoveryReplace {
                         device: target,

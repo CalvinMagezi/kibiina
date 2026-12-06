@@ -52,6 +52,14 @@ pub struct RestoreTest {
     pub seconds: f64,
 }
 
+/// One carry to write: to whom, the keys, and the epoch its entry is sealed under.
+struct CarryJob {
+    device: DeviceId,
+    agreement: Vec<u8>,
+    keys: Vec<(Epoch, [u8; 32])>,
+    sealed_at: Epoch,
+}
+
 impl Profile {
     /// Use different Argon2 settings for the recovery phrase. For tests only:
     /// a real circle must use the same settings to restore as to create.
@@ -180,6 +188,17 @@ impl Profile {
                             }
                         }
                     }
+                    Ok(Control::Carry {
+                        device,
+                        sealed_keys,
+                    }) if device == me => {
+                        opened.push(e.id);
+                        for (epoch, b) in sealed_keys {
+                            if let Some(k) = open(&b) {
+                                found.push((epoch, k, None));
+                            }
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -195,10 +214,104 @@ impl Profile {
         Ok(learned)
     }
 
+    /// Hand over keys that members were never given (ADR-0031, G-179). A member
+    /// admitted while another admin changed the key holds what its own admin held,
+    /// and cannot read what was written under a key that admin had not heard of.
+    /// If this device is an admin and holds a key such a member lacks, it writes
+    /// one `epoch.carry` per member, newest epoch first, sealed to that member
+    /// alone. Returns how many carries it wrote. One carry per member per call, so
+    /// a member with more missing keys than fit in one gets the rest on the next
+    /// sync.
+    pub(crate) fn carry_missing_keys(&mut self) -> Result<usize, Error> {
+        let me = self.device_id();
+        let work: Vec<CarryJob> = {
+            let c = self.need_circle()?;
+            let st = c.state();
+            if !st.needs_carry() || !st.is_healer(&me) {
+                return Ok(0);
+            }
+            let mut work = Vec::new();
+            for (device, missing) in st.gaps() {
+                let Some(member) = st.members.get(&device) else {
+                    continue;
+                };
+                // The member can only take an entry in after every entry before it
+                // from the same author, and finds those by the keys it holds. A
+                // chain with an entry under a key the member lacks cannot reach
+                // it: the carry would sit behind an entry it cannot fetch. Such an
+                // admin leaves the carry to one whose chain the member can read
+                // (the one that admitted it, usually).
+                let reachable = c.log().chain(&me).iter().all(|e| {
+                    st.holders
+                        .get(&e.header.epoch)
+                        .is_some_and(|h| h.contains(&device))
+                });
+                if !reachable {
+                    continue;
+                }
+                // Every key of each missing epoch this device holds, newest first.
+                let mut keys: Vec<(Epoch, [u8; 32])> = missing
+                    .iter()
+                    .rev()
+                    .flat_map(|e| self.keys.all(e).iter().map(move |k| (*e, *k)))
+                    .collect();
+                keys.truncate(kibiina_core::membership::MAX_CARRY_KEYS);
+                if keys.is_empty() {
+                    continue; // another admin holds what this one lacks
+                }
+                // The entry must be one that member can open: the newest epoch
+                // whose key it was given and this device holds.
+                let Some(at) = (0..=st.epoch.0).rev().map(Epoch).find(|e| {
+                    st.holders.get(e).is_some_and(|h| h.contains(&device))
+                        && self.key_at(*e).is_ok()
+                }) else {
+                    continue;
+                };
+                work.push(CarryJob {
+                    device,
+                    agreement: member.agreement.clone(),
+                    keys,
+                    sealed_at: at,
+                });
+            }
+            work
+        };
+        let signer = Ed25519Signer::from_seed(self.device.seed);
+        let mut wrote = 0;
+        for CarryJob {
+            device,
+            agreement,
+            keys,
+            sealed_at: at,
+        } in work
+        {
+            let carry = Control::Carry {
+                device,
+                sealed_keys: keys
+                    .iter()
+                    .map(|(e, k)| Ok((*e, seal_to(&agreement, k)?)))
+                    .collect::<Result<_, Error>>()?,
+            };
+            let e = self.write_entry_at(
+                &signer,
+                EntryClass::Control,
+                carry.kind(),
+                &carry.encode(),
+                Some(at),
+            )?;
+            if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
+                return Err(Error::BadEncoding(why));
+            }
+            self.opened_boxes.insert(e.id);
+            wrote += 1;
+        }
+        Ok(wrote)
+    }
+
     /// Admins who removed someone at the same time each wrote a key for the same
     /// epoch, and a removed device may hold one of them (ADR-0030). If this
     /// device is an admin and a removed device was given a key of the current
-    /// epoch (or a member was given none), write one more rotation that seals a
+    /// epoch (or a member was given no key at all), write one more rotation that seals a
     /// new key to every member who is left. True if it did. One rotation per call: if the state still says exposed
     /// afterwards, another admin's removal has not reached us yet.
     pub(crate) fn heal_exposed_epoch(&mut self) -> Result<bool, Error> {
