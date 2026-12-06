@@ -2,6 +2,8 @@
 //! join requests and invites, `.circle` bundles, folder sync, recovery and
 //! health. The `kibiina` command is a thin layer over [`Profile`].
 
+#[cfg(all(feature = "native", feature = "pq-checkpoint"))]
+pub mod app;
 pub mod blob;
 pub mod bundle;
 pub mod card;

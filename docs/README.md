@@ -32,6 +32,7 @@ Pick the line that sounds like you.
 | `RELEASING.md` | how a release is made and what it does not yet promise |
 | `HOSTING.md` | where the static page and the blind store can live |
 | `HUB.md` | the hub: one command to serve a circle's sealed files to other devices, and how it stays safe on a poor road |
+| `APP_DELIVERY.md` | hosting an app in a circle: signed releases, three roads, an installer that switches in one step and goes back, and the app served from the device's own storage (proposed, ADR-0033 to 0035) |
 | `PILOT-UGANDA.md` | a plan for the first field pilot in Uganda: three candidates ranked, the numbers that would prove it, the risks, and what must be built or measured first |
 | `LINK-BUDGET.md` | what a sync costs in bytes, time and shillings on weak and costly links, measured |
 | `THREAT_MODEL.md` | what Kibiina does and does not protect |

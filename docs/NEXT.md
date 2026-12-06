@@ -75,6 +75,8 @@ For each, write down: the problem it solves for a person with little money, how
 many people it reaches, what it costs in minutes, bytes and things to remember,
 and what we can measure first.
 
+The delivery half of that path (signed releases, an installer, rollback) has a design and a prototype in `docs/APP_DELIVERY.md`, proposed in ADR-0033 to ADR-0035. It waits for the maintainer's yes and for checks on a real phone.
+
 A proposed path that uses several of these at once is in `docs/briefs/BRIEF-04-lab-circle-self-hosting.md`: one real project, with its history and releases, hosted inside a circle on devices we already own. It waits for the maintainer's yes and does not move anything above.
 
 ## Rules that still hold
