@@ -42,6 +42,11 @@ Owner: **C** is the maintainer. **B** is the build session.
 | Q31 | When does key delivery move to a hybrid with a post-quantum scheme, and who audits the implementation (G-059) | C and B | write the ADR and measure the cost now. Do not switch for the farm pilot. Decide before the estate holds anything that must stay private for years | before M7 |
 | Q32 | How are released files signed: which offline key, which scheme (a hash-based signature such as SLH-DSA, or Ed25519 as the web bundle uses today, or both) and where the key lives (G-067, G-069) | C and B | proposed in ADR-0025: an offline Ed25519 key signs the checksums, the installer checks it, a post-quantum signature waits for the command to verify its own updates. Needs the maintainer's yes and a key ceremony. Until then, checksums only | RELEASING |
 | Q33 | Hub access: one shared key per hub, or a key per device that the admin can revoke (G-082) | C and B | **Decided for the secure road (ADR-0023, proposed):** a key per device, the one the circle already records, and a roster that follows the circle. The plain road keeps one shared key. Revisit when browsers must reach a hub (G-146) | ADR-0021, ADR-0023 |
+| Q34 | Who builds the gate book (the milk collection app) and in which repository. Kibiina cannot be piloted without an app (G-214) | C | no outside pilot starts until it is named. Reuse the farm app's recording screen | PILOT-UGANDA gate B |
+| Q35 | Which collection point is the first outside pilot, who is the champion, and what language do the people speak | C | the one nearest the pilot farm whose leader loses nothing from transparency. Luganda | PILOT-UGANDA gate A |
+| Q36 | Who pays for phones and data in the pilot | C | existing phones, and one data bundle per phone per quarter from the maintainers until week 8 | PILOT-UGANDA gate B |
+| Q37 | May a pilot record hold anything that names a person (G-215) | C | supplier numbers only. Names stay on paper with the leader | PILOT-UGANDA gate B |
+| Q38 | What does a farmer receive to check a total (G-211) | C and B | a paper slip at the gate and a weekly sheet. No SMS gateway | PILOT-UGANDA gate B |
 
 ## How to answer one
 

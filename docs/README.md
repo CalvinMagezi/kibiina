@@ -32,6 +32,7 @@ Pick the line that sounds like you.
 | `RELEASING.md` | how a release is made and what it does not yet promise |
 | `HOSTING.md` | where the static page and the blind store can live |
 | `HUB.md` | the hub: one command to serve a circle's sealed files to other devices, and how it stays safe on a poor road |
+| `PILOT-UGANDA.md` | a plan for the first field pilot in Uganda: three candidates ranked, the numbers that would prove it, the risks, and what must be built or measured first |
 | `LINK-BUDGET.md` | what a sync costs in bytes, time and shillings on weak and costly links, measured |
 | `THREAT_MODEL.md` | what Kibiina does and does not protect |
 | `RED-TEAM-2026-12.md` | an adversarial read of the code, ranked, with what was fixed and what is open |

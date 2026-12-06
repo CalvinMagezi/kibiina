@@ -11,4 +11,6 @@ The shape they share: a few people, small records, a poor connection and no mone
 | Cooperative or farm delivery records | Writing at the gate with no signal, attributed | Produce, weights, payments |
 | Field, school or outreach notes | Notes that sync when a road opens | Forms, consent, who may read |
 
+A plan that ranks the first field pilots, and says which of these to try first and why, is in `docs/PILOT-UGANDA.md`.
+
 Not ready for money, health or customer records: nothing has been reviewed from outside, and erasure and data protection are open (G-009, Q8, `docs/THREAT_MODEL.md`).
