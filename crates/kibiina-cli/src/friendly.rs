@@ -53,13 +53,16 @@ pub fn next(steps: &[&str]) {
     }
 }
 
-/// A code as it arrives is often wrapped, quoted or spaced. Take out all of that.
+/// A code as it arrives is often wrapped, quoted, capitalised by a phone or
+/// carrying invisible marks. Take out all of that (the rules are in the library,
+/// so the browser reads codes the same way).
 pub fn clean_code(raw: &str) -> String {
-    // A code may arrive wrapped over lines by a chat or a terminal, with
-    // spaces, or inside quotes or angle brackets from an example.
-    raw.chars()
-        .filter(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '<' | '>' | '`'))
-        .collect()
+    kibiina_node::code::clean_pasted(raw)
+}
+
+/// Does this word start like one of our codes, whatever its capitals?
+pub fn looks_like_code(word: &str) -> bool {
+    word.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("kib"))
 }
 
 /// Where a code argument really comes from.
@@ -75,7 +78,7 @@ pub fn read_code(args: &[String]) -> Result<String, String> {
         read_capped(std::io::stdin().lock())?
     } else if let Some(path) = first.strip_prefix('@') {
         read_file(Path::new(path))?
-    } else if !first.starts_with("kib") && Path::new(first).is_file() {
+    } else if !looks_like_code(first) && Path::new(first).is_file() {
         read_file(Path::new(first))?
     } else {
         args.join("")
@@ -101,7 +104,7 @@ fn read_capped(r: impl Read) -> Result<String, String> {
     if buf.len() as u64 > MAX_CODE_BYTES {
         return Err("that is far too big to be a code".into());
     }
-    String::from_utf8(buf).map_err(|_| "that is not text, so it is not a code".to_string())
+    kibiina_node::code::text_of_file(&buf).map_err(str::to_string)
 }
 
 /// Catch the commonest mix-up before the library gives an unhelpful answer.
@@ -234,6 +237,33 @@ mod tests {
     fn a_wrapped_code_is_made_whole() {
         assert_eq!(clean_code("kib1-req-ab\n  cd-ef \r\n"), "kib1-req-abcd-ef");
         assert_eq!(clean_code("<kib1-req-ab>"), "kib1-req-ab");
+    }
+
+    /// G-220 and G-221: a code file saved by a Windows tool, and a file far too
+    /// big to be a code.
+    #[test]
+    fn a_utf16_code_file_reads_and_a_huge_file_is_refused() {
+        let dir = std::env::temp_dir().join(format!("kib-code-utf16-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ps = dir.join("request.txt");
+        let bytes: Vec<u8> = [0xFFu8, 0xFE]
+            .into_iter()
+            .chain(
+                "Kib1-req-ab\r\ncd\r\n"
+                    .encode_utf16()
+                    .flat_map(|u| u.to_le_bytes()),
+            )
+            .collect();
+        std::fs::write(&ps, bytes).unwrap();
+        assert_eq!(
+            read_code(&[format!("@{}", ps.display())]).unwrap(),
+            "kib1-req-abcd"
+        );
+        let big = dir.join("big.txt");
+        std::fs::write(&big, vec![b'a'; (MAX_CODE_BYTES + 1) as usize]).unwrap();
+        assert!(read_code(&[format!("@{}", big.display())]).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(looks_like_code("Kib1-req-x") && !looks_like_code("ki") && !looks_like_code("é"));
     }
 
     #[test]

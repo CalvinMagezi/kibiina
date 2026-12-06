@@ -899,6 +899,44 @@ fn g173_a_batch_of_control_entries_rebuilds_the_state_once() {
     }
 }
 
+/// G-222: `Log::get` is called once per entry by list views, so it answers from
+/// an index and not by walking every chain. The index must agree with the chains.
+#[test]
+fn g222_get_finds_every_held_entry_and_nothing_else() {
+    let mut fm = farm();
+    let head = fm.f.head;
+    let circle = fm.f.circle;
+    let mut written: Vec<Entry> = vec![
+        fm.f.genesis.clone(),
+        fm.add_lost.clone(),
+        fm.add_other.clone(),
+    ];
+    for _ in 0..5 {
+        written.push(fm.lost.data(circle, "t.k", 0, Some(head)));
+        written.push(fm.other.data(circle, "t.k", 0, Some(head)));
+    }
+    let stranger = Dev::new(90).data(circle, "t.k", 0, Some(head));
+    let mut c = fm.f.replica();
+    for e in &written {
+        ingest(&mut c, e).unwrap();
+    }
+    for e in &written {
+        let got = c.log().get(&e.id).expect("a held entry is found");
+        assert_eq!(got, e);
+        assert_eq!(
+            c.log().chain(&e.header.author)[(e.header.seq - 1) as usize],
+            *e
+        );
+    }
+    assert!(c.log().get(&stranger.id).is_none());
+    // A device that is not a member is held as evidence and found too.
+    ingest(&mut c, &stranger).unwrap();
+    assert_eq!(c.log().get(&stranger.id), Some(&stranger));
+    // The same entry again changes nothing.
+    assert_eq!(ingest(&mut c, &stranger).unwrap(), Ingested::Duplicate);
+    assert_eq!(c.log().len(), written.len() + 1);
+}
+
 #[test]
 fn g034_the_recovery_member_can_be_replaced_by_an_admin_and_the_old_one_is_closed_at_its_pin() {
     let mut f = fixture();

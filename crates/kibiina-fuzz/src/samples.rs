@@ -419,6 +419,123 @@ pub fn samples() -> Vec<Sample> {
         "raw-garbage",
         vec![0, 0, 9, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
     ));
+    // The hub's secure road and the note a device keeps (see `hubroad.rs`,
+    // `readers.rs`). Most of these are programs for a scenario, not formats.
+    let dev = kibiina_crypto::channel::public_of(&[22u8; 32]);
+    let key_hex = kibiina_core::hex::encode(&dev);
+    out.push(s(
+        "hub_roster",
+        "body",
+        format!("{key_hex} admin\n{} member\n", "02".repeat(32)).into_bytes(),
+    ));
+    out.push(s(
+        "hub_roster",
+        "file",
+        format!("kibiina-roster 1\nversion 3\n{key_hex} admin\n").into_bytes(),
+    ));
+    out.push(s(
+        "hub_roster",
+        "claim-then-replace",
+        vec![0, 3, 1, 1, 0, 3, 2, 1, 1, 2, 5, 0, 1, 2, 4, 4],
+    ));
+    out.push(s(
+        "hub_channel",
+        "honest",
+        vec![
+            1, 1, 1, 0, 0, 2, 9, 1, 2, 3, 4, 5, 6, 7, 8, 9, 3, 1, 2, 3, 0, 1, 0, 0, 2, 0, 1, 1, 9,
+            2,
+        ],
+    ));
+    out.push(s(
+        "hub_channel",
+        "damaged-hello",
+        vec![1, 1, 1, 2, 0, 0, 1, 7, 0, 0, 4, 0, 0, 0, 0, 0, 0],
+    ));
+    for (name, bytes) in [
+        (
+            "plain-raw",
+            b"\0GET /?status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".to_vec(),
+        ),
+        (
+            "plain-proved-put",
+            vec![1, 1, 0, 8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 0, 0],
+        ),
+        (
+            "channel-admin-roster",
+            vec![2, 1, 5, 0, 0, 7, 0, 0, 0, 0, 0, 0],
+        ),
+        (
+            "channel-member-put",
+            vec![3, 1, 0, 8, 1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 0, 0],
+        ),
+        ("hello-garbage", vec![4, 1, 2, 3, 4, 5, 6, 7, 8]),
+    ] {
+        out.push(s("hub_serve", name, bytes));
+    }
+    let note_marks = vec![(did(1), 3u64, EntryId([4; 32]), [5u8; 32])];
+    out.push(s(
+        "snapshot_note",
+        "plain-note",
+        kibiina_node::fuzzing::note_plain(&CircleId([9; 32]), &note_marks),
+    ));
+    out.push(s(
+        "snapshot_note",
+        "three-marks",
+        vec![
+            7, 3, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 9, 2, 2, 2, 3, 4, 4, 4, 5, 1, 2,
+        ],
+    ));
+    out.push(s(
+        "snapshot_plan",
+        "two-authors",
+        vec![
+            2, 3, 1, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6, 0, 9, 9, 1, 0, 0, 0, 0, 0, 0, 0, 0,
+        ],
+    ));
+    out.push(s(
+        "snapshot_plan",
+        "one-long-author",
+        vec![0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+    ));
+    out.push(s(
+        "snapshot_audit",
+        "start",
+        vec![0, 20, 1, 2, 3, 4, 5, 6, 7, 8],
+    ));
+    out.push(s(
+        "snapshot_audit",
+        "big",
+        vec![2, 0, 9, 8, 7, 6, 5, 4, 3, 2, 1],
+    ));
+    let c = kibiina_node::code::JoinRequest {
+        device: did(1),
+        agreement: agreement(2),
+        label: "farm iPad".into(),
+    }
+    .to_code(h);
+    for (name, program) in [
+        ("request-plain", vec![0u8, 0, 0, 0, 0, 0, 0, 0]),
+        (
+            "request-capitals-and-marks",
+            vec![0, 1, 7, 0, 3, 6, 5, 4, 3, 2, 1],
+        ),
+        (
+            "invite-first-capital",
+            vec![2, 2, 9, 9, 9, 9, 9, 9, 1, 1, 1],
+        ),
+    ] {
+        out.push(s("code_noise", name, program));
+    }
+    out.push(s(
+        "code_file",
+        "request-file",
+        format!("{c}\r\n").into_bytes(),
+    ));
+    out.push(s(
+        "code_file",
+        "quoted",
+        format!("\"{}\"\n", c.to_uppercase()).into_bytes(),
+    ));
     let _ = EntryId([0; 32]);
     out
 }

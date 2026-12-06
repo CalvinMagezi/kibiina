@@ -94,7 +94,7 @@ pub(crate) fn note_key(h: &dyn Hasher, seed: &[u8; 32], secret: &[u8; 32]) -> [u
 }
 
 impl Snapshot {
-    fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         let mut e = Enc::new();
         e.array(7)
             .uint(FORMAT)
@@ -114,7 +114,7 @@ impl Snapshot {
         e.finish()
     }
 
-    fn decode(bytes: &[u8]) -> Result<Self, Error> {
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, Error> {
         let mut d = Dec::new(bytes);
         if d.array()? != 7 || d.uint()? != FORMAT {
             return Err(Error::BadEncoding("snapshot shape"));

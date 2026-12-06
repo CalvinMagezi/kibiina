@@ -32,13 +32,29 @@ leave its folder, or two replicas of the same entries that disagree.
 | `store_name` | names a blind store accepts |
 | `base32`, `words` | the code alphabet and the eight recovery words |
 | `hub_url`, `hub_head` | a pasted hub address, and the head and body a hub reads first from a stranger (PR 20) |
+| `hub_roster` | the roster body and file a hub reads, and a run of claims and replacements: only an admin with a higher version replaces, an admin is always kept, a refusal changes nothing |
+| `hub_channel` | the secure road's handshake and frames (ADR-0023): a hello, an answer or a frame that is not exactly what an honest peer sent is refused, and a frame cannot be replayed, dropped, reordered or turned back |
+| `hub_serve` | a whole hub in this process, sent bytes four ways: raw on the plain road, a well formed request with a correct proof, the same inside the channel as an admin or as a member, and a hello that is not one. No thread panics, every connection ends, an answer is HTTP, nothing is written outside the hub's folder, a failed hello gets no answer |
+| `snapshot_note`, `snapshot_plan`, `snapshot_audit` | the note a device keeps so it opens fast (ADR-0022): the bytes and the sealing, what an open trusts after the store or the note was damaged (a control entry, a newer entry, a damaged chain or a damaged mark is never trusted), and that every signature is checked again within about 32 opens |
+| `code_noise`, `code_file` | pasted codes after a phone or an editor has touched them (capitals, curly quotes, a byte order mark, invisible spaces, other dashes, line breaks), and files saved as UTF-8 or UTF-16 |
 | `ingest` | signed but hostile entries applied to a replica in any order, then the same entries rebuilt in another order. Both must judge every entry alike |
 
-Not covered yet, because the code is not on `main`: the secure road of the hub
-(PR 38) and the snapshot note loader (PR 27). Each is a few lines to add:
-write a function in `targets.rs`, add it to `TARGETS`, add a file in
-`crates/kibiina-fuzz/fuzz/fuzz_targets/`, and a seed. The browser build's
-boundary is covered separately (see the end).
+Not covered: the command's own argument handling (`kibiina request`, `@file`
+and `-`), which sits in the binary. The part that decides what a code is, its
+cleaning and the reading of a file's bytes, lives in `kibiina-node` and is
+covered by `code_noise` and `code_file`. The browser build's boundary is covered
+separately (see the end). To add a target: write a function in `targets.rs` (or
+`hubroad.rs`, `readers.rs`), add it to `TARGETS`, add a file in
+`crates/kibiina-fuzz/fuzz/fuzz_targets/` and a `[[bin]]` in `fuzz/Cargo.toml`,
+add a sample, and run the seeds example.
+
+`hub_serve` keeps one hub alive between inputs (and replaces it every 4,000), so
+a run that finds something may need the inputs before it to reproduce. The
+script turns off libFuzzer's leak check for it, because the hub's accept thread
+is still running when the process ends. The inputs of the structure aware
+targets (`hub_serve`, `hub_channel`, `snapshot_plan`, `code_noise`) are
+programs, read by `take.rs`: reading past the end gives zeros, so every input
+is a valid scenario.
 
 ## Two ways to run it
 
@@ -105,6 +121,19 @@ Found in the first session of running it (gap numbers in `docs/GAPS.md`):
 - G-172, panic and overflow: a checkpoint proof with numbers near 2^64 panicked a debug build and wrapped in a release build.
 - G-173, slow input: every control entry rebuilt the whole membership state. 4,000 entries from throwaway keys cost 5.5 s, and 0.28 s as a batch.
 - G-174, amplification: a refused entry from a throwaway key left an empty chain, so the list of known authors (and store listings per author) grew without bound.
+
+Found in the second session, from the hub, the note and the codes (S56):
+
+- G-220, pasted codes: a code with its first letter capitalised by a keyboard, in capitals, in curly quotes, with a byte order mark in front or saved as UTF-16 was refused. Fixed in the library, so the browser reads codes the same way.
+- G-221, an uncapped file read in `kibiina setup`.
+- G-222, `Log::get` walked every chain (a list of n records cost n squared).
+- G-223, a hub connection that panicked kept its slot for good (closed before any panic was seen).
+- G-224, one address could hold every connection slot of a hub (found by reading the accept path the fuzzer drives, then tested).
+- G-225, a roster read of the same device twice, and of devices with no admin.
+
+The hub on its three roads ran clean: no panic, no hang and nothing written
+outside its folder, in the exact counts given in the pull request. The
+note's rules held under damage to the entries and to the note.
 
 Two crashes the fuzzer reported were mistakes in the harness (a name segment
 `0..1` is legal), not in the product. Every other target ran without a crash

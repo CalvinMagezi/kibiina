@@ -5,7 +5,10 @@
 //! and under `cargo test` (proptest, stable, a few seconds). Nothing in this
 //! crate ships.
 
+pub mod hubroad;
+pub mod readers;
 pub mod samples;
+pub mod take;
 pub mod targets;
 
 pub use targets::{TARGETS, Target};

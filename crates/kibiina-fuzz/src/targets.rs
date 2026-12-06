@@ -62,6 +62,14 @@ pub const TARGETS: &[Target] = &[
     ("hub_url", hub_url),
     ("hub_head", hub_head),
     ("ingest", ingest),
+    ("hub_roster", crate::hubroad::hub_roster),
+    ("hub_channel", crate::hubroad::hub_channel),
+    ("hub_serve", crate::hubroad::hub_serve),
+    ("snapshot_note", crate::readers::snapshot_note),
+    ("snapshot_plan", crate::readers::snapshot_plan),
+    ("snapshot_audit", crate::readers::snapshot_audit),
+    ("code_noise", crate::readers::code_noise),
+    ("code_file", crate::readers::code_file),
 ];
 
 /// Run the target called `name`. Panics on an unknown name, so a typo in a
