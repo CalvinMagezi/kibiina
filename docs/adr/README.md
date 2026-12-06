@@ -32,8 +32,8 @@ says it supersedes the old one.
 | 0025 | Releases are signed with an offline key, and the installer checks it | proposed |
 | 0030 | Two removals at once both hold, and a rotation heals what a race leaves | proposed, amends 0012 |
 | 0031 | A key carry for members admitted mid change, and rotations that no clock can lose | proposed, amends 0030 |
-| 0033 | A release is a signed object, and a pinned publisher decides who may publish | proposed |
-| 0034 | Delivery by any road, an installer that switches in one step, and the app runs from the device's own storage | proposed |
-| 0035 | What app delivery is for, what it will not do, and when we stop | proposed |
+| 0033 | A release is a signed object, and a pinned publisher decides who may publish | accepted, direction only |
+| 0034 | Delivery by any road, an installer that switches in one step, and the app runs from the device's own storage | accepted, direction only |
+| 0035 | What app delivery is for, what it will not do, and when we stop | accepted, direction only |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

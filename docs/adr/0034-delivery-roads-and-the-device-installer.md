@@ -1,6 +1,6 @@
 # ADR-0034: Delivery by any road, an installer that switches in one step, and the app runs from the device's own storage
 
-Status: proposed 2026-12-06. Needs the maintainer's yes. Builds on ADR-0033 and answers the "page served from a hub is not a secure context" item in BRIEF-04.
+Status: accepted 2026-12-06 by the maintainer (direction only: the prototype has not run on a real phone). Builds on ADR-0033 and answers the "page served from a hub is not a secure context" item in BRIEF-04.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # ADR-0035: What app delivery is for, what it will not do, and when we stop
 
-Status: proposed 2026-12-06. Needs the maintainer's yes. Does **not** approve BRIEF-04 phases C, E or F.
+Status: accepted 2026-12-06 by the maintainer (direction only: the prototype has not run on a real phone). Does **not** approve BRIEF-04 phases C, E or F.
 
 ## Context
 

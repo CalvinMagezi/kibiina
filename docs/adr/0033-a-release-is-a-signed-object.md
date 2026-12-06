@@ -1,6 +1,6 @@
 # ADR-0033: A release is a signed object, and a pinned publisher decides who may publish
 
-Status: proposed 2026-12-06. Needs the maintainer's yes. Answers the signing half of BRIEF-04 phase D and Q27's "how does a release reach a phone".
+Status: accepted 2026-12-06 by the maintainer (direction only: the prototype has not run on a real phone). Answers the signing half of BRIEF-04 phase D and Q27's "how does a release reach a phone".
 
 ## Context
 
@@ -33,6 +33,13 @@ Who we build for (ADR-0007): a farm manager and relatives on cheap Android phone
 - A farm that only ever installs from a hub or a card never learns the circle's name. The release is the unit, not the circle.
 - There is still no way to tell "no newer release exists" from "someone is hiding it" (G-234).
 - The ML-DSA library is the one that ADR-0019 already brings in for checkpoints. Its audit status is the same open item as G-059 and Q31. The ML-DSA signature is there to outlast Ed25519; a flaw in it must not be able to let in a release, which is why both must verify.
+
+## Who holds the key (decided 2026-12-06)
+
+The maintainer holds the publisher key, offline, in a file with a passphrase on a drive that is not the
+everyday machine, and keeps a second copy in a different place (a drive in another building, not a cloud
+folder and not a chat). It never goes to a cloud session, a build job or a repository secret. A second
+person is added as a second signer before more than one farm depends on it (G-239). The rotation plan is in G-231.
 
 ## Revisit
 

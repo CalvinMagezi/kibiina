@@ -1,7 +1,7 @@
 # App delivery: hosting an app in a circle, with signed releases
 
-Status: a design and a thin prototype, written 2026-12-06. Proposed, not decided
-(ADR-0033 to ADR-0035). It covers the delivery half of BRIEF-04 phase D only.
+Status: a design and a thin prototype, written 2026-12-06. ADR-0033 to ADR-0035 are
+accepted as direction by the maintainer; nothing has run on a real phone. It covers the delivery half of BRIEF-04 phase D only.
 It does **not** start phase C (a code app), E (a factory) or F (hardware).
 
 ## The two questions
@@ -146,12 +146,11 @@ Add each result to `LAB-RUN-1.md` under the device.
 4. `app rollback` on the phone with no signal.
 5. Ask on the farm: how do apps reach these phones today? A chat file, a card, a sharing tool? (This is a guess in ADR-0034.)
 
-## Questions for the maintainer
+## Decided, and still open
 
-1. Yes or no to ADR-0033 to ADR-0035 as direction (they stay "proposed" until you say).
-2. Who holds the publisher key, and where is the second copy? This is the biggest risk (G-231).
-3. Is a threshold of two signers needed before the first real farm (G-239)? We think so before more than one farm, not before the pilot.
-4. Do you want the pin to travel in the circle (an admin's `app.pin` entry, G-230)? It removes a manual step on every new phone and moves the trust to the circle's admins.
+1. **Direction:** ADR-0033 to ADR-0035 accepted on 2026-12-06. Delivery half only.
+2. **The key:** the maintainer holds it offline, with a second copy elsewhere (ADR-0033, "Who holds the key"). Rotation and backup steps are in G-231.
+3. **Still open:** a second signer before more than one farm (G-239), whether the pin travels in the circle as an admin's `app.pin` entry (G-230), and the device checks above.
 
 ## Where the code is
 
