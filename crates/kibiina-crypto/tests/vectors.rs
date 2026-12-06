@@ -629,6 +629,10 @@ fn membership_vectors() -> Vec<(String, String)> {
             agreement: key(9),
             pin: 4,
         },
+        Control::Carry {
+            device: d(5),
+            sealed_keys: vec![(Epoch(1), vec![2; 8]), (Epoch(2), vec![3; 8])],
+        },
     ];
     let sealed_by_dev = |v: &Vec<(DeviceId, Vec<u8>)>| {
         J::A(
@@ -737,6 +741,27 @@ fn membership_vectors() -> Vec<(String, String)> {
                     ("device_hex", hx(&device.0)),
                     ("agreement_hex", hx(agreement)),
                     ("pin", J::N(*pin)),
+                ]),
+                Control::Carry {
+                    device,
+                    sealed_keys,
+                } => J::O(vec![
+                    ("kind", s(c.kind())),
+                    ("device_hex", hx(&device.0)),
+                    (
+                        "sealed_keys",
+                        J::A(
+                            sealed_keys
+                                .iter()
+                                .map(|(e, b)| {
+                                    J::O(vec![
+                                        ("epoch", J::N(u64::from(e.0))),
+                                        ("sealed_hex", hx(b)),
+                                    ])
+                                })
+                                .collect(),
+                        ),
+                    ),
                 ]),
             })
             .collect(),

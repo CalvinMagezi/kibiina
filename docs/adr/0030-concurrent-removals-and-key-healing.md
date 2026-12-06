@@ -3,7 +3,8 @@
 Status: proposed 2026-12-06. Amends ADR-0012 (what counts as a valid rotation) and
 spec 02 (concurrent control entries) and spec 03 (ingest check 7). Settles G-134
 and the gaps found while fixing it (G-179 and G-200 to G-203). Posts the format question
-to the maintainers: see "Format" below.
+to the maintainers: see "Format" below. G-179 and G-201 are settled by ADR-0031,
+which replaces point 5 below.
 
 ## Context
 

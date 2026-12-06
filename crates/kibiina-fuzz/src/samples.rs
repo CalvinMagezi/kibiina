@@ -118,6 +118,13 @@ fn controls() -> Vec<(&'static str, Vec<u8>)> {
                 pin: 4,
             },
         ),
+        (
+            8,
+            Control::Carry {
+                device: did(5),
+                sealed_keys: vec![(Epoch(1), vec![2; 8]), (Epoch(2), vec![3; 8])],
+            },
+        ),
     ];
     list.into_iter()
         .map(|(k, c)| {
