@@ -839,3 +839,84 @@ fn s58_big_entries_go_in_segments_a_reader_accepts() {
     assert_eq!(b.log().len(), 11);
     assert_eq!(hash(&a), hash(&b));
 }
+
+#[test]
+fn keys_hold_several_keys_for_one_epoch_and_name_the_smallest_to_seal_under() {
+    let mut k = Keys::new();
+    assert!(k.is_empty() && k.newest().is_none());
+    assert!(k.insert(Epoch(0), [9; 32]));
+    assert!(k.insert(Epoch(1), [7; 32]));
+    assert!(k.insert(Epoch(1), [3; 32]), "a second key for the epoch");
+    assert!(
+        !k.insert(Epoch(1), [3; 32]),
+        "the same key twice is one key"
+    );
+    assert_eq!(k.len(), 2, "two epochs");
+    assert_eq!(k.count(), 3, "three keys");
+    assert_eq!(
+        k.get(&Epoch(1)),
+        Some(&[3; 32]),
+        "the smallest, on every device"
+    );
+    assert_eq!(k.all(&Epoch(1)), &[[3; 32], [7; 32]]);
+    assert!(k.contains(&Epoch(1), &[7; 32]) && !k.contains(&Epoch(0), &[7; 32]));
+    assert_eq!(k.newest(), Some(Epoch(1)));
+    assert_eq!(k.values().count(), 3);
+    // The order keys were learned in does not matter.
+    let other: Keys = [
+        (Epoch(1), [3; 32]),
+        (Epoch(0), [9; 32]),
+        (Epoch(1), [7; 32]),
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(k, other);
+}
+
+#[test]
+fn a_segment_sealed_under_one_of_two_keys_of_an_epoch_is_read_by_a_device_that_holds_it() {
+    let suite = Suite::default();
+    let (f, a) = owner_with(3);
+    let sealed_under: Keys = [(Epoch(0), epoch_key(0))].into_iter().collect();
+    let store = MemBlindStore::new();
+    push(
+        &a,
+        &f.owner.id(),
+        &store,
+        &sealed_under,
+        &suite.crypto(),
+        &TestEntropy::new(5),
+    )
+    .unwrap();
+    // Two devices that hold different keys for epoch 0 (ADR-0030 makes this
+    // happen for later epochs; the sync code treats every epoch alike): the one
+    // holding the key the segment is sealed under reads it, the other lists a
+    // directory with nothing in it.
+    let other: Keys = [(Epoch(0), [0xEE; 32])].into_iter().collect();
+    let mut stranger = blank(&f);
+    let r = pull(
+        &mut stranger,
+        &store,
+        &other,
+        &suite.crypto(),
+        NOW,
+        &mut BTreeSet::new(),
+    )
+    .unwrap();
+    assert_eq!(r.stored, 0);
+    // Holding both, it reads what one of them opens.
+    let mut both = keys();
+    both.insert(Epoch(0), [0xEE; 32]);
+    assert_eq!(both.count(), 2);
+    let mut reader = blank(&f);
+    let r = pull(
+        &mut reader,
+        &store,
+        &both,
+        &suite.crypto(),
+        NOW,
+        &mut BTreeSet::new(),
+    )
+    .unwrap();
+    assert_eq!(r.stored, 4, "the genesis and three entries");
+}

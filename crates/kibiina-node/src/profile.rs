@@ -215,6 +215,12 @@ pub struct Profile {
     pub(crate) label: String,
     pub(crate) circle: Option<Circle>,
     pub(crate) keys: Keys,
+    /// The key each rotation sealed to this device held, by the rotation's entry.
+    /// What a record is sealed under comes from here, so that it is always a key
+    /// a valid rotation gave (ADR-0030). Rebuilt when the profile opens.
+    pub(crate) rotation_keys: BTreeMap<EntryId, [u8; 32]>,
+    /// Control entries whose boxes this device has already opened.
+    pub(crate) opened_boxes: BTreeSet<EntryId>,
     pub(crate) folder: Option<PathBuf>,
     /// The address of a hub (no token in it), when this device uses one.
     pub(crate) hub: Option<String>,
@@ -283,6 +289,8 @@ impl Profile {
             label: label.to_string(),
             circle: None,
             keys: Keys::new(),
+            rotation_keys: BTreeMap::new(),
+            opened_boxes: BTreeSet::new(),
             folder: None,
             hub: None,
             argon: kibiina_crypto::recovery::PRODUCTION,
@@ -311,16 +319,24 @@ impl Profile {
             self.folder = Some(PathBuf::from(String::from_utf8_lossy(&f).into_owned()));
         }
         for (k, v) in self.store.kv_prefix("key/")? {
-            let epoch: u32 = k["key/".len()..]
-                .parse()
-                .map_err(|_| Error::BadEncoding("key name"))?;
+            // "key/3" is the first key of epoch 3, "key/3.1" a second one (ADR-0030).
+            let name = &k["key/".len()..];
+            let epoch: u32 = name
+                .split('.')
+                .next()
+                .and_then(|n| n.parse().ok())
+                .ok_or(Error::BadEncoding("key name"))?;
             self.keys.insert(
                 Epoch(epoch),
                 v.try_into()
                     .map_err(|_| Error::BadEncoding("stored key length"))?,
             );
         }
-        self.load_circle(true)
+        self.load_circle(true)?;
+        if self.circle.is_some() {
+            self.refresh_keys()?;
+        }
+        Ok(())
     }
 
     /// The key that seals this device's note of what it has checked.
@@ -522,13 +538,50 @@ impl Profile {
         ))
     }
 
-    pub(crate) fn learn_key(&mut self, epoch: Epoch, key: [u8; 32]) -> Result<(), Error> {
-        self.store.kv_set(&format!("key/{}", epoch.0), &key)?;
-        self.keys.insert(epoch, key);
+    /// Keep a key for an epoch. True if this device did not hold it yet. An epoch
+    /// can have more than one key (ADR-0030), so a held epoch is not a held key.
+    pub(crate) fn learn_key(&mut self, epoch: Epoch, key: [u8; 32]) -> Result<bool, Error> {
+        if !self.keys.insert(epoch, key) {
+            return Ok(false);
+        }
+        let n = self.keys.all(&epoch).len() - 1;
+        let name = if n == 0 {
+            format!("key/{}", epoch.0)
+        } else {
+            format!("key/{}.{n}", epoch.0)
+        };
+        self.store.kv_set(&name, &key)?;
         if let Some(c) = self.circle.as_mut() {
             c.add_epoch_key(&Suite::default().aead, epoch, key);
         }
-        Ok(())
+        Ok(true)
+    }
+
+    /// The key new records are sealed under: one that a valid rotation of the
+    /// current epoch gave this device, the smallest so that devices holding the
+    /// same keys choose the same one. A key from a rotation that was later judged
+    /// invalid is never chosen, since its writer may be a removed device. Before
+    /// any rotation, or when the keys came only in an invite, the smallest held.
+    pub(crate) fn writing_key(&self) -> Result<(Epoch, [u8; 32]), Error> {
+        let epoch = self.need_circle()?.state().epoch;
+        Ok((epoch, self.key_at(epoch)?))
+    }
+
+    /// The key to seal under for an epoch: see [`Profile::writing_key`].
+    pub(crate) fn key_at(&self, epoch: Epoch) -> Result<[u8; 32], Error> {
+        let st = self.need_circle()?.state();
+        let chosen = st
+            .rotations
+            .get(&epoch)
+            .and_then(|rs| {
+                rs.iter()
+                    .filter_map(|r| self.rotation_keys.get(&r.id))
+                    .min()
+            })
+            .or_else(|| self.keys.get(&epoch));
+        chosen.copied().ok_or(Error::BadEncoding(
+            "this device does not hold the current key",
+        ))
     }
 
     /// Save every entry the circle holds that the database does not.
@@ -577,6 +630,21 @@ impl Profile {
         kind: &str,
         payload: &[u8],
     ) -> Result<Entry, Error> {
+        self.write_entry_at(signer, class, kind, payload, None)
+    }
+
+    /// As [`Profile::write_entry_as`], sealed under the key of `sealed_at` when
+    /// that is given, and under the current epoch's key when it is not. A rotation
+    /// that must reach a device which holds only an older key is sealed at that
+    /// older epoch (ADR-0030).
+    pub(crate) fn write_entry_at(
+        &mut self,
+        signer: &Ed25519Signer,
+        class: EntryClass,
+        kind: &str,
+        payload: &[u8],
+        sealed_at: Option<Epoch>,
+    ) -> Result<Entry, Error> {
         let suite = Suite::default();
         let me = signer.device_id();
         let c = self.need_circle()?;
@@ -584,10 +652,8 @@ impl Profile {
         let (seq, prev, last_hlc) = chain.last().map_or((1, None, None), |l| {
             (l.header.seq + 1, Some(l.id), Some(l.header.hlc))
         });
-        let epoch = c.state().epoch;
-        let key = *self.keys.get(&epoch).ok_or(Error::BadEncoding(
-            "this device does not hold the current key",
-        ))?;
+        let epoch = sealed_at.unwrap_or(c.state().epoch);
+        let key = self.key_at(epoch)?;
         let head = newest_control(c);
         let mut clock = last_hlc.map_or_else(HlcClock::new, HlcClock::from_last);
         let header = Header {
@@ -752,6 +818,11 @@ impl Profile {
             if !self.refresh_keys()? {
                 break;
             }
+        }
+        // Two admins who removed someone at the same time wrote two keys, and a
+        // removed device holds one of them (ADR-0030). One more rotation closes it.
+        if self.heal_exposed_epoch()? {
+            report.healed += 1;
         }
         self.note_heads_seen()?;
         self.maybe_heartbeat()?;

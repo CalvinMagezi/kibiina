@@ -349,3 +349,50 @@ fn replay_order_is_clock_then_author_then_seq() {
     };
     assert_eq!(ids, vec![first, second]);
 }
+
+#[test]
+fn check_7_at_a_later_epoch_a_key_that_does_not_open_leaves_the_entry_pending() {
+    // Admins who removed someone at the same time each wrote a key for the same
+    // epoch (ADR-0030). An entry sealed under the other one is not bad, it only
+    // needs a key we have not been given yet. Epoch 0 has one key: see above.
+    let suite = Suite::default();
+    let mut w = Writer::new(1);
+    w.epoch = Epoch(1);
+    let first = w.write(10, "test.event", b"first");
+    let second = w.write(11, "test.event", b"second");
+    let mut log = log_with_key();
+    log.add_epoch_key(&suite.aead, Epoch(1), [0x22; 32]); // the other admin's key
+    assert_eq!(ingest(&mut log, &first), Ok(Ingested::Pending));
+    assert_eq!(ingest(&mut log, &second), Ok(Ingested::Pending));
+    assert_eq!(
+        log.head_seq(&w.signer.device_id()),
+        2,
+        "no hole in the chain"
+    );
+    assert!(log.payload(&first.id).is_none());
+    // The second key arrives (from the rotation sealed to us): both open.
+    let opened = log.add_epoch_key(&suite.aead, Epoch(1), EPOCH_KEY);
+    assert_eq!(opened.len(), 2);
+    assert_eq!(log.payload(&first.id), Some(&b"first"[..]));
+    assert!(log.pending().is_empty());
+    // With both keys held, an entry sealed under either opens at once.
+    let mut other = Writer::new(2);
+    other.epoch = Epoch(1);
+    let later = other.write(12, "test.event", b"later");
+    assert_eq!(ingest(&mut log, &later), Ok(Ingested::Stored));
+}
+
+#[test]
+fn learning_a_key_twice_changes_nothing() {
+    let suite = Suite::default();
+    let mut w = Writer::new(1);
+    w.epoch = Epoch(1);
+    let e = w.write(10, "test.event", b"x");
+    let mut log = log_with_key();
+    assert_eq!(ingest(&mut log, &e), Ok(Ingested::Pending));
+    assert_eq!(log.add_epoch_key(&suite.aead, Epoch(1), EPOCH_KEY).len(), 1);
+    assert!(
+        log.add_epoch_key(&suite.aead, Epoch(1), EPOCH_KEY)
+            .is_empty()
+    );
+}

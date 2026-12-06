@@ -63,7 +63,9 @@ pub struct ForkEvidence {
 pub struct Log {
     circle: CircleId,
     chains: BTreeMap<DeviceId, Vec<Entry>>,
-    keys: BTreeMap<Epoch, [u8; 32]>,
+    /// Every key held for an epoch. Two admins who rotate at once leave two keys
+    /// for one epoch (ADR-0030), and an entry is sealed under either.
+    keys: BTreeMap<Epoch, Vec<[u8; 32]>>,
     payloads: BTreeMap<EntryId, Vec<u8>>,
     pending: BTreeSet<EntryId>,
     quarantined: BTreeSet<DeviceId>,
@@ -176,10 +178,23 @@ impl Log {
         }
         // 6. role (M2)
         membership.check(h)?;
-        // 7. open the payload, or hold it as pending
-        let outcome = match self.keys.get(&h.epoch) {
-            Some(key) => {
-                let payload = open_payload(crypto.aead, key, &entry)?;
+        // 7. open the payload under any key held for the epoch, or hold it as
+        // pending. Epoch 0 has the one key the genesis made, so a failure there
+        // is a bad entry. Any later epoch may have a second key, because admins
+        // who removed someone at the same time each wrote one (ADR-0030): a
+        // failure to open means the key may not have reached us yet. Dropping the
+        // entry would leave a hole in the author's chain that no later key could
+        // fill, and the signature already says who wrote these bytes.
+        let held = self.keys.get(&h.epoch);
+        let opened = held.and_then(|ks| {
+            ks.iter()
+                .find_map(|k| open_payload(crypto.aead, k, &entry).ok())
+        });
+        if opened.is_none() && h.epoch == Epoch(0) && held.is_some() {
+            return Err(Error::OpenFailed);
+        }
+        let outcome = match opened {
+            Some(payload) => {
                 self.payloads.insert(entry.id, payload);
                 Ingested::Stored
             }
@@ -199,7 +214,11 @@ impl Log {
     /// ids that opened. An entry that does not open under its key stays pending
     /// and is listed by [`Log::pending`].
     pub fn add_epoch_key(&mut self, aead: &dyn Aead, epoch: Epoch, key: [u8; 32]) -> Vec<EntryId> {
-        self.keys.insert(epoch, key);
+        let held = self.keys.entry(epoch).or_default();
+        if held.contains(&key) {
+            return Vec::new();
+        }
+        held.push(key);
         let waiting: Vec<EntryId> = self.pending.iter().copied().collect();
         let mut opened = Vec::new();
         for id in waiting {

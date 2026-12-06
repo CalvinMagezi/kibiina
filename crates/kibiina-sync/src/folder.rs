@@ -20,8 +20,102 @@ use crate::segment::{
     decode_segment, encode_segment,
 };
 
-/// Epoch keys this device holds.
-pub type Keys = BTreeMap<Epoch, [u8; 32]>;
+/// Epoch keys this device holds. An epoch usually has one. It has more when
+/// admins removed someone at the same time and each wrote a key for the same
+/// epoch (ADR-0030): a device then keeps every one it was given, since records
+/// are sealed under either.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Keys {
+    /// Each epoch's keys, sorted and without repeats, so that [`Keys::get`]
+    /// names the same key on every device that holds the same ones.
+    map: BTreeMap<Epoch, Vec<[u8; 32]>>,
+}
+
+impl Keys {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Keep a key for an epoch. False if this one was already held.
+    pub fn insert(&mut self, epoch: Epoch, key: [u8; 32]) -> bool {
+        let list = self.map.entry(epoch).or_default();
+        match list.binary_search(&key) {
+            Ok(_) => false,
+            Err(at) => {
+                list.insert(at, key);
+                true
+            }
+        }
+    }
+
+    /// The key to seal a segment or a picture of this epoch under: the smallest
+    /// held, so devices that hold the same keys choose the same one.
+    pub fn get(&self, epoch: &Epoch) -> Option<&[u8; 32]> {
+        self.map.get(epoch).and_then(|l| l.first())
+    }
+
+    /// Every key held for an epoch.
+    pub fn all(&self, epoch: &Epoch) -> &[[u8; 32]] {
+        self.map.get(epoch).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn contains_key(&self, epoch: &Epoch) -> bool {
+        self.map.contains_key(epoch)
+    }
+
+    pub fn contains(&self, epoch: &Epoch, key: &[u8; 32]) -> bool {
+        self.all(epoch).contains(key)
+    }
+
+    /// Every key held, in epoch order.
+    pub fn values(&self) -> impl Iterator<Item = &[u8; 32]> {
+        self.map.values().flatten()
+    }
+
+    /// Every (epoch, key) pair held, in epoch order.
+    pub fn iter(&self) -> impl Iterator<Item = (&Epoch, &[u8; 32])> {
+        self.map
+            .iter()
+            .flat_map(|(e, l)| l.iter().map(move |k| (e, k)))
+    }
+
+    /// How many epochs have a key.
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    /// How many keys are held in all.
+    pub fn count(&self) -> usize {
+        self.map.values().map(Vec::len).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.map.is_empty()
+    }
+
+    /// The newest epoch that has a key.
+    pub fn newest(&self) -> Option<Epoch> {
+        self.map.keys().next_back().copied()
+    }
+}
+
+impl FromIterator<(Epoch, [u8; 32])> for Keys {
+    fn from_iter<I: IntoIterator<Item = (Epoch, [u8; 32])>>(iter: I) -> Self {
+        let mut keys = Keys::new();
+        for (e, k) in iter {
+            keys.insert(e, k);
+        }
+        keys
+    }
+}
+
+impl<'a> IntoIterator for &'a Keys {
+    type Item = (&'a Epoch, &'a [u8; 32]);
+    type IntoIter = Box<dyn Iterator<Item = (&'a Epoch, &'a [u8; 32])> + 'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        Box::new(self.iter())
+    }
+}
 
 /// What one sync did, in numbers a person can be told.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -46,6 +140,9 @@ pub struct SyncReport {
     /// Authors whose newest entries the store does not list (stale listing, a
     /// lost segment, or our own entries not yet uploaded).
     pub store_lacks: Vec<DeviceId>,
+    /// Rotations this device wrote because a removed device still held a key
+    /// of the current epoch (ADR-0030).
+    pub healed: u32,
 }
 
 impl SyncReport {
@@ -62,6 +159,7 @@ impl SyncReport {
         self.held = o.held;
         self.store_forks.extend(o.store_forks);
         self.store_lacks = o.store_lacks;
+        self.healed += o.healed;
     }
 
     pub fn rejected_total(&self) -> u32 {

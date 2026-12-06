@@ -1,10 +1,10 @@
-//! G-134: two admins who each remove a different member before they have heard
-//! of each other. Both write a new epoch key. Only one rotation counts, but the
-//! admin whose rotation lost keeps its own key, the member the other admin
-//! removed holds the key that counts, and the admins cannot read each other.
+//! G-134, ADR-0030: admins who each remove a different member before they have
+//! heard of each other. Both write a new epoch key. Both removals must hold, the
+//! admins must read each other, and a removed member must not read what is
+//! written once the admins have met.
 //!
-//! This test fails today. It is a repro for the maintainers, not a gate:
-//! `cargo test -p kibiina-node --test removal_race -- --ignored`
+//! Real SQLite, real files, real crypto. Keys are made fresh in throwaway
+//! folders.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -36,39 +36,74 @@ fn texts(p: &Profile) -> Vec<String> {
     p.list().unwrap().into_iter().map(|r| r.text).collect()
 }
 
+fn reads(p: &Profile, what: &str) -> bool {
+    texts(p).iter().any(|s| s == what)
+}
+
 fn sync_all(all: &mut [&mut Profile]) {
-    for _ in 0..3 {
+    for _ in 0..4 {
         for p in all.iter_mut() {
             p.sync().unwrap();
         }
     }
 }
 
-#[test]
-#[ignore = "G-134 is open and this fails today: cargo test -p kibiina-node --test removal_race -- --ignored"]
-fn two_admins_removing_different_members_at_once_still_end_with_one_key() {
-    let t = Tmp::new();
-    let folder = t.0.join("shared");
-    let mut owner = Profile::open(&t.0.join("owner"), "owner").unwrap();
-    owner.init("farm").unwrap();
-    owner.set_folder(&folder).unwrap();
-    owner.sync().unwrap();
-    let join = |name: &str, role: Role, owner: &mut Profile| {
-        let mut p = Profile::open(&t.0.join(name), name).unwrap();
-        let invite = owner.invite(&p.join_request_code(), role, &[]).unwrap();
-        p.join(&invite, Some(&folder)).unwrap();
+/// A circle with an owner and the devices joined to it, all synced.
+struct Farm {
+    t: Tmp,
+    folder: PathBuf,
+    words: String,
+    owner: Profile,
+}
+
+impl Farm {
+    fn new() -> Self {
+        let t = Tmp::new();
+        let folder = t.0.join("shared");
+        let mut owner = Profile::open(&t.0.join("owner"), "owner").unwrap();
+        let created = owner.init("farm").unwrap();
+        owner.set_folder(&folder).unwrap();
         owner.sync().unwrap();
+        Farm {
+            t,
+            folder,
+            words: created.words.join(" "),
+            owner,
+        }
+    }
+
+    fn join(&mut self, name: &str, role: Role) -> Profile {
+        let mut p = Profile::open(&self.t.0.join(name), name).unwrap();
+        let invite = self
+            .owner
+            .invite(&p.join_request_code(), role, &[])
+            .unwrap();
+        p.join(&invite, Some(&self.folder)).unwrap();
+        self.owner.sync().unwrap();
         p.sync().unwrap();
         p
-    };
-    let mut manager = join("manager", Role::Admin, &mut owner);
-    let mut x = join("x", Role::Writer, &mut owner);
-    let mut y = join("y", Role::Writer, &mut owner);
+    }
+}
+
+fn short(p: &Profile) -> String {
+    p.device_id().to_hex()[..12].to_string()
+}
+
+#[test]
+fn two_admins_removing_different_members_at_once_still_end_with_one_key() {
+    let mut farm = Farm::new();
+    let mut manager = farm.join("manager", Role::Admin);
+    let mut x = farm.join("x", Role::Writer);
+    let mut y = farm.join("y", Role::Writer);
+    let mut owner = std::mem::replace(
+        &mut farm.owner,
+        Profile::open(&farm.t.0.join("unused"), "unused").unwrap(),
+    );
     sync_all(&mut [&mut owner, &mut manager, &mut x, &mut y]);
 
     // Neither admin has heard of the other's removal.
-    owner.remove(&x.device_id().to_hex()[..12]).unwrap();
-    manager.remove(&y.device_id().to_hex()[..12]).unwrap();
+    owner.remove(&short(&x)).unwrap();
+    manager.remove(&short(&y)).unwrap();
     sync_all(&mut [&mut owner, &mut manager, &mut x, &mut y]);
 
     owner
@@ -88,4 +123,253 @@ fn two_admins_removing_different_members_at_once_still_end_with_one_key() {
         !texts(&y).iter().any(|s| s.contains("after both")),
         "y was removed"
     );
+}
+
+#[test]
+fn the_admin_whose_key_lost_keeps_writing_and_the_other_admin_reads_it() {
+    let mut farm = Farm::new();
+    let mut manager = farm.join("manager", Role::Admin);
+    let mut x = farm.join("x", Role::Writer);
+    let mut y = farm.join("y", Role::Writer);
+    let mut owner = std::mem::replace(
+        &mut farm.owner,
+        Profile::open(&farm.t.0.join("unused"), "unused").unwrap(),
+    );
+    sync_all(&mut [&mut owner, &mut manager, &mut x, &mut y]);
+
+    owner.remove(&short(&x)).unwrap();
+    manager.remove(&short(&y)).unwrap();
+    // Each writes under the key it made, before the two have met.
+    owner.add("note", "owner, before meeting").unwrap();
+    manager.add("note", "manager, before meeting").unwrap();
+    sync_all(&mut [&mut owner, &mut manager, &mut x, &mut y]);
+
+    for p in [&owner, &manager] {
+        assert!(reads(p, "owner, before meeting"), "{:?}", texts(p));
+        assert!(reads(p, "manager, before meeting"), "{:?}", texts(p));
+    }
+    // After they met, whatever either writes is closed to both removed devices.
+    owner.add("note", "owner, after meeting").unwrap();
+    manager.add("note", "manager, after meeting").unwrap();
+    sync_all(&mut [&mut owner, &mut manager, &mut x, &mut y]);
+    assert!(reads(&owner, "manager, after meeting"));
+    assert!(reads(&manager, "owner, after meeting"));
+    for gone in [&x, &y] {
+        assert!(!reads(gone, "owner, after meeting"), "{:?}", texts(gone));
+        assert!(!reads(gone, "manager, after meeting"), "{:?}", texts(gone));
+    }
+    // What was written before the admins met was sealed under a key that a removed
+    // device may hold, and removal stops the future, not the past (spec 02): the
+    // test does not say whether x or y can read it.
+}
+
+#[test]
+fn a_device_that_joins_after_the_race_reads_what_both_admins_wrote() {
+    let mut farm = Farm::new();
+    let mut manager = farm.join("manager", Role::Admin);
+    let mut x = farm.join("x", Role::Writer);
+    let mut y = farm.join("y", Role::Writer);
+    let mut owner = std::mem::replace(
+        &mut farm.owner,
+        Profile::open(&farm.t.0.join("unused"), "unused").unwrap(),
+    );
+    sync_all(&mut [&mut owner, &mut manager, &mut x, &mut y]);
+    owner.remove(&short(&x)).unwrap();
+    manager.remove(&short(&y)).unwrap();
+    owner.add("note", "owner, before meeting").unwrap();
+    manager.add("note", "manager, before meeting").unwrap();
+    sync_all(&mut [&mut owner, &mut manager, &mut x, &mut y]);
+
+    // A new writer is invited by the owner. The invite carries every key.
+    let mut z = Profile::open(&farm.t.0.join("z"), "z").unwrap();
+    let invite = owner
+        .invite(&z.join_request_code(), Role::Writer, &[])
+        .unwrap();
+    z.join(&invite, Some(&farm.folder)).unwrap();
+    sync_all(&mut [&mut owner, &mut manager, &mut z]);
+    assert!(reads(&z, "owner, before meeting"), "{:?}", texts(&z));
+    assert!(reads(&z, "manager, before meeting"), "{:?}", texts(&z));
+    z.add("note", "z, after joining").unwrap();
+    sync_all(&mut [&mut owner, &mut manager, &mut z, &mut x, &mut y]);
+    assert!(reads(&owner, "z, after joining") && reads(&manager, "z, after joining"));
+    assert!(!reads(&x, "z, after joining") && !reads(&y, "z, after joining"));
+}
+
+#[test]
+fn every_key_is_kept_across_a_restart_and_the_circle_still_reads_and_writes() {
+    let mut farm = Farm::new();
+    let mut manager = farm.join("manager", Role::Admin);
+    let mut x = farm.join("x", Role::Writer);
+    let mut y = farm.join("y", Role::Writer);
+    let mut owner = std::mem::replace(
+        &mut farm.owner,
+        Profile::open(&farm.t.0.join("unused"), "unused").unwrap(),
+    );
+    sync_all(&mut [&mut owner, &mut manager, &mut x, &mut y]);
+    owner.remove(&short(&x)).unwrap();
+    manager.remove(&short(&y)).unwrap();
+    sync_all(&mut [&mut owner, &mut manager, &mut x, &mut y]);
+    let keys = owner.key_count();
+    assert!(
+        keys >= 4,
+        "epoch 0, two for epoch 1, one more after: {keys}"
+    );
+    let before = texts(&owner);
+    drop(owner);
+
+    let mut owner = Profile::open(&farm.t.0.join("owner"), "owner").unwrap();
+    assert_eq!(owner.key_count(), keys, "no key was lost");
+    assert_eq!(texts(&owner), before);
+    owner.add("note", "after the restart").unwrap();
+    sync_all(&mut [&mut owner, &mut manager]);
+    assert!(reads(&manager, "after the restart"));
+    assert!(!reads(&x, "after the restart") && !reads(&y, "after the restart"));
+}
+
+#[test]
+fn the_words_still_bring_everything_back_after_the_race() {
+    let mut farm = Farm::new();
+    let mut manager = farm.join("manager", Role::Admin);
+    let mut x = farm.join("x", Role::Writer);
+    let mut y = farm.join("y", Role::Writer);
+    let mut owner = std::mem::replace(
+        &mut farm.owner,
+        Profile::open(&farm.t.0.join("unused"), "unused").unwrap(),
+    );
+    sync_all(&mut [&mut owner, &mut manager, &mut x, &mut y]);
+    owner.remove(&short(&x)).unwrap();
+    manager.remove(&short(&y)).unwrap();
+    owner.add("note", "owner, before meeting").unwrap();
+    manager.add("note", "manager, before meeting").unwrap();
+    sync_all(&mut [&mut owner, &mut manager, &mut x, &mut y]);
+    owner.add("note", "owner, after meeting").unwrap();
+    sync_all(&mut [&mut owner, &mut manager]);
+
+    let mut blank = Profile::open(&farm.t.0.join("blank"), "new laptop").unwrap();
+    blank
+        .restore_from_folder(&farm.words, &farm.folder)
+        .expect("the words and the folder are enough");
+    for what in [
+        "owner, before meeting",
+        "manager, before meeting",
+        "owner, after meeting",
+    ] {
+        assert!(reads(&blank, what), "{what}: {:?}", texts(&blank));
+    }
+}
+
+/// A tiny deterministic shuffle. TEST ONLY.
+fn order(seed: u64, n: usize) -> Vec<usize> {
+    let mut v: Vec<usize> = (0..n).collect();
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    for i in (1..n).rev() {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        v.swap(i, (x % (i as u64 + 1)) as usize);
+    }
+    v
+}
+
+#[test]
+fn three_admins_each_removing_a_different_writer_end_with_one_circle_whatever_the_order() {
+    for seed in 0..6u64 {
+        let mut farm = Farm::new();
+        let mut a2 = farm.join("a2", Role::Admin);
+        let mut a3 = farm.join("a3", Role::Admin);
+        let mut w1 = farm.join("w1", Role::Writer);
+        let mut w2 = farm.join("w2", Role::Writer);
+        let mut w3 = farm.join("w3", Role::Writer);
+        let mut keeper = farm.join("keeper", Role::Writer);
+        let mut owner = std::mem::replace(
+            &mut farm.owner,
+            Profile::open(&farm.t.0.join("unused"), "unused").unwrap(),
+        );
+        sync_all(&mut [
+            &mut owner,
+            &mut a2,
+            &mut a3,
+            &mut w1,
+            &mut w2,
+            &mut w3,
+            &mut keeper,
+        ]);
+
+        // All three act alone.
+        owner.remove(&short(&w1)).unwrap();
+        a2.remove(&short(&w2)).unwrap();
+        a3.remove(&short(&w3)).unwrap();
+
+        // Then the devices meet in a different order each time, a few rounds.
+        for _ in 0..4 {
+            let mut all: Vec<&mut Profile> = vec![
+                &mut owner,
+                &mut a2,
+                &mut a3,
+                &mut w1,
+                &mut w2,
+                &mut w3,
+                &mut keeper,
+            ];
+            let idx = order(seed, all.len());
+            for i in idx {
+                all[i].sync().unwrap();
+            }
+        }
+        owner.add("note", "after all three").unwrap();
+        a2.add("note", "after all three, too").unwrap();
+        keeper.add("note", "from the keeper").unwrap();
+        sync_all(&mut [
+            &mut owner,
+            &mut a2,
+            &mut a3,
+            &mut w1,
+            &mut w2,
+            &mut w3,
+            &mut keeper,
+        ]);
+
+        let expect = texts(&owner);
+        for p in [&a2, &a3, &keeper] {
+            assert_eq!(texts(p), expect, "seed {seed}: the circle differs");
+        }
+        assert!(expect.iter().any(|s| s == "after all three"));
+        assert!(expect.iter().any(|s| s == "from the keeper"));
+        for gone in [&w1, &w2, &w3] {
+            let t = texts(gone);
+            assert!(
+                !t.iter()
+                    .any(|s| s.starts_with("after all") || s.starts_with("from the")),
+                "seed {seed}: a removed device reads new records: {t:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_device_admitted_while_another_admin_removes_someone_is_given_the_new_key_too() {
+    let mut farm = Farm::new();
+    let mut manager = farm.join("manager", Role::Admin);
+    let mut x = farm.join("x", Role::Writer);
+    let mut owner = std::mem::replace(
+        &mut farm.owner,
+        Profile::open(&farm.t.0.join("unused"), "unused").unwrap(),
+    );
+    sync_all(&mut [&mut owner, &mut manager, &mut x]);
+
+    // The manager removes x. Before the owner hears of it, the owner admits z
+    // with the one key it holds.
+    manager.remove(&short(&x)).unwrap();
+    let mut z = Profile::open(&farm.t.0.join("z"), "z").unwrap();
+    let invite = owner
+        .invite(&z.join_request_code(), Role::Writer, &[])
+        .unwrap();
+    z.join(&invite, Some(&farm.folder)).unwrap();
+    sync_all(&mut [&mut owner, &mut manager, &mut z, &mut x]);
+
+    owner.add("note", "after they met").unwrap();
+    sync_all(&mut [&mut owner, &mut manager, &mut z, &mut x]);
+    assert!(reads(&z, "after they met"), "{:?}", texts(&z));
+    assert!(reads(&manager, "after they met"));
+    assert!(!reads(&x, "after they met"));
 }

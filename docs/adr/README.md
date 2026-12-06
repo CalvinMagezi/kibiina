@@ -30,5 +30,6 @@ says it supersedes the old one.
 | 0022 | A trusted snapshot for opening, and "safe" that counts honestly | proposed |
 | 0023 | The hub's secure road: an encrypted channel, and a key for each device that follows the circle | proposed, amends 0021 |
 | 0025 | Releases are signed with an offline key, and the installer checks it | proposed |
+| 0030 | Two removals at once both hold, and a rotation heals what a race leaves | proposed, amends 0012 |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

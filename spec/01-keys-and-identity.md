@@ -9,7 +9,7 @@ Use audited implementations only. Do not write primitives.
 |-----|------|-------|---------|
 | device signing key | Ed25519 | on one device, never copied | Signs every entry that device writes. Its public half is the device id |
 | device agreement key | X-Wing (X25519 and ML-KEM-768), suite 2. Suite 1 (X25519) is still read and written | on one device, made from one 32 byte secret | Lets others seal an epoch key to this device |
-| epoch key | 32 random bytes | on every member, per epoch | Seals payloads with XChaCha20-Poly1305 |
+| epoch key | 32 random bytes | on every member, per epoch (an epoch has more than one after two admins rotate at once, 02, ADR-0030) | Seals payloads with XChaCha20-Poly1305 |
 | recovery key pair | Ed25519 and X-Wing | derived from the recovery words | A member flagged `recovery`, used only to admit a new device after loss |
 
 ## Rules

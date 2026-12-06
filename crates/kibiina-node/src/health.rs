@@ -139,7 +139,10 @@ impl Profile {
         let quiet = chain
             .last()
             .is_none_or(|e| now.saturating_sub(e.header.hlc.wall_ms) >= HEARTBEAT_EVERY_MS);
-        if may && quiet {
+        // A device admitted while a key change was in flight holds no key of the
+        // current epoch until the next rotation reaches it (ADR-0030). It cannot
+        // write yet, and that must not stop its sync.
+        if may && quiet && self.writing_key().is_ok() {
             self.write_entry(EntryClass::Data, HEARTBEAT_KIND, b"")?;
         }
         Ok(())

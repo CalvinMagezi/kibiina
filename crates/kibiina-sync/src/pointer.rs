@@ -35,7 +35,7 @@ fn seal(
     entropy: &dyn Entropy,
 ) -> Result<Vec<u8>, StoreError> {
     let mut e = Enc::new();
-    e.array(2).bytes(&circle.0).array(keys.len() as u64);
+    e.array(2).bytes(&circle.0).array(keys.count() as u64);
     for (epoch, key) in keys {
         e.array(2).uint(u64::from(epoch.0)).bytes(key);
     }
@@ -126,7 +126,7 @@ pub fn publish_pointer(
     keys: &Keys,
     entropy: &dyn Entropy,
 ) -> Result<bool, StoreError> {
-    let Some((&newest, _)) = keys.iter().next_back() else {
+    let Some(newest) = keys.newest() else {
         return Ok(false);
     };
     let name = pointer_name(&recovery_tag(hasher, recovery_agreement_public), newest);

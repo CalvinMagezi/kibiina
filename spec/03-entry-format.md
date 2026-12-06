@@ -67,7 +67,7 @@ A replica MUST run all of these. Checks 1 to 5 and 7 stop the entry being stored
 4. Verify the signature against `author`.
 5. Check the chain: `seq` is next, `prev` equals the id of the stored entry at `seq - 1`. An entry at a known seq with a different id is a **fork**: keep the evidence, quarantine the author, tell the user (S27).
 6. Judge membership and role (02): a verdict of valid, pending or invalid by author and seq, including the pin. This check never stops an entry being stored (ADR-0012). It decides whether the entry counts.
-7. Open the payload under the epoch key. If the key is missing, hold as pending (S14).
+7. Open the payload under a key held for the entry's epoch. If no key is held, hold as pending (S14). An epoch above 0 can have more than one key, because admins who each removed someone at the same time each wrote one (02, ADR-0030): the payload is tried under each. If it opens under none, an entry of epoch 0 is refused with `OpenFailed` (the genesis made the one key, so this is a bad entry), and an entry of a later epoch is held as pending, since the key it needs may not have reached this device yet. Vectors V019 and V020 pin the epoch 0 case.
 
 ### What a replica keeps of entries that do not count
 
