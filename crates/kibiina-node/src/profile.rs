@@ -655,7 +655,17 @@ impl Profile {
         let epoch = sealed_at.unwrap_or(c.state().epoch);
         let key = self.key_at(epoch)?;
         let head = newest_control(c);
+        let wall = now_ms();
         let mut clock = last_hlc.map_or_else(HlcClock::new, HlcClock::from_last);
+        // The clock is max(wall clock, the last stamp seen): what this device has
+        // read counts, so its entry sorts after it even when its own clock runs
+        // behind (spec 03, ADR-0031, G-201). A stamp more than a day ahead is
+        // left out, so one bad clock cannot drag the rest forward.
+        for author in c.log().authors() {
+            if let Some(last) = c.log().chain(author).last() {
+                clock.observe(wall, last.header.hlc);
+            }
+        }
         let header = Header {
             circle: c.id(),
             author: me,
@@ -663,7 +673,7 @@ impl Profile {
             prev,
             epoch,
             class,
-            hlc: clock.tick(now_ms()),
+            hlc: clock.tick(wall),
             control_head: head,
             kind: kind.to_string(),
             schema: 1,
@@ -819,6 +829,10 @@ impl Profile {
                 break;
             }
         }
+        // A member admitted while another admin changed the key lacks the keys of
+        // the gap: hand them over first, so that a rotation below can be sealed
+        // under a key everyone holds (ADR-0031).
+        report.carried += u32::try_from(self.carry_missing_keys()?).unwrap_or(u32::MAX);
         // Two admins who removed someone at the same time wrote two keys, and a
         // removed device holds one of them (ADR-0030). One more rotation closes it.
         if self.heal_exposed_epoch()? {

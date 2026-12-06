@@ -143,6 +143,9 @@ pub struct SyncReport {
     /// Rotations this device wrote because a removed device still held a key
     /// of the current epoch (ADR-0030).
     pub healed: u32,
+    /// Carries this device wrote to hand a member keys it was never given
+    /// (ADR-0031).
+    pub carried: u32,
 }
 
 impl SyncReport {
@@ -160,6 +163,7 @@ impl SyncReport {
         self.store_forks.extend(o.store_forks);
         self.store_lacks = o.store_lacks;
         self.healed += o.healed;
+        self.carried += o.carried;
     }
 
     pub fn rejected_total(&self) -> u32 {

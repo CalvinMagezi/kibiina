@@ -348,11 +348,10 @@ fn a_removal_with_no_rotation_leaves_the_removed_device_exposed_until_one_is_wri
     assert!(c.state().exposed().is_empty());
 }
 
-#[test]
-fn a_member_admitted_while_a_key_change_was_in_flight_is_reached_by_the_next_rotation() {
-    // The manager removes x and rotates. At the same time the owner admits z,
-    // with the epoch 0 key only. After they meet, z is a member and holds no key
-    // of epoch 1, so it cannot read what is written now.
+/// The circle of G-179: the manager (admin 1) removes x and rotates to epoch 1,
+/// while the owner (admin 0) admits z with the epoch 0 key only. Returns the
+/// world, a replica that holds everything, and z.
+fn member_admitted_during_a_key_change() -> (World, Circle, Dev) {
     let mut w = world(2, 2, 7);
     let mut owner = replica(w.circle);
     let mut manager = replica(w.circle);
@@ -373,14 +372,189 @@ fn a_member_admitted_while_a_key_change_was_in_flight_is_reached_by_the_next_rot
     let mut both = replica(w.circle);
     deliver(&mut both, &w.shared);
     deliver(&mut both, &[by_manager, vec![add_e]].concat());
+    (w, both, z)
+}
+
+#[test]
+fn a_member_admitted_while_a_key_change_was_in_flight_is_handed_the_missing_key() {
+    // After they meet, z is a member and holds no key of epoch 1, so it cannot
+    // read what was written under it. A carry hands it the key, and no rotation
+    // is needed (ADR-0031, G-179).
+    let (mut w, mut both, z) = member_admitted_during_a_key_change();
     assert_eq!(both.state().epoch, Epoch(1));
     assert_eq!(both.state().unreached(), vec![z.id()]);
-    assert!(both.state().needs_rotation());
-    let heal = w.heal(0, &both).expect("the owner rotates again");
-    deliver(&mut both, std::slice::from_ref(&heal));
+    assert_eq!(both.state().gaps(), vec![(z.id(), vec![Epoch(1)])]);
+    assert!(both.state().needs_carry());
+    assert!(
+        !both.state().needs_rotation(),
+        "z holds a key, so one carry is enough: no key for everyone"
+    );
+    let carry = Control::Carry {
+        device: z.id(),
+        sealed_keys: vec![(Epoch(1), sealed(&z.agreement, &w.admins[1].entropy))],
+    };
+    let carry_e = w.admins[1].control(w.circle, &carry, 0, newest_control(&both));
+    deliver(&mut both, std::slice::from_ref(&carry_e));
+    assert_eq!(both.status(&carry_e.id), Some(Status::Valid));
     assert!(both.state().unreached().is_empty());
-    assert!(both.state().holders[&Epoch(2)].contains(&z.id()));
+    assert!(both.state().gaps().is_empty());
+    assert!(both.state().holders[&Epoch(1)].contains(&z.id()));
+    assert!(!both.state().needs_carry());
     assert!(!both.state().needs_rotation());
+}
+
+fn carry_entry(
+    dev: &mut Dev,
+    circle: CircleId,
+    device: DeviceId,
+    keys: Vec<(Epoch, Vec<u8>)>,
+    head: Option<EntryId>,
+) -> Entry {
+    let ctl = Control::Carry {
+        device,
+        sealed_keys: keys,
+    };
+    dev.control(circle, &ctl, 0, head)
+}
+
+#[test]
+fn a_carry_is_judged_the_same_in_every_order_and_only_an_admin_may_write_it() {
+    let (mut w, both, z) = member_admitted_during_a_key_change();
+    let (circle, head) = (w.circle, newest_control(&both));
+    let box_for_z = sealed(&z.agreement, &w.admins[1].entropy);
+    let one = vec![(Epoch(1), box_for_z.clone())];
+    let good = carry_entry(&mut w.admins[1], circle, z.id(), one.clone(), head);
+    let by_writer = carry_entry(&mut w.writers[1], circle, z.id(), one.clone(), head);
+    let empty = carry_entry(&mut w.admins[0], circle, z.id(), vec![], head);
+    let stranger = DeviceId([9; 32]);
+    let to_stranger = carry_entry(&mut w.admins[0], circle, stranger, one.clone(), head);
+    let removed = w.writers[0].id();
+    let to_removed = carry_entry(&mut w.admins[0], circle, removed, one.clone(), head);
+    // A carry for an epoch that does not exist yet is valid and gives nothing.
+    let future = vec![(Epoch(9), box_for_z)];
+    let future = carry_entry(&mut w.admins[0], circle, z.id(), future, head);
+    let all = [
+        good.clone(),
+        by_writer.clone(),
+        empty.clone(),
+        to_stranger.clone(),
+        to_removed.clone(),
+        future.clone(),
+    ];
+    let hasher = Suite::default().hasher;
+    let base: Vec<Entry> = both.log().replay().into_iter().cloned().collect();
+    let mut hashes = Vec::new();
+    for round in 0..6u64 {
+        let rng = TestEntropy::new(round + 1);
+        let mut d = replica(circle);
+        deliver(&mut d, &shuffled(&base, &rng));
+        deliver(&mut d, &shuffled(&all, &rng));
+        assert_eq!(d.status(&good.id), Some(Status::Valid));
+        assert!(matches!(d.status(&by_writer.id), Some(Status::Invalid(_))));
+        assert!(matches!(d.status(&empty.id), Some(Status::Invalid(_))));
+        assert!(matches!(
+            d.status(&to_stranger.id),
+            Some(Status::Invalid(_))
+        ));
+        assert!(matches!(d.status(&to_removed.id), Some(Status::Invalid(_))));
+        assert_eq!(d.status(&future.id), Some(Status::Valid));
+        assert!(!d.state().holders.contains_key(&Epoch(9)));
+        assert!(d.state().gaps().is_empty());
+        hashes.push(d.state_hash(&hasher));
+    }
+    assert!(
+        hashes.windows(2).all(|p| p[0] == p[1]),
+        "one state in every order"
+    );
+}
+
+#[test]
+fn a_carry_to_a_member_removed_at_the_same_time_leaves_it_exposed_until_a_rotation_leaves_it_out() {
+    // The owner carries the epoch 1 key to z while the manager removes z. In an
+    // order where the carry is judged first, z holds a key of the current epoch
+    // and is removed: exposed. A healing rotation settles it, as for any race.
+    let (mut w, mut both, z) = member_admitted_during_a_key_change();
+    let carry = Control::Carry {
+        device: z.id(),
+        sealed_keys: vec![(Epoch(1), sealed(&z.agreement, &w.admins[1].entropy))],
+    };
+    let carry_e = w.admins[1].control(w.circle, &carry, 0, newest_control(&both));
+    let remove = Control::Remove {
+        device: z.id(),
+        pin: 0,
+        new_epoch: Epoch(2),
+    };
+    // The removal is written by the owner, who has not seen the carry, and its
+    // clock is later, so every replica judges the carry first.
+    w.admins[0].wall = 50_000;
+    let rm_e = w.admins[0].control(w.circle, &remove, 0, newest_control(&both));
+    deliver(&mut both, &[carry_e, rm_e]);
+    assert_eq!(both.state().exposed(), vec![z.id()]);
+    assert!(both.state().needs_rotation());
+}
+
+#[test]
+fn a_rotation_is_not_lost_when_its_clock_sorts_before_the_rotation_it_follows() {
+    // G-201. A store.config (Q) is written at a late stamp. Admin 1 rotates to
+    // epoch 1 at a later stamp than admin 2, whose clock runs far behind. Admin 2
+    // had read the epoch 1 rotation and rotates to epoch 2 at a stamp that sorts
+    // before it. Both name Q as their head, the newest entry each holds. Judged in
+    // replay order the epoch 2 rotation would meet epoch 0 and be refused.
+    let mut w = world(3, 2, 11);
+    let mut c = replica(w.circle);
+    deliver(&mut c, &w.shared);
+    let q = Control::StoreConfig { sealed: vec![1] };
+    w.admins[0].wall = 9_000;
+    let q_e = w.admins[0].control(w.circle, &q, 0, newest_control(&c));
+    let members = w.members();
+    let rot = |to: u32, w: &mut World, who: usize| Control::Rotate {
+        new_epoch: Epoch(to),
+        sealed_keys: members
+            .iter()
+            .map(|(d, a)| (*d, sealed(a, &w.admins[who].entropy)))
+            .collect(),
+    };
+    w.admins[1].wall = 5_000;
+    let r1 = rot(1, &mut w, 1);
+    let r1_e = w.admins[1].control(w.circle, &r1, 0, Some(q_e.id));
+    w.admins[2].wall = 100;
+    let r2 = rot(2, &mut w, 2);
+    let r2_e = w.admins[2].control(w.circle, &r2, 0, Some(q_e.id));
+    let ids = |c: &Circle| {
+        c.log()
+            .replay()
+            .into_iter()
+            .filter(|e| e.header.kind == KIND_ROTATE)
+            .map(|e| e.id)
+            .collect::<Vec<_>>()
+    };
+    let mut c = replica(w.circle);
+    deliver(&mut c, &w.shared);
+    deliver(&mut c, &[q_e, r1_e.clone(), r2_e.clone()]);
+    assert_eq!(ids(&c), vec![r2_e.id, r1_e.id], "epoch 2 sorts first");
+    assert_eq!(rotation_status(&c, &r1_e), Status::Valid);
+    assert_eq!(rotation_status(&c, &r2_e), Status::Valid);
+    assert_eq!(c.state().epoch, Epoch(2));
+    assert_eq!(c.state().rotations[&Epoch(2)].len(), 1);
+}
+
+#[test]
+fn a_rotation_that_really_skips_an_epoch_is_still_refused_when_the_ones_between_never_come() {
+    let mut w = world(2, 2, 5);
+    let mut c = replica(w.circle);
+    deliver(&mut c, &w.shared);
+    let members = w.members();
+    let skip = Control::Rotate {
+        new_epoch: Epoch(2),
+        sealed_keys: members
+            .iter()
+            .map(|(d, a)| (*d, sealed(a, &w.admins[1].entropy)))
+            .collect(),
+    };
+    let e = w.admins[1].control(w.circle, &skip, 0, newest_control(&c));
+    deliver(&mut c, std::slice::from_ref(&e));
+    assert!(matches!(c.status(&e.id), Some(Status::Invalid(_))));
+    assert_eq!(c.state().epoch, Epoch(0));
 }
 
 #[test]
