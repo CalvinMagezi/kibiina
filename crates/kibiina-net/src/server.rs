@@ -76,6 +76,11 @@ pub struct HubConfig {
     /// Extra `Host` names to accept on loopback (a tunnel's name).
     pub allowed_hosts: Vec<String>,
     pub max_connections: usize,
+    /// Connections one address may hold at once, so a single device on the
+    /// network cannot take every slot and leave the farm's own devices waiting
+    /// (G-224). 0 means no limit. Not applied to a hub that listens on loopback
+    /// only, where every connection comes from this machine or its tunnel.
+    pub max_per_address: usize,
     /// Wrong proofs, failed hellos or unknown devices from one address before
     /// it is shut out for a minute.
     pub max_fails: u32,
@@ -102,6 +107,7 @@ impl HubConfig {
             allow_plain: true,
             allowed_hosts: Vec::new(),
             max_connections: 64,
+            max_per_address: 16,
             max_fails: MAX_FAILS,
             head_timeout: Duration::from_secs(15),
             idle_timeout: Duration::from_secs(30),
@@ -127,6 +133,7 @@ struct Shared {
     busy: Mutex<HashSet<String>>,
     fails: Mutex<HashMap<IpAddr, Fail>>,
     connections: AtomicUsize,
+    per_address: Mutex<HashMap<IpAddr, usize>>,
     tmp_n: AtomicU64,
     stop: AtomicBool,
 }
@@ -266,6 +273,7 @@ impl Hub {
             busy: Mutex::new(HashSet::new()),
             fails: Mutex::new(HashMap::new()),
             connections: AtomicUsize::new(0),
+            per_address: Mutex::new(HashMap::new()),
             tmp_n: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             cfg,
@@ -305,6 +313,55 @@ impl Hub {
     }
 }
 
+/// A connection's place among the hub's limits, given back when the thread
+/// ends, even if it panics: a slot that leaked would be lost until restart.
+struct Slot {
+    sh: Arc<Shared>,
+    ip: Option<IpAddr>,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.sh.connections.fetch_sub(1, Ordering::SeqCst);
+        if let Some(ip) = self.ip {
+            let mut m = self
+                .sh
+                .per_address
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(n) = m.get_mut(&ip) {
+                *n = n.saturating_sub(1);
+                if *n == 0 {
+                    m.remove(&ip);
+                }
+            }
+        }
+    }
+}
+
+/// Take a slot for a new connection, or say why not.
+fn take_slot(sh: &Arc<Shared>, stream: &TcpStream) -> Option<Slot> {
+    if sh.connections.fetch_add(1, Ordering::SeqCst) >= sh.cfg.max_connections {
+        sh.connections.fetch_sub(1, Ordering::SeqCst);
+        return None;
+    }
+    let mut ip = None;
+    if sh.cfg.max_per_address > 0 && !sh.loopback {
+        if let Ok(peer) = stream.peer_addr() {
+            let mut m = sh.per_address.lock().unwrap_or_else(|e| e.into_inner());
+            let n = m.entry(peer.ip()).or_insert(0);
+            if *n >= sh.cfg.max_per_address {
+                drop(m);
+                sh.connections.fetch_sub(1, Ordering::SeqCst);
+                return None;
+            }
+            *n += 1;
+            ip = Some(peer.ip());
+        }
+    }
+    Some(Slot { sh: sh.clone(), ip })
+}
+
 fn accept_loop(listener: &TcpListener, sh: &Arc<Shared>) {
     for conn in listener.incoming() {
         if sh.stop.load(Ordering::SeqCst) {
@@ -312,8 +369,7 @@ fn accept_loop(listener: &TcpListener, sh: &Arc<Shared>) {
         }
         let Ok(mut stream) = conn else { continue };
         let _ = stream.set_nodelay(true);
-        if sh.connections.fetch_add(1, Ordering::SeqCst) >= sh.cfg.max_connections {
-            sh.connections.fetch_sub(1, Ordering::SeqCst);
+        let Some(slot) = take_slot(sh, &stream) else {
             let _ = write_message(
                 &mut stream,
                 "HTTP/1.1 503 Service Unavailable",
@@ -325,21 +381,16 @@ fn accept_loop(listener: &TcpListener, sh: &Arc<Shared>) {
                 b"",
             );
             continue;
-        }
+        };
         let sh = sh.clone();
-        let spawned = std::thread::Builder::new()
+        // A failed spawn drops the closure, and with it the slot.
+        let _ = std::thread::Builder::new()
             .name("kibiina-hub-conn".into())
             .stack_size(512 * 1024)
-            .spawn({
-                let sh = sh.clone();
-                move || {
-                    handle(&sh, stream);
-                    sh.connections.fetch_sub(1, Ordering::SeqCst);
-                }
+            .spawn(move || {
+                handle(&sh, stream);
+                drop(slot);
             });
-        if spawned.is_err() {
-            sh.connections.fetch_sub(1, Ordering::SeqCst);
-        }
     }
 }
 

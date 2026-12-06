@@ -63,6 +63,10 @@ pub struct ForkEvidence {
 pub struct Log {
     circle: CircleId,
     chains: BTreeMap<DeviceId, Vec<Entry>>,
+    /// Where each held entry sits: its author and its place in that chain.
+    /// `get` is called once per entry by list views and by key arrival, so it
+    /// must not walk every chain (G-222).
+    index: BTreeMap<EntryId, (DeviceId, usize)>,
     /// Every key held for an epoch. Two admins who rotate at once leave two keys
     /// for one epoch (ADR-0030), and an entry is sealed under either.
     keys: BTreeMap<Epoch, Vec<[u8; 32]>>,
@@ -78,6 +82,7 @@ impl Log {
         Self {
             circle,
             chains: BTreeMap::new(),
+            index: BTreeMap::new(),
             keys: BTreeMap::new(),
             payloads: BTreeMap::new(),
             pending: BTreeSet::new(),
@@ -206,7 +211,9 @@ impl Log {
         if is_clock_suspect(now_ms, h.hlc) {
             self.suspect.insert(entry.id);
         }
-        self.chains.entry(h.author).or_default().push(entry);
+        let chain = self.chains.entry(h.author).or_default();
+        self.index.insert(entry.id, (h.author, chain.len()));
+        chain.push(entry);
         Ok(outcome)
     }
 
@@ -236,7 +243,8 @@ impl Log {
     }
 
     pub fn get(&self, id: &EntryId) -> Option<&Entry> {
-        self.chains.values().flatten().find(|e| e.id == *id)
+        let (author, at) = self.index.get(id)?;
+        self.chains.get(author)?.get(*at)
     }
 
     /// The opened payload, if the entry is held and its key is known.

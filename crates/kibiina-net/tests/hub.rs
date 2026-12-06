@@ -461,6 +461,66 @@ fn too_many_connections_are_told_to_wait() {
     drop(held);
 }
 
+/// G-224: one device on the network, or one tunnel, must not hold every slot.
+#[test]
+fn one_address_cannot_take_every_slot_and_gives_them_back() {
+    let t = Tmp::new("per-address");
+    let mut cfg = quiet(HubConfig::new(t.path("store"), TOKEN));
+    cfg.max_connections = 8;
+    cfg.max_per_address = 2;
+    // Not loopback only, so the limit applies (the peer is this machine).
+    let h = Hub::bind("0.0.0.0:0".parse().unwrap(), cfg)
+        .unwrap()
+        .spawn();
+    let addr = std::net::SocketAddr::from(([127, 0, 0, 1], h.addr().port()));
+    let held: Vec<TcpStream> = (0..2).map(|_| TcpStream::connect(addr).unwrap()).collect();
+    std::thread::sleep(Duration::from_millis(100));
+    let mut extra = TcpStream::connect(addr).unwrap();
+    extra
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    assert_eq!(read_answer(&mut extra).code, 503);
+    // Closing one gives its slot back.
+    drop(held);
+    let started = std::time::Instant::now();
+    loop {
+        let mut again = TcpStream::connect(addr).unwrap();
+        again
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        again
+            .write_all(b"GET /?status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+            .unwrap();
+        if read_answer(&mut again).code != 503 {
+            break;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "the slots were not given back"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[test]
+fn a_hub_on_loopback_does_not_limit_an_address() {
+    let t = Tmp::new("per-address-loop");
+    let h = hub_with(t.path("store"), |c| {
+        c.max_per_address = 1;
+        c.max_connections = 8;
+    });
+    let held: Vec<TcpStream> = (0..4)
+        .map(|_| TcpStream::connect(h.addr()).unwrap())
+        .collect();
+    std::thread::sleep(Duration::from_millis(100));
+    let mut s = TcpStream::connect(h.addr()).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    s.write_all(b"GET /?status HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: x\r\n\r\n")
+        .unwrap();
+    assert_ne!(read_answer(&mut s).code, 503);
+    drop(held);
+}
+
 #[test]
 fn half_sent_uploads_are_dropped_after_their_time() {
     let t = Tmp::new("sweep");

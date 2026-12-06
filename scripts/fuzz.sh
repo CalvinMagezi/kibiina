@@ -47,12 +47,15 @@ prepare() {
 }
 
 one() {
-    local t="$1" secs="$2"
+    local t="$1" secs="$2" leaks=1
+    # `hub_serve` keeps one hub alive between inputs, so its accept thread is still
+    # running when the process ends. That is not a leak in the product.
+    [ "$t" = hub_serve ] && leaks=0 && export ASAN_OPTIONS="${ASAN_OPTIONS:+$ASAN_OPTIONS:}detect_leaks=0"
     mkdir -p "$work/corpus/$t" "$work/artifacts/$t"
     echo "== $t: $secs s"
     (cd "$crate" && cargo +nightly fuzz run --target "$host" "$t" "$work/corpus/$t" "$seed/$t" \
         -- -artifact_prefix="$work/artifacts/$t/" \
-        -max_total_time="$secs" -rss_limit_mb="$rss" -timeout=10 -max_len=65536 -print_final_stats=0)
+        -max_total_time="$secs" -detect_leaks="$leaks" -rss_limit_mb="$rss" -timeout=10 -max_len=65536 -print_final_stats=0)
 }
 
 case "$cmd" in

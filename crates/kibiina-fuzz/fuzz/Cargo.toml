@@ -202,3 +202,51 @@ name = "hub_head"
 path = "fuzz_targets/hub_head.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "hub_roster"
+path = "fuzz_targets/hub_roster.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "hub_channel"
+path = "fuzz_targets/hub_channel.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "hub_serve"
+path = "fuzz_targets/hub_serve.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "snapshot_note"
+path = "fuzz_targets/snapshot_note.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "snapshot_plan"
+path = "fuzz_targets/snapshot_plan.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "snapshot_audit"
+path = "fuzz_targets/snapshot_audit.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "code_noise"
+path = "fuzz_targets/code_noise.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "code_file"
+path = "fuzz_targets/code_file.rs"
+test = false
+doc = false

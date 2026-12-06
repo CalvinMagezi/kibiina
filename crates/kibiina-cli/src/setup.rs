@@ -304,16 +304,14 @@ fn in_circle(home: &Path, name: &str, folder: Option<&Path>) -> Result<(), Strin
             if ans.is_empty() {
                 return Ok(());
             }
-            let request = if ans.starts_with("kib") {
+            let request = if crate::friendly::looks_like_code(&ans) {
                 ans
             } else {
                 format!("@{}", typed_path(&ans))
             };
-            let code = crate::friendly::clean_code(&match request.strip_prefix('@') {
-                Some(path) => std::fs::read_to_string(path)
-                    .map_err(|e| format!("could not read {path}: {e}"))?,
-                None => request.clone(),
-            });
+            // The same reader as every other command: it caps the size of a file
+            // and understands the ways an editor saves one (G-221).
+            let code = crate::friendly::read_code(&[request.clone()])?;
             let (who, name) = kibiina_node::peek::request_summary(&code)
                 .map_err(|e| crate::friendly::plain(&e))?;
             println!();

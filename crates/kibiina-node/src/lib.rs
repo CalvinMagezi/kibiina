@@ -50,4 +50,126 @@ pub mod fuzzing {
     pub fn keep_decode(kind: &str, payload: &[u8]) -> Result<(String, Option<BlobRef>), Error> {
         crate::keep::decode(kind, payload)
     }
+
+    /// One author's mark in a note: the author, the seq, the head and the digest.
+    pub type NoteMark = (DeviceId, u64, EntryId, [u8; 32]);
+
+    /// What an open decided from a note: which ids skip the signature check.
+    pub struct NotePlan {
+        pub trusted: std::collections::BTreeSet<[u8; 32]>,
+        pub used_note: bool,
+        pub changed_authors: u64,
+        pub next_cursor: u64,
+    }
+
+    pub const NOTE_AUDIT_DIV: u64 = crate::snapshot::AUDIT_DIV;
+    pub const NOTE_RULES: u32 = crate::snapshot::RULES;
+
+    /// The marks an honest device would keep after it checked `entries`
+    /// (authors in order, each in seq order), as `refresh_note` makes them.
+    pub fn note_marks(h: &dyn Hasher, entries: &[kibiina_core::entry::Entry]) -> Vec<NoteMark> {
+        let mut by: std::collections::BTreeMap<DeviceId, Vec<&kibiina_core::entry::Entry>> =
+            std::collections::BTreeMap::new();
+        for e in entries {
+            by.entry(e.header.author).or_default().push(e);
+        }
+        by.into_iter()
+            .map(|(a, chain)| {
+                let mut d = crate::snapshot::chain_start(h, &a);
+                for e in &chain {
+                    d = crate::snapshot::chain_step(h, &d, e);
+                }
+                let last = chain.last().expect("a chain is not empty");
+                (a, chain.len() as u64, last.id, d)
+            })
+            .collect()
+    }
+
+    fn note_of(
+        rules: u32,
+        circle: &CircleId,
+        cursor: u64,
+        full_ms: u64,
+        marks: &[NoteMark],
+    ) -> crate::snapshot::Snapshot {
+        crate::snapshot::Snapshot {
+            rules,
+            circle: *circle,
+            written_ms: 0,
+            full_ms,
+            cursor,
+            marks: marks
+                .iter()
+                .map(|(a, seq, head, digest)| {
+                    (
+                        *a,
+                        crate::snapshot::Mark {
+                            seq: *seq,
+                            head: *head,
+                            digest: *digest,
+                        },
+                    )
+                })
+                .collect(),
+        }
+    }
+
+    /// Work out what a note covers, as `Profile` does on open.
+    pub fn note_plan(
+        h: &dyn Hasher,
+        rules: u32,
+        circle: &CircleId,
+        cursor: u64,
+        marks: &[NoteMark],
+        entries: &[kibiina_core::entry::Entry],
+        now_ms: u64,
+    ) -> NotePlan {
+        let note = note_of(rules, circle, cursor, 7, marks);
+        let p = crate::snapshot::plan(h, Some(&note), circle, entries, now_ms);
+        NotePlan {
+            trusted: p.trusted,
+            used_note: matches!(p.how, crate::snapshot::OpenHow::Snapshot),
+            changed_authors: p.changed_authors,
+            next_cursor: p.next_cursor,
+        }
+    }
+
+    /// Read a note's plain bytes, and write what was read back. `None` when
+    /// the bytes are not a note.
+    pub fn note_decode_encode(bytes: &[u8]) -> Option<Vec<u8>> {
+        let s = crate::snapshot::Snapshot::decode(bytes).ok()?;
+        Some(s.encode())
+    }
+
+    /// A note in plain bytes (before sealing), for a starting input.
+    pub fn note_plain(circle: &CircleId, marks: &[NoteMark]) -> Vec<u8> {
+        note_of(crate::snapshot::RULES, circle, 3, 7, marks).encode()
+    }
+
+    /// Seal a note the way a device does, for the round trip.
+    pub fn note_seal(
+        aead: &dyn kibiina_core::crypto::Aead,
+        entropy: &dyn kibiina_core::crypto::Entropy,
+        key: &[u8; 32],
+        circle: &CircleId,
+        marks: &[NoteMark],
+    ) -> Vec<u8> {
+        note_of(crate::snapshot::RULES, circle, 3, 7, marks).seal(aead, entropy, key)
+    }
+
+    /// Open a stored note. The marks, when it opens.
+    pub fn note_open(
+        aead: &dyn kibiina_core::crypto::Aead,
+        key: &[u8; 32],
+        circle: &CircleId,
+        stored: &[u8],
+    ) -> Option<Vec<NoteMark>> {
+        let s = crate::snapshot::Snapshot::open(aead, key, circle, stored)?;
+        Some(
+            s.marks
+                .into_iter()
+                .map(|(a, m)| (a, m.seq, m.head, m.digest))
+                .collect(),
+        )
+    }
 }

@@ -18,6 +18,63 @@ const CHECK_LABEL: &str = "circle/v0/invite-check";
 const MAX_SEALED_KEY: usize = 2048;
 pub const MAX_CODE_CHARS: usize = 64 * 1024;
 
+/// Make a code whole after a phone or a chat has handled it (G-220).
+///
+/// Takes out everything that is not part of a code and that an app may add:
+/// spaces and line breaks from wrapping, straight and curly quotes and angle
+/// brackets from an example, the invisible marks a word processor or a file
+/// saved by a text editor leaves (a byte order mark, a zero width space, a soft
+/// hyphen, direction marks), and turns the dashes a chat app swaps in (a
+/// non-breaking hyphen, an en dash) back into `-`. Upper case becomes lower
+/// case, because a phone keyboard capitalises the first letter of a pasted line.
+///
+/// The result is only ever as good as what was left: it is still checked by its
+/// four check bytes before anything is done with it.
+pub fn clean_pasted(raw: &str) -> String {
+    raw.chars()
+        .filter_map(|c| match c {
+            c if c.is_whitespace() => None,
+            '"' | '\'' | '<' | '>' | '`' => None,
+            '\u{201C}' | '\u{201D}' | '\u{201E}' | '\u{2018}' | '\u{2019}' | '\u{201A}'
+            | '\u{00AB}' | '\u{00BB}' | '\u{2039}' | '\u{203A}' => None,
+            '\u{FEFF}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{00AD}' => None,
+            '\u{2010}'..='\u{2015}' | '\u{2212}' | '\u{FE63}' | '\u{FF0D}' => Some('-'),
+            c => Some(c.to_ascii_lowercase()),
+        })
+        .collect()
+}
+
+/// The text of a file that holds a code. Windows tools write UTF-16 with a
+/// byte order mark (a PowerShell `>` does, so does Notepad's "Unicode"), and
+/// many editors put a UTF-8 mark in front. Anything else must be UTF-8.
+pub fn text_of_file(bytes: &[u8]) -> Result<String, &'static str> {
+    let utf16 = |rest: &[u8], le: bool| -> Result<String, &'static str> {
+        if rest.len() % 2 != 0 {
+            return Err("that file is cut off in the middle of a letter");
+        }
+        let units = rest.chunks_exact(2).map(|p| {
+            if le {
+                u16::from_le_bytes([p[0], p[1]])
+            } else {
+                u16::from_be_bytes([p[0], p[1]])
+            }
+        });
+        char::decode_utf16(units)
+            .collect::<Result<String, _>>()
+            .map_err(|_| "that is not text, so it is not a code")
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, true),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, false),
+        _ => String::from_utf8(bytes.to_vec()).map_err(|_| "that is not text, so it is not a code"),
+    }
+}
+
 pub fn base32_encode(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 8 / 5 + 2);
     let (mut acc, mut bits) = (0u32, 0u32);
@@ -79,8 +136,10 @@ pub(crate) fn unwrap_code(hasher: &dyn Hasher, kind: &str, code: &str) -> Result
     if code.len() > MAX_CODE_CHARS {
         return Err(Error::BadEncoding("code is too long"));
     }
+    // A code that went through a phone arrives with capitals, curly quotes or
+    // invisible marks (G-220), so read it the way the command does.
+    let code = clean_pasted(code);
     let rest = code
-        .trim()
         .strip_prefix("kib1-")
         .and_then(|r| r.strip_prefix(kind))
         .and_then(|r| r.strip_prefix('-'))
@@ -268,5 +327,56 @@ mod tests {
         assert!(JoinRequest::from_code(&h, &code[..code.len() - 6]).is_err());
         assert!(Invite::from_code(&h, &code).is_err());
         assert!(JoinRequest::from_code(&h, "hello").is_err());
+    }
+
+    /// G-220: what a phone, a chat app or a Windows editor does to a code.
+    #[test]
+    fn a_code_handled_by_a_phone_or_an_editor_still_reads() {
+        let h = Sha256Hasher;
+        let r = JoinRequest {
+            device: DeviceId([1; 32]),
+            agreement: [&[1u8][..], &[2u8; 32]].concat(),
+            label: "farm iPad".into(),
+        };
+        let code = r.to_code(&h);
+        let want = Ok(r.clone());
+        // The first letter capitalised, or all of it.
+        let mut cap = code.clone();
+        cap[..1].make_ascii_uppercase();
+        assert_eq!(JoinRequest::from_code(&h, &cap), want);
+        assert_eq!(JoinRequest::from_code(&h, &code.to_uppercase()), want);
+        // Curly quotes, a byte order mark, zero width spaces, a soft hyphen,
+        // non-breaking hyphens in place of dashes, a line break in the middle.
+        let messy = format!(
+            "\u{FEFF}\u{201C}{}\u{201D}\n",
+            code.replace('-', "\u{2011}")
+                .replacen('a', "a\u{200B}", 3)
+                .replacen('b', "\u{00AD}b", 2)
+                .replace("req", "re\nq")
+        );
+        assert_eq!(JoinRequest::from_code(&h, &messy), want);
+        // A different kind of code is still refused, in any capitals.
+        assert!(Invite::from_code(&h, &code.to_uppercase()).is_err());
+    }
+
+    #[test]
+    fn a_file_saved_by_a_windows_tool_reads_as_text() {
+        let utf8 = [&[0xEF, 0xBB, 0xBF][..], b"kib1-req-abc"].concat();
+        assert_eq!(clean_pasted(&text_of_file(&utf8).unwrap()), "kib1-req-abc");
+        let units: Vec<u16> = "kib1-req-\u{e9}\r\n".encode_utf16().collect();
+        let le: Vec<u8> = [0xFF, 0xFE]
+            .into_iter()
+            .chain(units.iter().flat_map(|u| u.to_le_bytes()))
+            .collect();
+        let be: Vec<u8> = [0xFE, 0xFF]
+            .into_iter()
+            .chain(units.iter().flat_map(|u| u.to_be_bytes()))
+            .collect();
+        assert_eq!(text_of_file(&le).unwrap(), "kib1-req-\u{e9}\r\n");
+        assert_eq!(text_of_file(&be).unwrap(), "kib1-req-\u{e9}\r\n");
+        // Half a letter, a lone surrogate and plain binary are refused.
+        assert!(text_of_file(&[0xFF, 0xFE, 0x41]).is_err());
+        assert!(text_of_file(&[0xFF, 0xFE, 0x00, 0xD8]).is_err());
+        assert!(text_of_file(&[0x80, 0x81]).is_err());
     }
 }

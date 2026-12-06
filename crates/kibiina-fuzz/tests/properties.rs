@@ -221,4 +221,12 @@ per_target! {
     base32_text => "base32",
     recovery_words => "words",
     hostile_ingest => "ingest",
+    hub_rosters => "hub_roster",
+    hub_channel_frames => "hub_channel",
+    hub_hostile_requests => "hub_serve",
+    snapshot_notes => "snapshot_note",
+    snapshot_plans => "snapshot_plan",
+    snapshot_audits => "snapshot_audit",
+    pasted_codes => "code_noise",
+    code_files => "code_file",
 }

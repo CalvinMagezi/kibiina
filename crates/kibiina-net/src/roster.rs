@@ -202,6 +202,12 @@ pub fn parse_devices(text: &str) -> Result<Vec<([u8; 32], Level)>, RosterError> 
             "member" => Level::Member,
             _ => return Err(RosterError::Bad("a level is admin or member")),
         };
+        // One line per device. A key named twice with two levels would be read
+        // by whichever reader took the last line, and the text would mean two
+        // things (G-225).
+        if out.iter().any(|(k, _)| *k == key) {
+            return Err(RosterError::Bad("a device is named twice"));
+        }
         out.push((key, level));
         if out.len() > MAX_DEVICES {
             return Err(RosterError::Bad("too many devices"));
@@ -230,7 +236,12 @@ fn parse(text: &str) -> Result<Inner, RosterError> {
         .and_then(|v| v.trim().parse().ok())
         .ok_or(RosterError::Bad("the version is missing"))?;
     let rest: Vec<&str> = lines.collect();
-    let devices = parse_devices(&rest.join("\n"))?.into_iter().collect();
+    let devices: BTreeMap<[u8; 32], Level> = parse_devices(&rest.join("\n"))?.into_iter().collect();
+    // `replace` never writes a roster with devices and no admin, so a file that
+    // has one was edited by hand, and no device could ever manage this hub.
+    if !devices.is_empty() && !devices.values().any(|l| *l == Level::Admin) {
+        return Err(RosterError::Bad("a roster needs at least one admin"));
+    }
     Ok(Inner { version, devices })
 }
 
@@ -315,6 +326,16 @@ mod tests {
         assert_eq!(again.level(&B), Some(Level::Member));
         fs::write(&path, "kibiina-roster 1\nversion 1\nzz admin\n").unwrap();
         assert!(Roster::open(&path).is_err());
+        // G-225: devices and no admin is a roster nobody can manage.
+        fs::write(
+            &path,
+            format!("kibiina-roster 1\nversion 1\n{} member\n", hex::encode(&B)),
+        )
+        .unwrap();
+        assert!(Roster::open(&path).is_err());
+        // An empty roster (a hub with no owner yet) is fine.
+        fs::write(&path, "kibiina-roster 1\nversion 0\n").unwrap();
+        assert!(Roster::open(&path).unwrap().is_empty());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -323,6 +344,9 @@ mod tests {
         let d = vec![(A, Level::Admin), (B, Level::Member)];
         assert_eq!(parse_devices(&render_devices(&d)).unwrap(), d);
         assert!(parse_devices("nonsense").is_err());
+        // G-225: the same device twice is refused, not resolved by order.
+        let k = hex::encode(&A);
+        assert!(parse_devices(&format!("{k} admin\n{k} member\n")).is_err());
         assert!(parse_devices(&format!("{} root", hex::encode(&A))).is_err());
     }
 }

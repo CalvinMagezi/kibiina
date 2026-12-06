@@ -75,7 +75,7 @@ machine can use. It is not encrypted. `--lan` without `--plain` never serves it.
 | The old road's key read off the Wi-Fi | On the old road the key never travels. Each request carries an HMAC of its own method, name, size and digest (`src/auth.rs`). A watcher cannot make a new request or change one |
 | A web page in a browser reaching the hub | A request with an `Origin` is refused, and on loopback the `Host` must name this machine |
 | Filling the disk | A limit on bytes held (`--max-bytes`, default 1 GiB, answer 507), a cap of 16 MiB on one object, a cap on connections, and half-sent uploads are dropped after an hour |
-| A slow client holding the hub | Time limits on the head and on every read |
+| A slow client holding the hub | Time limits on the head and on every read, and no one address may hold more than 16 of the 64 connections (G-224). A hub that listens on loopback only has no such limit, since every connection is from this machine or its tunnel |
 | A path out of the folder | Names are checked against the same rule as every store (`a-z 0-9 . _ -`, no leading dot), links are never followed |
 | A corrupted write that nobody can ever repair | A name is written once, so every write carries its SHA-256 and a bad one is refused before the name exists |
 | Reading a circle | The hub keeps ciphertext under names derived from keys. A thief of the hub sees sizes, times and tags |
