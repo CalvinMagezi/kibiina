@@ -311,7 +311,7 @@ fn in_circle(home: &Path, name: &str, folder: Option<&Path>) -> Result<(), Strin
             };
             // The same reader as every other command: it caps the size of a file
             // and understands the ways an editor saves one (G-221).
-            let code = crate::friendly::read_code(&[request.clone()])?;
+            let code = crate::friendly::read_code(std::slice::from_ref(&request))?;
             let (who, name) = kibiina_node::peek::request_summary(&code)
                 .map_err(|e| crate::friendly::plain(&e))?;
             println!();
