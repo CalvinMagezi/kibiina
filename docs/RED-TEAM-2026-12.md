@@ -11,13 +11,13 @@ Findings use gap numbers G-130 and up (`docs/GAPS.md`). Post-quantum choices are
 - the two admins cannot read each other's new records, for good;
 - the member that the winning admin did not know was removed still holds the key that counts, and reads what the winning admin writes afterwards. Removal, the one thing the design promises about a lost device, did not work for that member.
 
-It needs two admins acting offline from each other, so a farm with one admin is not exposed. It is real the day a second admin exists, and a malicious admin can do it on purpose (backdate the clock, win the race, seal the key only to chosen members). Not fixed here: the right fix changes the control format, so it needs an ADR and a decision (see the fix section under G-134). A repro that fails today is committed as an ignored test: `cargo test -p kibiina-node --test removal_race -- --ignored`.
+It needs two admins acting offline from each other, so a farm with one admin is not exposed. It is real the day a second admin exists, and a malicious admin can do it on purpose (backdate the clock, win the race, seal the key only to chosen members). (Fixed since: see G-134 under the findings.) Not fixed in the review itself: the right fix changes the control format, so it needs an ADR and a decision (see the fix section under G-134). A repro that fails today is committed as an ignored test: `cargo test -p kibiina-node --test removal_race -- --ignored`.
 
 ## Counts
 
 | Severity | New | Fixed in this set of pull requests | Still open |
 |----------|-----|------------------------------------|-----------|
-| High | 3 | 2 (G-130, G-132) | 1 (G-134) |
+| High | 3 | 3 (G-130, G-132, G-134) | 0 |
 | Medium | 7 | 3 (G-131, G-133, G-135) | 4 (G-136, G-137, G-138, G-139) |
 | Low | 4 | 0 | 4 (G-175 to G-178) |
 
@@ -47,7 +47,7 @@ Pull marked every unreadable segment as dealt with. How it is used: a sync tool 
 **G-132 A record over the size limit bricked the profile. Fixed (pull request 33).**
 Nothing limited a record's size on write. A 2 MiB note was stored, every reader refused it, and the device's own `Profile::open` failed on the next start. How it is used: any app that writes a big record, or a person who pastes a long text, and a farm phone stops opening its own history. Also, a push cut runs by count only, so ten entries of about 1 MiB made a segment over the 8 MiB readers accept. Fix: `seal_entry` refuses a payload over 1,048,536 bytes and a run stops at 4 MiB. Not done: a phone that already holds such a record has no repair tool.
 
-**G-134 Concurrent removals split the circle and leave a removed member able to read. Open.**
+**G-134 Concurrent removals split the circle and leave a removed member able to read. Fixed (ADR-0030).** What was built: points 1 and 3 below. Point 2 (`epoch.carry`) turned out not to be needed, because the losing admin's rotation already carries its key sealed to the other admin, so keeping that rotation valid and reading it is enough. The gaps found on the way are G-179 and G-200 to G-203.
 See the top of this file. Fix, for a decision (needs ADR-0029):
 
 1. A device keeps every key it was given for an epoch, not one. Entries try each, and the segment tags already follow the key, so both directories are listed.

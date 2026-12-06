@@ -126,9 +126,12 @@ fn kept_pieces_are_waiting_until_they_are_sent() {
     p.keep_folder(&docs, false).unwrap();
     let store = DirBlindStore::new(folder);
     let w = p.keep_waiting(&store).unwrap();
-    assert_eq!(w.pieces, 3, "150,000 bytes in pieces of 64 KiB");
+    assert_eq!(
+        w.pieces, 10,
+        "150,000 bytes in pieces of 16 KiB (a small file)"
+    );
     assert!(w.bytes > 150_000 && w.oldest_ms.is_some());
-    assert_eq!(p.keep_send_chunks(&store).unwrap(), 3);
+    assert_eq!(p.keep_send_chunks(&store).unwrap(), 10);
     assert_eq!(p.keep_waiting(&store).unwrap(), Waiting::default());
 }
 

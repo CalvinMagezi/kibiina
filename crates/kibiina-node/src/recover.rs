@@ -11,7 +11,7 @@ use kibiina_core::crypto::{Hasher, KeyAgreement, Signer};
 use kibiina_core::entry::{EntryClass, Header};
 use kibiina_core::error::Error;
 use kibiina_core::hlc::HlcClock;
-use kibiina_core::ids::{CircleId, DeviceId, Epoch};
+use kibiina_core::ids::{CircleId, DeviceId, EntryId, Epoch};
 use kibiina_core::membership::{Control, Status};
 use kibiina_core::role::Role;
 use kibiina_core::seal::{circle_id_of, seal_entry};
@@ -128,14 +128,22 @@ impl Profile {
 
     /// Learn epoch keys that control entries addressed to this device carry:
     /// a key change after a removal, or the keys of an add. True if any was new.
+    ///
+    /// Every valid rotation is opened, not only the first for an epoch: admins
+    /// who removed someone at the same time each wrote a key for the same epoch,
+    /// and records are sealed under either (ADR-0030). Each entry is opened once.
     pub(crate) fn refresh_keys(&mut self) -> Result<bool, Error> {
         let suite = Suite::default();
         let me = self.device_id();
-        let mut found: Vec<(Epoch, [u8; 32])> = Vec::new();
+        let mut found: Vec<(Epoch, [u8; 32], Option<EntryId>)> = Vec::new();
+        let mut opened: Vec<EntryId> = Vec::new();
         {
             let c = self.need_circle()?;
             for e in c.log().replay() {
-                if e.header.class != EntryClass::Control || c.status(&e.id) != Some(Status::Valid) {
+                if e.header.class != EntryClass::Control
+                    || self.opened_boxes.contains(&e.id)
+                    || c.status(&e.id) != Some(Status::Valid)
+                {
                     continue;
                 }
                 let Some(p) = c.log().payload(&e.id) else {
@@ -152,10 +160,11 @@ impl Profile {
                     Ok(Control::Rotate {
                         new_epoch,
                         sealed_keys,
-                    }) if !self.keys.contains_key(&new_epoch) => {
+                    }) => {
+                        opened.push(e.id);
                         if let Some((_, b)) = sealed_keys.iter().find(|(d, _)| *d == me) {
                             if let Some(k) = open(b) {
-                                found.push((new_epoch, k));
+                                found.push((new_epoch, k, Some(e.id)));
                             }
                         }
                     }
@@ -164,11 +173,10 @@ impl Profile {
                         sealed_keys,
                         ..
                     }) if device == me => {
+                        opened.push(e.id);
                         for (epoch, b) in sealed_keys {
-                            if !self.keys.contains_key(&epoch) {
-                                if let Some(k) = open(&b) {
-                                    found.push((epoch, k));
-                                }
+                            if let Some(k) = open(&b) {
+                                found.push((epoch, k, None));
                             }
                         }
                     }
@@ -176,11 +184,79 @@ impl Profile {
                 }
             }
         }
-        let learned = !found.is_empty();
-        for (e, k) in found {
-            self.learn_key(e, k)?;
+        self.opened_boxes.extend(opened);
+        let mut learned = false;
+        for (e, k, rotation) in found {
+            if let Some(id) = rotation {
+                self.rotation_keys.insert(id, k);
+            }
+            learned |= self.learn_key(e, k)?;
         }
         Ok(learned)
+    }
+
+    /// Admins who removed someone at the same time each wrote a key for the same
+    /// epoch, and a removed device may hold one of them (ADR-0030). If this
+    /// device is an admin and a removed device was given a key of the current
+    /// epoch (or a member was given none), write one more rotation that seals a
+    /// new key to every member who is left. True if it did. One rotation per call: if the state still says exposed
+    /// afterwards, another admin's removal has not reached us yet.
+    pub(crate) fn heal_exposed_epoch(&mut self) -> Result<bool, Error> {
+        let me = self.device_id();
+        if self.writing_key().is_err() {
+            return Ok(false); // this device lacks the current key, so it cannot write
+        }
+        let (new_epoch, remaining, sealed_at) = {
+            let c = self.need_circle()?;
+            let st = c.state();
+            if !st.needs_rotation() || !st.is_healer(&me) {
+                return Ok(false);
+            }
+            let remaining: Vec<(DeviceId, Vec<u8>)> = st
+                .members
+                .iter()
+                .filter(|(_, m)| !m.is_removed())
+                .map(|(d, m)| (*d, m.agreement.clone()))
+                .collect();
+            // The entry that carries the new key must be one every recipient can
+            // open: seal it under the newest epoch whose key all of them hold and
+            // this device holds too. A member admitted during a key change holds
+            // only an older one.
+            let sealed_at = (0..=st.epoch.0)
+                .rev()
+                .map(Epoch)
+                .find(|e| {
+                    st.holders
+                        .get(e)
+                        .is_some_and(|h| remaining.iter().all(|(d, _)| h.contains(d)))
+                        && self.key_at(*e).is_ok()
+                })
+                .unwrap_or(st.epoch);
+            (Epoch(st.epoch.0 + 1), remaining, sealed_at)
+        };
+        let new_key = random32();
+        let rot = Control::Rotate {
+            new_epoch,
+            sealed_keys: remaining
+                .iter()
+                .map(|(d, agreement)| Ok((*d, seal_to(agreement, &new_key)?)))
+                .collect::<Result<_, Error>>()?,
+        };
+        let signer = Ed25519Signer::from_seed(self.device.seed);
+        let e = self.write_entry_at(
+            &signer,
+            EntryClass::Control,
+            rot.kind(),
+            &rot.encode(),
+            Some(sealed_at),
+        )?;
+        if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
+            return Err(Error::BadEncoding(why));
+        }
+        self.rotation_keys.insert(e.id, new_key);
+        self.opened_boxes.insert(e.id);
+        self.learn_key(new_epoch, new_key)?;
+        Ok(true)
     }
 
     /// The recovery member's public agreement key, from the genesis.
@@ -249,6 +325,8 @@ impl Profile {
         if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
             return Err(Error::BadEncoding(why));
         }
+        self.rotation_keys.insert(e.id, key);
+        self.opened_boxes.insert(e.id);
         self.learn_key(new_epoch, key)?;
         Ok(phrase)
     }
@@ -291,12 +369,8 @@ impl Profile {
         bytes: &[u8],
     ) -> Result<(crate::blob::BlobRef, crate::blob::SealedChunks), Error> {
         let suite = Suite::default();
-        let c = self.need_circle()?;
-        let epoch = c.state().epoch;
-        let key = self.keys.get(&epoch).ok_or(Error::BadEncoding(
-            "this device does not hold the current key",
-        ))?;
-        crate::blob::seal_blob(&suite.hasher, &suite.aead, key, epoch, bytes)
+        let (epoch, key) = self.writing_key()?;
+        crate::blob::seal_blob(&suite.hasher, &suite.aead, &key, epoch, bytes)
     }
 
     /// Open a file from its reference and its sealed chunks, checking every piece.
@@ -306,30 +380,36 @@ impl Profile {
         sealed: &[Vec<u8>],
     ) -> Result<Vec<u8>, Error> {
         let suite = Suite::default();
-        let key = self.keys.get(&blob.epoch).ok_or(Error::BadEncoding(
-            "this device does not hold the key for that picture",
-        ))?;
-        crate::blob::open_blob(&suite.hasher, &suite.aead, key, blob, sealed)
+        // An epoch can have more than one key (ADR-0030): try each.
+        let mut last = Error::BadEncoding("this device does not hold the key for that picture");
+        for key in self.keys.all(&blob.epoch) {
+            match crate::blob::open_blob(&suite.hasher, &suite.aead, key, blob, sealed) {
+                Ok(bytes) => return Ok(bytes),
+                Err(e) => last = e,
+            }
+        }
+        Err(last)
     }
 
     /// The directory in the store that holds an epoch's blob chunks.
     pub fn blob_dir(&self, epoch: kibiina_core::ids::Epoch) -> Result<String, Error> {
         let suite = Suite::default();
-        let key = self
-            .keys
-            .get(&epoch)
-            .ok_or(Error::BadEncoding("this device does not hold that key"))?;
-        Ok(crate::blob::blob_dir(
-            &suite.hasher,
-            key,
-            &self.need_circle()?.id(),
-        ))
+        let c = self.need_circle()?;
+        let key = if epoch == c.state().epoch {
+            self.writing_key()?.1
+        } else {
+            *self
+                .keys
+                .get(&epoch)
+                .ok_or(Error::BadEncoding("this device does not hold that key"))?
+        };
+        Ok(crate::blob::blob_dir(&suite.hasher, &key, &c.id()))
     }
 
     /// How many epoch keys this device holds. A sync that raises it must be
-    /// followed by another, which lists the new epoch's directory.
+    /// followed by another, which lists the new key's directory.
     pub fn key_count(&self) -> usize {
-        self.keys.len()
+        self.keys.count()
     }
 
     /// What `publish_pointer` would write, in a few words: the pointer's name and
@@ -339,7 +419,7 @@ impl Profile {
     pub(crate) fn pointer_state(&self) -> Result<Option<String>, Error> {
         let suite = Suite::default();
         let c = self.need_circle()?;
-        let Some((&newest, _)) = self.keys.iter().next_back() else {
+        let Some(newest) = self.keys.newest() else {
             return Ok(None);
         };
         if c.state().genesis.is_none() {
@@ -445,6 +525,8 @@ impl Profile {
         if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
             return Err(Error::BadEncoding(why));
         }
+        self.rotation_keys.insert(e.id, new_key);
+        self.opened_boxes.insert(e.id);
         self.learn_key(new_epoch, new_key)?;
         Ok(target)
     }
@@ -498,8 +580,8 @@ impl Profile {
         };
         self.store.kv_set("circle", &circle.0)?;
         self.circle = Some(Circle::new(circle));
-        for (e, k) in keys {
-            self.learn_key(e, k)?;
+        for (e, k) in &keys {
+            self.learn_key(*e, *k)?;
         }
         Ok(())
     }

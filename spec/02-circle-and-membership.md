@@ -90,12 +90,16 @@ opened when the key arrives (S14).
 ## Removing a member
 
 1. An admin writes `member.remove` with a pin equal to the highest seq of that device the admin holds, then `epoch.rotate` sealing a new key to everyone left.
-2. From then on the removed device cannot read new entries (it lacks the new key).
+2. From then on the removed device cannot read new entries (it lacks the new key). If another admin removed someone else at the same time, there are two new keys and each removed device holds one: a healing rotation settles it (below, rule 8).
 3. Entries the removed device wrote with a seq at or below the pin stay valid. Anything above the pin is rejected on every replica, even if its claimed `control_head` predates the removal (S17, S18). This is what stops backdating.
 4. If the device had written offline entries the admin never saw, the admin may raise the pin with `member.pin` after checking them. Without that, they are lost to the circle by design.
 
 What removal does not do: the removed device keeps every entry it already
-read. Removal stops the future, not the past.
+read. Removal stops the future, not the past. That includes records written
+under a key the device was given before the writer heard of the removal: after
+two admins removed different members at the same time, each removed member
+holds the other admin's key until a healing rotation (Concurrent control entries,
+rule 8) reaches the circle.
 
 ## Concurrent control entries
 
@@ -107,6 +111,10 @@ the deterministic order of 03 (clock, author, seq). Two rules settle conflicts:
 3. A `recovery.replace` closes the current recovery member at its pin and makes the named device the new one, with the admin role and the `recovery` flag. The new device must not already be a member. What the old member signed up to its pin counts, nothing after. There is always exactly one current recovery member.
 4. Removal is permanent. A removed device is not added back. A new device key is the way back, and it is a new member.
 5. The recovery member cannot be removed or demoted. It can only be replaced.
+
+6. **Rotations are siblings, not rivals** (ADR-0030, G-134). An `epoch.rotate` is valid when an admin writes it, its epoch is at least 1, and it is at most one above the highest epoch so far. Two admins who each remove someone before they have heard of each other both write a rotation to the same epoch. Both are valid. The epoch has both keys, and a device that was sealed either one can read what is sealed under it. At most eight rotations count for one epoch (`MAX_ROTATIONS_PER_EPOCH`), the rest are invalid. A rotation signed above its author's pin is invalid like any entry of a removed admin, and its key joins nothing.
+7. **Holders.** The state records, for every epoch, who was given a key of it: the genesis (the creator and the recovery member, epoch 0), a valid `member.add` (the epochs it lists) and a valid rotation (every device it sealed to).
+8. **A rotation that heals.** `exposed` is the set of removed members who hold a key of the current epoch. `unreached` is the set of members, not removed, who hold none. While either is not empty, an admin who is not removed and is not the recovery member writes one `epoch.rotate` to the next epoch, sealed to every member who is not removed, the recovery member included. A device does this by itself during `sync`. The rotation's own entry is sealed under the newest epoch whose key all its recipients hold, so a member who holds only an older key can open it. After it both sets are empty on every replica that has heard everything, and "removed" means "cannot read what is written under the new key".
 
 v0 limit: at most three non-recovery admins per circle, the owner included. Larger
 groups need a better rule and a new ADR.

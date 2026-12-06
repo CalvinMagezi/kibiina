@@ -5,7 +5,7 @@
 //! I/O. The protocol parses *control* payloads only; data payloads stay opaque
 //! (ADR-0004).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cbor::{Dec, Enc};
 use crate::entry::{EntryClass, Header};
@@ -29,6 +29,9 @@ pub const MAX_ADMINS: usize = 3;
 const MAX_LABEL: usize = 64;
 const MAX_KINDS: u64 = 64;
 const MAX_SEALED_LIST: u64 = 256;
+/// At most this many valid rotations name one epoch. Admins who remove someone
+/// at the same time each write one (ADR-0030); more than this is spam.
+pub const MAX_ROTATIONS_PER_EPOCH: usize = 8;
 // Room for one hybrid sealed key (1,193 bytes for a 32 byte key) with margin.
 const MAX_SEALED: usize = 2048;
 
@@ -428,6 +431,13 @@ impl Member {
     }
 }
 
+/// One valid `epoch.rotate`: the entry, and everyone it sealed its key to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rotation {
+    pub id: EntryId,
+    pub recipients: BTreeSet<DeviceId>,
+}
+
 /// What the control log says right now.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ControlState {
@@ -435,6 +445,12 @@ pub struct ControlState {
     pub tag: Option<String>,
     pub members: BTreeMap<DeviceId, Member>,
     pub epoch: Epoch,
+    /// The valid rotations to each epoch, in replay order. An epoch has more than
+    /// one when admins rotated before they had heard of each other (ADR-0030).
+    pub rotations: BTreeMap<Epoch, Vec<Rotation>>,
+    /// Who has been given a key of each epoch, by the genesis, a `member.add` or
+    /// a rotation. A device that holds a key can read what is sealed under it.
+    pub holders: BTreeMap<Epoch, BTreeSet<DeviceId>>,
     /// The verdict on every control entry held.
     pub status: BTreeMap<EntryId, Status>,
     /// Entries some control entry names as its control head and has not got
@@ -443,6 +459,46 @@ pub struct ControlState {
 }
 
 impl ControlState {
+    /// Removed devices that were given a key of the current epoch. While there is
+    /// one, new records sealed under that epoch can be read by someone who was
+    /// taken out, and an admin writes a rotation that leaves them out (ADR-0030).
+    pub fn exposed(&self) -> Vec<DeviceId> {
+        let Some(holders) = self.holders.get(&self.epoch) else {
+            return Vec::new();
+        };
+        holders
+            .iter()
+            .filter(|d| self.members.get(d).is_some_and(Member::is_removed))
+            .copied()
+            .collect()
+    }
+
+    /// Members who are not removed and were given no key of the current epoch: a
+    /// device admitted while another admin's key change was in flight. They
+    /// cannot read what is written now until a rotation reaches them (ADR-0030).
+    pub fn unreached(&self) -> Vec<DeviceId> {
+        let holders = self.holders.get(&self.epoch);
+        self.members
+            .iter()
+            .filter(|(d, m)| !m.is_removed() && !holders.is_some_and(|h| h.contains(d)))
+            .map(|(d, _)| *d)
+            .collect()
+    }
+
+    /// True if the circle needs one more rotation: a removed device holds a key of
+    /// the current epoch, or a member holds none.
+    pub fn needs_rotation(&self) -> bool {
+        !self.exposed().is_empty() || !self.unreached().is_empty()
+    }
+
+    /// True if `device` may write a healing rotation now: an admin that is
+    /// neither removed nor the recovery member.
+    pub fn is_healer(&self, device: &DeviceId) -> bool {
+        self.members
+            .get(device)
+            .is_some_and(Member::is_active_admin)
+    }
+
     /// Admins that count against the limit of three: not removed, not the
     /// recovery member.
     pub fn active_admins(&self) -> usize {
@@ -553,7 +609,7 @@ pub fn evaluate_control(log: &Log) -> ControlState {
                 creator_agreement,
                 recovery,
                 recovery_agreement,
-                ..
+                sealed_keys,
             }) = Control::decode(KIND_CREATE, payload)
             else {
                 return Status::Invalid("bad genesis payload");
@@ -563,6 +619,10 @@ pub fn evaluate_control(log: &Log) -> ControlState {
             }
             st.genesis = Some(e.id);
             st.tag = Some(tag);
+            let first = st.holders.entry(Epoch(0)).or_default();
+            first.insert(e.header.author);
+            first.insert(recovery);
+            first.extend(sealed_keys.iter().map(|(d, _)| *d));
             st.members.insert(
                 e.header.author,
                 new_member(creator_agreement, "creator", false, Role::Admin, Vec::new()),
@@ -629,7 +689,7 @@ pub fn evaluate_control(log: &Log) -> ControlState {
             let Ok(c) = Control::decode(&h.kind, payload) else {
                 return Status::Invalid("bad control payload");
             };
-            apply(&mut st, c)
+            apply(&mut st, e.id, c)
         })();
         st.status.insert(e.id, verdict);
         done.insert(e.id);
@@ -657,7 +717,7 @@ fn new_member(
     }
 }
 
-fn apply(st: &mut ControlState, c: Control) -> Status {
+fn apply(st: &mut ControlState, id: EntryId, c: Control) -> Status {
     match c {
         Control::Create { .. } => Status::Invalid("a circle has one genesis"),
         Control::Add {
@@ -666,7 +726,7 @@ fn apply(st: &mut ControlState, c: Control) -> Status {
             role,
             label,
             allowed_kinds,
-            ..
+            sealed_keys,
         } => {
             if st.members.contains_key(&device) {
                 return Status::Invalid("already a member");
@@ -678,6 +738,9 @@ fn apply(st: &mut ControlState, c: Control) -> Status {
                 device,
                 new_member(agreement, &label, false, role, allowed_kinds),
             );
+            for (epoch, _) in sealed_keys {
+                st.holders.entry(epoch).or_default().insert(device);
+            }
             Status::Valid
         }
         Control::Remove { device, pin, .. } => {
@@ -758,11 +821,29 @@ fn apply(st: &mut ControlState, c: Control) -> Status {
             });
             Status::Valid
         }
-        Control::Rotate { new_epoch, .. } => {
-            if new_epoch.0 != st.epoch.0 + 1 {
+        Control::Rotate {
+            new_epoch,
+            sealed_keys,
+        } => {
+            // The next epoch, or one that already has a key: admins who remove
+            // someone at the same time each write a key for the same epoch, and
+            // every one of them is kept (ADR-0030). Epoch 0 is the genesis's.
+            if new_epoch.0 == 0 || new_epoch.0 > st.epoch.0 + 1 {
                 return Status::Invalid("an epoch rotation goes up by one");
             }
-            st.epoch = new_epoch;
+            let list = st.rotations.entry(new_epoch).or_default();
+            if list.len() >= MAX_ROTATIONS_PER_EPOCH {
+                return Status::Invalid("too many rotations for one epoch");
+            }
+            let recipients: BTreeSet<DeviceId> = sealed_keys.iter().map(|(d, _)| *d).collect();
+            list.push(Rotation {
+                id,
+                recipients: recipients.clone(),
+            });
+            st.holders.entry(new_epoch).or_default().extend(recipients);
+            if new_epoch > st.epoch {
+                st.epoch = new_epoch;
+            }
             Status::Valid
         }
         Control::StoreConfig { .. } => Status::Valid,
