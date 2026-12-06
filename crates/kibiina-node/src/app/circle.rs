@@ -1,0 +1,352 @@
+//! The circle as a road for releases (ADR-0034): a release goes into the circle
+//! as one entry, its files as blobs, and every device that holds the circle
+//! can pass it on. Passing it on needs no trust: a device that installs checks
+//! the publisher's signatures, not who carried the release.
+//!
+//! ```text
+//! app.release   [ "kibiina-app-entry/1", signed release bytes,
+//!                 [ [epoch, size, content hash, [chunk hash ...]] ... ] ]
+//! ```
+//!
+//! The blob references are in manifest order and carry no signature. They say
+//! where the bytes are, not what they are: the signed list names the bytes, and
+//! every file is hashed against it, so a wrong reference costs a fetch, never
+//! a bad install. When the circle's key changes, the entry is written again
+//! with fresh references and the publisher is not needed.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use kibiina_core::cbor::{Dec, Enc};
+use kibiina_core::entry::EntryClass;
+use kibiina_core::error::Error;
+use kibiina_core::ids::{DeviceId, Epoch};
+use kibiina_crypto::Suite;
+use kibiina_sync::BlindStore;
+
+use super::install::{Checked, Installer, Refusal};
+use super::release::{Carried, SignedRelease};
+use crate::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, chunk_size};
+use crate::keep::write_atomic;
+use crate::profile::{Profile, io};
+
+pub const KIND_RELEASE: &str = "app.release";
+const MAGIC: &str = "kibiina-app-entry/1";
+/// Entries are at most 1 MiB (spec 03). A release leaves room for the signatures.
+const MAX_PAYLOAD: usize = 900 << 10;
+
+/// A release found in the circle.
+#[derive(Debug, Clone)]
+pub struct Offer {
+    pub release: SignedRelease,
+    pub author: DeviceId,
+    pub seq: u64,
+    /// File references, in manifest order.
+    pub blobs: Vec<BlobRef>,
+}
+
+fn bad(why: &'static str) -> Error {
+    Error::BadEncoding(why)
+}
+
+fn encode(release: &SignedRelease, blobs: &[BlobRef]) -> Vec<u8> {
+    let mut e = Enc::new();
+    e.array(3)
+        .text(MAGIC)
+        .bytes(&release.encode())
+        .array(blobs.len() as u64);
+    for b in blobs {
+        e.array(4)
+            .uint(u64::from(b.epoch.0))
+            .uint(b.size)
+            .bytes(&b.content)
+            .array(b.chunks.len() as u64);
+        for c in &b.chunks {
+            e.bytes(c);
+        }
+    }
+    e.finish()
+}
+
+fn decode(payload: &[u8]) -> Result<(SignedRelease, Vec<BlobRef>), Error> {
+    let mut d = Dec::new(payload);
+    if d.array()? != 3 || d.text(32)? != MAGIC {
+        return Err(bad("not an app entry this version reads"));
+    }
+    let release = SignedRelease::decode(d.bytes(payload.len())?)?;
+    let n = d.array()?;
+    if n > super::release::MAX_FILES as u64 {
+        return Err(bad("too many files"));
+    }
+    let mut blobs = Vec::with_capacity(n as usize);
+    for _ in 0..n {
+        if d.array()? != 4 {
+            return Err(bad("a file reference is four items"));
+        }
+        let epoch = u32::try_from(d.uint()?).map_err(|_| bad("epoch out of range"))?;
+        let size = d.uint()?;
+        if size > MAX_BLOB_BYTES as u64 {
+            return Err(bad("a file is bigger than 32 MiB"));
+        }
+        let content = d.bytes_exact::<32>()?;
+        let count = d.array()?;
+        let now = (size as usize).div_ceil(chunk_size(size as usize));
+        let before = (size as usize).div_ceil(CHUNK_BYTES);
+        if count != now as u64 && count != before as u64 {
+            return Err(bad("the pieces do not fit the size"));
+        }
+        let mut chunks = Vec::with_capacity(count as usize);
+        for _ in 0..count {
+            chunks.push(d.bytes_exact::<32>()?);
+        }
+        blobs.push(BlobRef {
+            epoch: Epoch(epoch),
+            size,
+            content,
+            chunks,
+        });
+    }
+    d.end()?;
+    Ok((release, blobs))
+}
+
+/// What one `update` did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Nothing newer is in the circle.
+    UpToDate,
+    /// A newer version was installed and is now current.
+    Updated { from: Option<u64>, to: u64 },
+    /// A newer version is known, but some files have not reached this device.
+    Waiting { version: u64, files: usize },
+}
+
+/// A report a person can read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateReport {
+    pub outcome: Outcome,
+    /// Plain bytes of files fetched for this update.
+    pub fetched_bytes: u64,
+    /// Plain bytes of files already here, not fetched again.
+    pub reused_bytes: u64,
+    /// Releases in the circle that were passed over, with the reason.
+    pub passed_over: Vec<String>,
+}
+
+impl Profile {
+    /// Where this device keeps its installed apps.
+    pub fn apps_dir(&self) -> std::path::PathBuf {
+        self.dir.join("apps")
+    }
+
+    /// Put a carried release into the circle. It must verify first: a device
+    /// does not pass on a release it can see is broken. Whether the publisher
+    /// is the right one is each phone's check, not this device's.
+    pub fn app_put(&mut self, carried: &Carried) -> Result<(), Error> {
+        let opened = carried
+            .release
+            .open()?
+            .ok_or(bad("a signature of the release does not verify"))?;
+        carried
+            .check_files(&opened)
+            .map_err(|_| bad("a file does not match the signed list"))?;
+        let mut blobs = Vec::with_capacity(carried.files.len());
+        for bytes in &carried.files {
+            if bytes.is_empty() {
+                blobs.push(BlobRef {
+                    epoch: self.need_circle()?.state().epoch,
+                    size: 0,
+                    content: crate::blob::content_hash(&Suite::default().hasher, bytes),
+                    chunks: Vec::new(),
+                });
+                continue;
+            }
+            let (blob, chunks) = self.blob_seal(bytes)?;
+            let dir = self.stash_dir(blob.epoch);
+            std::fs::create_dir_all(&dir).map_err(io)?;
+            for (hash, sealed) in &chunks {
+                let at = dir.join(kibiina_core::hex::encode(hash));
+                if !at.exists() {
+                    write_atomic(&at, sealed)?;
+                }
+            }
+            blobs.push(blob);
+        }
+        let payload = encode(&carried.release, &blobs);
+        if payload.len() > MAX_PAYLOAD {
+            return Err(bad("the release has too many files for one entry"));
+        }
+        self.write_entry(EntryClass::Data, KIND_RELEASE, &payload)?;
+        Ok(())
+    }
+
+    /// Every release the circle carries, in replay order. Entries that do not
+    /// read are counted by `unreadable`, never trusted.
+    pub fn app_offers(&self) -> Result<(Vec<Offer>, usize), Error> {
+        let c = self.need_circle()?;
+        let mut out = Vec::new();
+        let mut unreadable = 0;
+        for e in c.valid_replay() {
+            if e.header.class != EntryClass::Data || e.header.kind != KIND_RELEASE {
+                continue;
+            }
+            let Some(payload) = c.log().payload(&e.id) else {
+                continue; // the key has not arrived yet
+            };
+            match decode(payload) {
+                Ok((release, blobs)) => out.push(Offer {
+                    release,
+                    author: e.header.author,
+                    seq: e.header.seq,
+                    blobs,
+                }),
+                Err(_) => unreadable += 1,
+            }
+        }
+        Ok((out, unreadable))
+    }
+
+    /// Send the file pieces held here to the store (same pieces as `keep`).
+    pub fn app_send_chunks(&self, store: &dyn BlindStore) -> Result<usize, Error> {
+        self.keep_send_chunks(store)
+    }
+
+    /// Take the newest valid release for the installer's app, fetching only the
+    /// files this device does not already hold. Nothing changes on this device
+    /// until every file is here and has been checked, and then it changes in one
+    /// step. `pin` is used only on the first install (see [`Installer::check`]).
+    pub fn app_update(
+        &self,
+        inst: &Installer,
+        store: Option<&dyn BlindStore>,
+        pin: Option<[u8; 32]>,
+    ) -> Result<UpdateReport, Refusal> {
+        let (mut offers, unreadable) = self
+            .app_offers()
+            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
+        let mut report = UpdateReport {
+            outcome: Outcome::UpToDate,
+            fetched_bytes: 0,
+            reused_bytes: 0,
+            passed_over: Vec::new(),
+        };
+        if unreadable > 0 {
+            report
+                .passed_over
+                .push(format!("{unreadable} entries that are not valid releases"));
+        }
+        // Newest version first. The order the entries were written in does not
+        // matter: a writer cannot make an older release win (ADR-0033).
+        let mut no_pin = false;
+        let mut found: BTreeMap<u64, Vec<(Checked, Vec<BlobRef>)>> = BTreeMap::new();
+        offers.retain(|o| {
+            o.release
+                .open()
+                .ok()
+                .flatten()
+                .is_some_and(|x| x.manifest.app == inst.app())
+        });
+        for o in offers {
+            match inst.check(&o.release, pin) {
+                Ok(c) => found
+                    .entry(c.opened.manifest.version)
+                    .or_default()
+                    .push((c, o.blobs)),
+                Err(Refusal::AlreadyCurrent | Refusal::OlderThanSeen { .. }) => {}
+                Err(Refusal::NoPin) => no_pin = true,
+                Err(other) => report.passed_over.push(other.to_string()),
+            }
+        }
+        if found.is_empty() && no_pin {
+            // Releases are here but this device has no publisher to check them
+            // against: say so, never "up to date".
+            return Err(Refusal::NoPin);
+        }
+        let Some((version, candidates)) = found.into_iter().next_back() else {
+            return Ok(report);
+        };
+        // Two different releases under one number: the publisher made a mistake
+        // or its key is in two hands. Take neither and say so.
+        let first = candidates[0].0.opened.id;
+        if candidates.iter().any(|(c, _)| c.opened.id != first) {
+            report
+                .passed_over
+                .push(Refusal::SameNumberOtherRelease { version }.to_string());
+            return Ok(report);
+        }
+        // The same release may be in the circle more than once, carried by
+        // different devices. One with wrong references must not block another.
+        let mut last = None;
+        for (checked, blobs) in candidates {
+            match self.app_fetch(inst, store, &checked, &blobs, &mut report) {
+                Ok(()) => return Ok(report),
+                Err(e) => {
+                    report.passed_over.push(e.to_string());
+                    last = Some(e);
+                }
+            }
+        }
+        Err(last.unwrap_or(Refusal::MissingFiles(0)))
+    }
+
+    /// Fetch what is missing for one candidate and switch to it if all is here.
+    fn app_fetch(
+        &self,
+        inst: &Installer,
+        store: Option<&dyn BlindStore>,
+        checked: &Checked,
+        blobs: &[BlobRef],
+        report: &mut UpdateReport,
+    ) -> Result<(), Refusal> {
+        let version = checked.opened.manifest.version;
+        let manifest = &checked.opened.manifest;
+        if blobs.len() != manifest.files.len() {
+            return Err(Refusal::Damaged(
+                "the file references do not fit the list".into(),
+            ));
+        }
+        report.fetched_bytes = 0;
+        report.reused_bytes = 0;
+        let need: BTreeSet<[u8; 32]> = inst.missing(checked).into_iter().map(|f| f.hash).collect();
+        let mut waiting = 0;
+        for (file, blob) in manifest.files.iter().zip(blobs) {
+            if !need.contains(&file.hash) {
+                report.reused_bytes += file.size;
+                continue;
+            }
+            if blob.content != file.hash || blob.size != file.size {
+                return Err(Refusal::FileMismatch(file.path.clone()));
+            }
+            let bytes = if blob.chunks.is_empty() {
+                Vec::new()
+            } else {
+                match self
+                    .keep_pieces(blob, store)
+                    .map_err(|e| Refusal::Damaged(format!("{e:?}")))?
+                {
+                    Some(p) => self
+                        .blob_open(blob, &p)
+                        .map_err(|e| Refusal::Damaged(format!("{e:?}")))?,
+                    None => {
+                        waiting += 1;
+                        continue;
+                    }
+                }
+            };
+            inst.put_object(file, &bytes)?;
+            report.fetched_bytes += file.size;
+        }
+        if waiting > 0 {
+            report.outcome = Outcome::Waiting {
+                version,
+                files: waiting,
+            };
+            return Ok(());
+        }
+        let s = inst.activate(checked)?;
+        report.outcome = Outcome::Updated {
+            from: s.was,
+            to: s.version,
+        };
+        Ok(())
+    }
+}

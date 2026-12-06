@@ -1,0 +1,167 @@
+# App delivery: hosting an app in a circle, with signed releases
+
+Status: a design and a thin prototype, written 2026-12-06. Proposed, not decided
+(ADR-0033 to ADR-0035). It covers the delivery half of BRIEF-04 phase D only.
+It does **not** start phase C (a code app), E (a factory) or F (hardware).
+
+## The two questions
+
+**What problem does this solve for a person with little money and a poor
+connection?** A new version of an estate app has to reach a farm phone through a
+host the farm does not control (a store or a web host), with a connection the
+farm may not have, on terms that can change. The phone has no way to know that
+the code it is about to run came from us and not from whoever carried it. A bad
+update is the worst case: it can take away the only place the records live.
+
+**How much value at the scale we are aiming at?** One publisher, many farms and
+many apps, for as long as they run, with no per-farm hosting bill and no store
+account. A release costs 5.6 KB of signature plus the files that changed. In the
+smoke script a one-line style change moved 27 bytes instead of 153 KB.
+
+**Where this pushes back on the project, honestly.**
+
+- For the single pilot farm this quarter, a static host (`HOSTING.md`, ADR-0015) already works and costs nothing. This layer pays off when a host's terms bite, when phones are offline for weeks, or when there is more than one app. It should not delay the pilot or the gate book (`PILOT-UGANDA.md`), whose larger blocker is that nobody owns the app yet.
+- The farmer at the bottom of the pyramid will mostly not hold a phone that can run this (`PILOT-UGANDA.md`, section 1). The value goes first to the record keeper and the group's leader: their app keeps working and gets fixed. That is a smaller claim than "everyone", and it is the true one.
+- The publisher needs a computer and a command line. That is us, for now.
+
+## The model in one page
+
+```
+publisher (offline key)            any road                 a phone
+------------------------      ---------------------      --------------------------
+folder of web files  ──pack──>  a carried file (.kibapp)   check: both signatures,
+signed list of hashes           or an app.release entry      the pinned publisher,
+two signatures                  in a circle (hub, folder,    the version never goes
+(Ed25519 + ML-DSA-65)           bundle) with files as        down, every file's hash
+                                blobs                      stage files, then switch
+                                                            in one rename; keep one
+                                                            version back; serve it
+                                                            on 127.0.0.1 from its
+                                                            own storage
+```
+
+The carrier is never trusted. The phone trusts one thing: a publisher key it was
+given a fingerprint for (the pin).
+
+## What a phone checks, and what each attack gets
+
+Each row is a test in `crates/kibiina-node/tests/app_delivery.rs`.
+
+| Someone tries to | What happens |
+|------------------|--------------|
+| Change one byte of the list, a key or a signature | Refused: the release does not verify |
+| Re-sign with a forged Ed25519 key but keep the old ML-DSA half (what a quantum computer could do) | Refused: the second signature covers the first key |
+| Publish with another key, with a higher number | Refused: not the pinned publisher |
+| Hand over the real, signed, older release (a hostile store, an old card) | Refused: a version never goes down |
+| Make two different releases with one number | Both refused, and said so |
+| Write an older release into the circle after the newer one | Ignored: order of writing does not matter |
+| Write a release with wrong file bytes, or point it at wrong pieces | Refused at the door, or the right copy is used |
+| Cut the update half way (power, link) | The old version keeps running. A retry finishes without fetching again |
+| Change a file on the disk after install | It is not served (a 500) and the switch to it is refused |
+| Swap the stored release for another publisher's | `current` fails, the pin is checked at every load |
+| Reach the local server by a web page (DNS rebinding) or with a path outside the list | 421 or 404 |
+
+What it does **not** stop: a stolen publisher key (G-231), two keys' worth of
+safety (G-239), a hidden newer release (G-234), a first pin taken from a
+wrong place (G-230), a malicious app that was signed on purpose.
+
+## Try it
+
+One device, a few seconds, no network:
+
+```sh
+cargo build -p kibiina-cli
+sh scripts/lab/app-smoke.sh            # two devices, one folder, the whole story
+node scripts/lab/app-browser-check.mjs # opt in: needs Playwright and a browser
+```
+
+By hand:
+
+```sh
+# The publisher, once. Keep the file offline and keep a copy.
+kibiina app key new publisher.key
+kibiina app key show publisher.key               # the fingerprint to hand out
+
+# Each release. The number goes up every time.
+kibiina app pack ./site --app dairy --version 1 --key publisher.key --out v1.kibapp
+
+# Road 1: a file, by any means. On the phone:
+kibiina app install v1.kibapp --pin "<the fingerprint>"
+kibiina app serve --app dairy                    # then open http://localhost:8787
+
+# Road 2: the circle. A farm admin puts it in once, everyone gets it on sync:
+kibiina app put v1.kibapp && kibiina sync
+kibiina app update --app dairy --pin "<the fingerprint>"   # --pin is needed once
+
+# Later
+kibiina app status
+kibiina app rollback --app dairy                 # one step back, no signal needed
+kibiina app clean --app dairy
+```
+
+The pack step prints the release id. Give it to the next pack as `--prev` so the
+chain is recorded (it is not enforced, G-244).
+
+## The secure context (measured)
+
+BRIEF-04 worried that a page served from the hub on the local network is not a
+secure context, so it cannot have a service worker. A page from
+`http://127.0.0.1` or `http://localhost` **is** one. `kibiina app serve` listens
+there only. We checked in Chromium on 2026-12-06 with
+`scripts/lab/app-browser-check.mjs`: the page is a secure context, a worker
+registers and goes active, and **after the server was stopped the page still
+opened from its worker**. So the server is needed to update, not to run.
+
+Not checked: Safari and iOS (no way to run the command there, G-232), Chrome on
+a real Android phone after a restart (G-242), and install to the home screen.
+
+## Numbers measured here
+
+| What | Value | Where |
+|------|-------|-------|
+| Signed release for a five-file app | 5,655 bytes | `what_a_signed_release_costs_in_bytes` |
+| Carried file for 192,089 bytes of files | 197,783 bytes | same |
+| Both signatures checked | about 0.13 ms (laptop, debug build) | same |
+| Update that changes one file of three | 27 bytes of 153,691 fetched | `scripts/lab/app-smoke.sh` |
+| Update that changes one 180 KB file of five | 180,000 fetched, 12,089 reused | `a_release_reaches_a_second_device...` |
+
+Nothing here was measured on a cheap phone (G-237).
+
+## Writing an app for this
+
+- Use script files, not inline script. The page policy forbids inline script and `eval` on purpose (it stops text from another device from running as code). Inline styles are fine.
+- Put no secret in the bundle. It is public code and a carried file is plain (G-240).
+- Use relative paths. Every file is named in the signed list; a path not in it is a 404.
+- If you use a service worker, name its cache from the `X-Kibiina-Version` header and take over on the next start, not mid-session (G-243, G-235).
+- Keep to the limits: 1,000 files, 64 MiB, 32 MiB a file (G-236).
+- Keep data in the app's own circle, not in the bundle (ADR-0035 point 4).
+
+## Checks to run on real devices (nothing here has)
+
+Add each result to `LAB-RUN-1.md` under the device.
+
+1. `sh scripts/lab/app-smoke.sh` on the M4 Mac, the Intel Mac and the A32 (in Termux, `docs/ANDROID.md`). Record the time of each step.
+2. On the A32: `app install` of a 2 MB app from a file moved by chat, then `app serve`, then open it in Chrome, add to the home screen, switch to airplane mode, close the server, open the app. This is the real test of the claim above.
+3. A version change by hub or folder with the link cut half way (pull the cable or turn Wi-Fi off) and resumed: the old version must run in between.
+4. `app rollback` on the phone with no signal.
+5. Ask on the farm: how do apps reach these phones today? A chat file, a card, a sharing tool? (This is a guess in ADR-0034.)
+
+## Questions for the maintainer
+
+1. Yes or no to ADR-0033 to ADR-0035 as direction (they stay "proposed" until you say).
+2. Who holds the publisher key, and where is the second copy? This is the biggest risk (G-231).
+3. Is a threshold of two signers needed before the first real farm (G-239)? We think so before more than one farm, not before the pilot.
+4. Do you want the pin to travel in the circle (an admin's `app.pin` entry, G-230)? It removes a manual step on every new phone and moves the trust to the circle's admins.
+
+## Where the code is
+
+| Path | What |
+|------|------|
+| `crates/kibiina-node/src/app/release.rs` | the manifest, the two signatures, the carried file, `pack` |
+| `crates/kibiina-node/src/app/install.rs` | the pin, the rules, stage and switch, rollback, clean |
+| `crates/kibiina-node/src/app/circle.rs` | `app.release` entries, `app_put`, `app_update` |
+| `crates/kibiina-node/src/app/serve.rs` | the loopback server |
+| `crates/kibiina-crypto/src/pq_sign.rs` | the release key's ML-DSA functions, with their own label and context |
+| `crates/kibiina-cli/src/app.rs` | `kibiina app` |
+| `crates/kibiina-node/tests/app_delivery.rs` | 17 tests, real files and sockets |
+| `scripts/lab/app-smoke.sh`, `app-browser-check.mjs` | the story end to end, and the browser check |

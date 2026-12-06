@@ -194,7 +194,7 @@ type Walked = (Vec<(String, PathBuf)>, Vec<(String, String)>);
 
 /// Every regular, non-hidden file under `root`, as `(path, full path)`, and
 /// what was left out. Links are never followed.
-fn walk(root: &Path) -> Result<Walked, Error> {
+pub(crate) fn walk(root: &Path) -> Result<Walked, Error> {
     let mut files = Vec::new();
     let mut skipped = Vec::new();
     let mut stack = vec![(root.to_path_buf(), String::new())];
@@ -230,7 +230,7 @@ fn walk(root: &Path) -> Result<Walked, Error> {
     Ok((files, skipped))
 }
 
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     use std::io::Write;
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -285,7 +285,7 @@ fn safe_to_write(root: &Path, rel: &str) -> Result<(), &'static str> {
 }
 
 impl Profile {
-    fn stash_dir(&self, epoch: Epoch) -> PathBuf {
+    pub(crate) fn stash_dir(&self, epoch: Epoch) -> PathBuf {
         self.dir.join("chunks").join(epoch.0.to_string())
     }
 
@@ -475,7 +475,7 @@ impl Profile {
     /// The pieces of one file, from this device or else from the store. `None`
     /// when some have not arrived. A piece from the store is checked before it
     /// is kept (a wrong one is an error, not a miss).
-    fn keep_pieces(
+    pub(crate) fn keep_pieces(
         &self,
         blob: &BlobRef,
         store: Option<&dyn BlindStore>,

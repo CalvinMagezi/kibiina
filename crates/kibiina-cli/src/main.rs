@@ -1,6 +1,7 @@
 //! The `kibiina` command. A thin layer over `kibiina-node`: it reads the
 //! arguments, calls one function and says the result in plain words.
 
+mod app;
 mod completions;
 mod doctor;
 mod friendly;
@@ -60,6 +61,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "link",
         "point this device at a hub: link <the line the hub printed>",
+        "",
+    ),
+    (
+        "app",
+        "host an app in your circle: app key|pack|put|install|update|status|rollback|serve|clean (docs/APP_DELIVERY.md)",
         "",
     ),
     (
@@ -181,6 +187,7 @@ struct Args {
     hub_opts: hub::HubOpts,
     out: Option<PathBuf>,
     pin: Option<String>,
+    app_opts: Vec<(String, String)>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -199,6 +206,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         hub_opts: hub::HubOpts::default(),
         out: None,
         pin: None,
+        app_opts: Vec::new(),
     };
     let mut i = 0;
     while i < args.len() {
@@ -215,6 +223,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--card" => a.card = Some(value()?.into()),
             "--out" => a.out = Some(value()?.into()),
             "--pin" => a.pin = Some(value()?),
+            "--app" | "--version" | "--key" | "--entry" | "--port" | "--prev" => {
+                a.app_opts.push((flag.to_string(), value()?));
+            }
             "--role" => a.role = value()?,
             "--kinds" => a.kinds = value()?.split(',').map(str::to_string).collect(),
             "--prune" => a.prune = true,
@@ -463,6 +474,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     }
     let home = home_dir(a)?;
     friendly::make_home_private(&home)?;
+    if cmd == "app" && app::needs_no_circle(a) {
+        return app::run_offline(&home, a);
+    }
     if cmd == "hub" && a.every.is_none() {
         // A hub that only serves needs no circle and no device key.
         return hub::serve(&home, &a.hub_opts, None, |_| {});
@@ -886,6 +900,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             }
             println!("Run `kibiina sync` to send and fetch.");
         }
+        "app" => app::run_circle(&mut p, &home, a)?,
         "keep" => {
             let root = need(0, "the folder to keep")?;
             let r = p.keep_folder(Path::new(&root), a.prune).map_err(e)?;

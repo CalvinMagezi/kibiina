@@ -25,29 +25,73 @@ pub const LABEL_SEED: &str = "circle/v0/checkpoint-pq-seed";
 /// The ML-DSA context string, so a signature made here is for nothing else.
 const CONTEXT: &[u8] = b"kibiina/v0/checkpoint";
 
+/// Label for the seed an app release key is made from (ADR-0033).
+pub const LABEL_RELEASE_SEED: &str = "circle/v0/app-pq-seed";
+/// The ML-DSA context string for app releases. A checkpoint signature can never
+/// pass for a release, nor the other way round.
+const CONTEXT_RELEASE: &[u8] = b"kibiina/v0/app-release";
+
 fn seed_from(signing_seed: &[u8; 32]) -> [u8; 32] {
     Sha256Hasher.hash(LABEL_SEED, &[signing_seed])
 }
 
 /// The public key for a device's signing seed.
 pub fn public_from_signing_seed(signing_seed: &[u8; 32]) -> Vec<u8> {
-    ml_dsa_65::generate_key_pair(seed_from(signing_seed))
+    public_with(seed_from(signing_seed))
+}
+
+fn public_with(seed: [u8; 32]) -> Vec<u8> {
+    ml_dsa_65::generate_key_pair(seed)
         .verification_key
         .as_ref()
         .to_vec()
 }
 
-/// Sign `message`. The hedge (32 random bytes) comes from `entropy`.
-pub fn sign(signing_seed: &[u8; 32], message: &[u8], entropy: &dyn Entropy) -> Option<Vec<u8>> {
-    let pair = ml_dsa_65::generate_key_pair(seed_from(signing_seed));
+fn sign_with(
+    seed: [u8; 32],
+    context: &[u8],
+    message: &[u8],
+    entropy: &dyn Entropy,
+) -> Option<Vec<u8>> {
+    let pair = ml_dsa_65::generate_key_pair(seed);
     let mut hedge = [0u8; 32];
     entropy.fill(&mut hedge);
-    let sig = ml_dsa_65::sign(&pair.signing_key, message, CONTEXT, hedge).ok()?;
+    let sig = ml_dsa_65::sign(&pair.signing_key, message, context, hedge).ok()?;
     Some(sig.as_ref().to_vec())
 }
 
-/// Check a signature. `false` on any failure, including a wrong length.
+/// Sign `message`. The hedge (32 random bytes) comes from `entropy`.
+pub fn sign(signing_seed: &[u8; 32], message: &[u8], entropy: &dyn Entropy) -> Option<Vec<u8>> {
+    sign_with(seed_from(signing_seed), CONTEXT, message, entropy)
+}
+
+/// The public key of an app release key (ADR-0033), made from its own seed
+/// under its own label, so it is unrelated to any device key.
+pub fn release_public(release_seed: &[u8; 32]) -> Vec<u8> {
+    public_with(Sha256Hasher.hash(LABEL_RELEASE_SEED, &[release_seed]))
+}
+
+/// Sign `message` with an app release key.
+pub fn release_sign(
+    release_seed: &[u8; 32],
+    message: &[u8],
+    entropy: &dyn Entropy,
+) -> Option<Vec<u8>> {
+    let seed = Sha256Hasher.hash(LABEL_RELEASE_SEED, &[release_seed]);
+    sign_with(seed, CONTEXT_RELEASE, message, entropy)
+}
+
+/// Check a checkpoint signature. `false` on any failure, including a wrong length.
 pub fn verify(public: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    verify_in(CONTEXT, public, message, signature)
+}
+
+/// Check an app release signature (ADR-0033).
+pub fn release_verify(public: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    verify_in(CONTEXT_RELEASE, public, message, signature)
+}
+
+fn verify_in(context: &[u8], public: &[u8], message: &[u8], signature: &[u8]) -> bool {
     let (Ok(vk), Ok(sig)) = (
         <[u8; PUBLIC_LEN]>::try_from(public),
         <[u8; SIGNATURE_LEN]>::try_from(signature),
@@ -57,7 +101,7 @@ pub fn verify(public: &[u8], message: &[u8], signature: &[u8]) -> bool {
     ml_dsa_65::verify(
         &ml_dsa_65::MLDSA65VerificationKey::new(vk),
         message,
-        CONTEXT,
+        context,
         &ml_dsa_65::MLDSA65Signature::new(sig),
     )
     .is_ok()
@@ -102,5 +146,24 @@ mod tests {
         assert!(!verify(&public, b"statement", &sig[1..]));
         // The same seed always gives the same key.
         assert_eq!(public, public_from_signing_seed(&seed));
+    }
+
+    #[test]
+    fn a_release_signature_is_not_a_checkpoint_signature() {
+        let seed = [4u8; 32];
+        let public = release_public(&seed);
+        let sig = release_sign(&seed, b"release", &OsEntropy).unwrap();
+        assert!(release_verify(&public, b"release", &sig));
+        assert!(!release_verify(&public, b"releases", &sig));
+        // Another context never accepts it, and the release key is not the
+        // checkpoint key of the same seed.
+        assert!(!verify(&public, b"release", &sig));
+        assert_ne!(public, public_from_signing_seed(&seed));
+        let cp = sign(&seed, b"release", &OsEntropy).unwrap();
+        assert!(!release_verify(
+            &public_from_signing_seed(&seed),
+            b"release",
+            &cp
+        ));
     }
 }
