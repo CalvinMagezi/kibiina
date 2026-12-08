@@ -17,17 +17,77 @@ function notice(text: string, bad = false): void {
   n.hidden = text === "";
 }
 
-// Where the circle is kept: set once with ?store=<url> (and optionally &token=), then remembered.
+// Where the circle is kept. A link sets it once and the page remembers it:
+//   https://<host>/#store=/store&token=<secret>     (one origin: the app and its store)
+//   https://<app>/#store=https://<store>&token=<secret>
+// It travels in the part of the address after the #, which the browser never sends to a
+// server, and the page wipes it from the address bar as soon as it has read it (G-274).
+// The old ?store=<url> form is still read for tests and the lab, but it carries no token.
+let storeLabel = "";
 function storeFromPage(): BlindStoreClient | undefined {
-  const q = new URLSearchParams(location.search);
   try {
-    if (q.get("store")) localStorage.setItem("kibiina.store", JSON.stringify({ url: q.get("store"), token: q.get("token") ?? undefined }));
-    const saved = JSON.parse(localStorage.getItem("kibiina.store") ?? "null") as { url: string; token?: string } | null;
-    return saved ? new HttpStore(saved.url, saved.token) : undefined;
+    const hash = new URLSearchParams(location.hash.replace(/^#/, ""));
+    const query = new URLSearchParams(location.search);
+    const offered = hash.get("store") ?? query.get("store");
+    const wiped = offered !== null || hash.has("token");
+    let saved = JSON.parse(localStorage.getItem("kibiina.store") ?? "null") as { url: string; token?: string } | null;
+    if (offered) {
+      const next = { url: offered, token: hash.get("token") ?? undefined };
+      const proto = new URL(next.url, location.origin).protocol;
+      if (proto !== "https:" && proto !== "http:") throw new Error("not a web address");
+      const same = saved && new URL(saved.url, location.origin).href === new URL(next.url, location.origin).href && saved.token === next.token;
+      // A link may set the shared place, but may not quietly move a device that already has one:
+      // a swapped link would send its records, sealed, to someone else's store.
+      if (!saved || same || confirm(`This link wants to move this device's shared place to ${new URL(next.url, location.origin).host}. Do that?`)) {
+        localStorage.setItem("kibiina.store", JSON.stringify(next));
+        saved = next;
+      }
+    }
+    if (wiped) history.replaceState(null, "", location.pathname);
+    if (!saved) return undefined;
+    const base = new URL(saved.url, location.origin);
+    storeLabel = base.host;
+    return new HttpStore(base.href, saved.token);
   } catch {
     return undefined;
   }
 }
+
+/** Put text on the clipboard. The Clipboard API needs a secure context, so fall back to the old way. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const box = document.createElement("textarea");
+    box.value = text;
+    box.style.cssText = "position:fixed;opacity:0";
+    document.body.append(box);
+    box.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    box.remove();
+    return ok;
+  }
+}
+
+/** Copy and Send buttons for a long code. A code is about 2,400 characters (G-072): nobody should have to select it by hand on a phone. */
+function codeButtons(id: string): string {
+  const share = typeof navigator.share === "function" ? `<button type="button" class="quiet" data-share="${id}">Send in a message</button>` : "";
+  return `<div class="row"><button type="button" class="quiet" data-copy="${id}">Copy</button>${share}</div>`;
+}
+
+app.addEventListener("click", (ev) => {
+  const b = (ev.target as HTMLElement).closest("button[data-copy], button[data-share]") as HTMLButtonElement | null;
+  if (!b) return;
+  const text = $(b.dataset.copy ?? b.dataset.share ?? "").textContent ?? "";
+  if (b.dataset.copy) void copyText(text).then((ok) => notice(ok ? "Copied. Paste it into a message." : "Could not copy. Touch and hold the code to select it.", !ok));
+  else void navigator.share({ text }).catch(() => undefined);
+});
 
 let k: Kibiina;
 let showWords: string[] | null = null;
@@ -64,6 +124,8 @@ async function main(): Promise<void> {
   warnIfInsecure();
   void keepStorage();
   registerWorker();
+  // A new link pasted into a page that is already open only changes the part after the #, which does not reload it.
+  addEventListener("hashchange", () => location.reload());
   addEventListener("online", paintNet);
   addEventListener("offline", paintNet);
   paintNet();
@@ -103,7 +165,12 @@ function render(): void {
 
 function paintStart(): void {
   $("health").hidden = true;
+  const named = localStorage.getItem("kibiina.label") ?? "";
   app.innerHTML = `
+    <section class="card"><h2>Name this device</h2>
+      <p>The other people of the circle see this name beside your records and in the list of devices. Do it first: the code below carries it.</p>
+      <label for="devname">Name</label><input id="devname" value="${esc(named)}" maxlength="30" placeholder="for example: Mary's phone">
+      <button id="setname" type="button" class="quiet">Save the name</button></section>
     <section class="card"><h2>Start a circle</h2>
       <p>Do this once, on the device of the person who looks after the records.</p>
       <label for="tag">What is it for?</label><input id="tag" value="farm" maxlength="40">
@@ -111,12 +178,23 @@ function paintStart(): void {
     <section class="card"><h2>Join a circle</h2>
       <p>1. Give this code to the person who looks after the circle.</p>
       <div class="code" id="req">${esc(k.requestCode())}</div>
+      ${codeButtons("req")}
       <p>2. Paste what they send back.</p>
       <textarea id="inv" placeholder="kib1-inv-..." aria-label="The invite you were sent"></textarea>
       <button id="join" type="button">Join</button>
       <details><summary>I need to get it back after losing a device</summary>
         <label for="words">The eight words from the card</label><input id="words" autocomplete="off" autocapitalize="off" spellcheck="false">
         <button id="restore" type="button">Get my records back</button></details></section>`;
+  $("setname").onclick = () => {
+    const name = ($("devname") as HTMLInputElement).value.trim();
+    if (!name) {
+      notice("Type a name first.", true);
+      return;
+    }
+    // The name is part of the join code, which the engine made when the page opened: open it again.
+    localStorage.setItem("kibiina.label", name);
+    location.reload();
+  };
   $("create").onclick = () => run(async () => {
     const { words } = await k.createCircle(($("tag") as HTMLInputElement).value.trim() || "farm");
     showWords = words;
@@ -180,12 +258,17 @@ function mountLedger(): void {
     <section><h2>Records <span class="pill" id="count">0</span></h2>
       <button id="sync" type="button" class="quiet">Sync now</button>
       <table><thead><tr><th>When</th><th>Who</th><th>Kind</th><th>Record</th></tr></thead><tbody id="rows"></tbody></table></section>
+    <details><summary>Carry the records in a file</summary>
+      <p>For a place with no signal, or no shared place at all. Save the records to a file, send the file in a chat, and open it on the other device. It holds the same sealed records as everywhere else, so keep it among the people of the circle.</p>
+      <button id="savefile" type="button" class="quiet">Save the records to a file</button>
+      <label for="openfile">Open a file from another device</label><input id="openfile" type="file">
+      <button id="loadfile" type="button" class="quiet">Add the records from the file</button></details>
     <details><summary>People and safety</summary>
       <div id="people"></div>
       <h2>Let someone in</h2>
       <label for="rq">Their code</label><textarea id="rq" placeholder="kib1-req-..."></textarea>
       <label for="role">What they may do</label><select id="role"><option value="writer">Add and read records</option><option value="contributor">Add old records only</option><option value="reader">Read only</option></select>
-      <button id="invite" type="button">Make an invite</button><div class="code" id="invout" hidden></div>
+      <button id="invite" type="button">Make an invite</button><div class="code" id="invout" hidden></div><div id="invbtns" hidden>${codeButtons("invout")}</div>
       <h2>The recovery card was lost</h2>
       <p>If every device still works, make new words. The old card stops working and the key changes.</p>
       <label class="check"><input type="checkbox" id="newwords-ok"> I will write the new words down and destroy the old card</label>
@@ -227,7 +310,37 @@ function mountLedger(): void {
     const out = $("invout");
     out.hidden = false;
     out.textContent = code;
+    $("invbtns").hidden = false;
     if (k["opts"].store) await k.sync();
+  });
+  $("savefile").onclick = () => run(async () => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const file = new File([k.exportBundle() as unknown as BlobPart], `kibiina-records-${stamp}.circle`, { type: "application/octet-stream" });
+    if (navigator.canShare?.({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file] });
+        notice("Sent.");
+        return;
+      } catch {
+        // The person closed the sheet: fall through and save it instead.
+      }
+    }
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(file);
+    link.download = file.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+    notice(`Saved ${file.name}. Send it to the other device.`);
+  });
+  $("loadfile").onclick = () => run(async () => {
+    const file = ($("openfile") as HTMLInputElement).files?.[0];
+    if (!file) {
+      notice("Choose the file first.", true);
+      return;
+    }
+    const r = await k.importBundle(new Uint8Array(await file.arrayBuffer()));
+    ($("openfile") as HTMLInputElement).value = "";
+    notice(`Read the file: ${r.stored} new, ${r.duplicates} already here${r.rejected ? `, ${r.rejected} refused` : ""}.`, r.rejected > 0);
   });
   $("newwords").onclick = () => run(async () => {
     if (!($("newwords-ok") as HTMLInputElement).checked) {
@@ -299,6 +412,7 @@ function updateLedger(): void {
     .join("");
   void markUnsent();
   $("people").innerHTML = `<p>${h.freshCopies} recent copies in ${h.places} places. ${esc(h.reasons.join(". "))}</p>
+    <p>Shared place: ${storeLabel ? esc(storeLabel) : "none. Records move by file."}</p>
     <table>${members.map((m) => `<tr><td>${esc(m.label)}${m.device === k.deviceId ? " (this device)" : ""}</td><td>${esc(m.role)}</td><td><code>${m.device.slice(0, 8)}</code></td></tr>`).join("")}</table>`;
   const gone = $("gone") as HTMLSelectElement;
   const keep = gone.value;

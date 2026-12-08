@@ -1,7 +1,7 @@
 // The offline shell. The first time it runs it keeps every file listed in
 // release.json, so the app opens with no signal from then on (S44). A new
 // version waits until the person taps "update" and the signature has checked
-// out (see app.ts). Store traffic is never cached: it goes to another origin.
+// out (see app.ts). Store traffic is never cached: it goes to another origin, or to /store/ on this one.
 const VERSION = "__VERSION__";
 const CACHE = `kibiina-ledger-${VERSION}`;
 
@@ -33,6 +33,8 @@ self.addEventListener("fetch", (event) => {
   const req = event.request;
   const url = new URL(req.url);
   if (req.method !== "GET" || url.origin !== self.location.origin) return;
+  // The shared place may live on this origin (/store/): never cache it, never answer it from the cache.
+  if (url.pathname.startsWith(new URL("store/", self.registration.scope).pathname)) return;
   // The app asks for the newest release files this way, past the cache.
   if (url.searchParams.has("fresh")) return;
   event.respondWith(

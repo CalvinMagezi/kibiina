@@ -9,4 +9,4 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 [ "${KIBIINA_SKIP_BUILD:-}" = "1" ] || ./scripts/build-web.sh
-node --test --test-concurrency=1 --test-timeout=300000 examples/ledger-pwa/test/browser.test.mjs examples/ledger-pwa/test/photos.test.mjs
+node --test --test-concurrency=1 --test-timeout=300000 examples/ledger-pwa/test/browser.test.mjs examples/ledger-pwa/test/photos.test.mjs examples/ledger-pwa/test/linkonly.test.mjs

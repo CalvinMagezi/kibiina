@@ -47,6 +47,7 @@ Owner: **C** is the maintainer. **B** is the build session.
 | Q36 | Who pays for phones and data in the pilot | C | existing phones, and one data bundle per phone per quarter from the maintainers until week 8 | PILOT-UGANDA gate B |
 | Q37 | May a pilot record hold anything that names a person (G-215) | C | supplier numbers only. Names stay on paper with the leader | PILOT-UGANDA gate B |
 | Q38 | What does a farmer receive to check a total (G-211) | C and B | a paper slip at the gate and a weekly sheet. No SMS gateway | PILOT-UGANDA gate B |
+| Q39 | Where the lab run's browser app and its shared place live: the keeper laptop behind a Tailscale Funnel name, a Cloudflare quick tunnel, or a rented host with a bucket (G-275, G-276). Hosting is the maintainer's to deploy (CLAUDE.md rule 10) | C | Tailscale Funnel on the keeper laptop for the lab. A quick tunnel only for a first throwaway run. Nothing real until a stable own origin and the signed-bundle check exist | LAB-RUN-2 |
 
 ## How to answer one
 

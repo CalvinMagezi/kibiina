@@ -227,6 +227,10 @@ A laptop's Wi-Fi number, like `http://192.168.1.5:8080`, does not count (G-120).
 
 So the easiest honest test needs the phone to see `localhost`. Two ways.
 
+> **No cable needed any more for the browser road.** `LAB-RUN-2.md` gives the
+> phone an https link to the laptop through a tunnel (G-273), with no `adb` and
+> no Termux. Use `adb reverse` below only when there is no tunnel to use.
+
 ### 2.1 With a cable: `adb reverse` (recommended)
 
 `adb reverse` makes `localhost:PORT` on the phone reach `localhost:PORT` on the
