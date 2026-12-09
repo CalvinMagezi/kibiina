@@ -33,6 +33,18 @@ pieces and cheap listings (`docs/HUB.md`, ADR-0021). It is the store of choice
 for the native road. A browser page cannot use it yet (G-083), so the Node
 reference store below stays the browser's stand-in.
 
+### The app and its store on one origin (G-273)
+
+For a lab run, or any small group whose keeper has a laptop, one process can
+serve both: `node tools/blind-server.mjs --dir <folder> --site <built app>` puts the
+app at `/` and the store at `/store/`. A tunnel to that one port gives a phone an
+https link and nothing else to set up. A token is required, any page but the app's
+own is refused even with the token, and the link carries the token after the `#`
+so it never reaches a log (G-274). `scripts/lab/web-host.sh` does all of it and
+prints the links; the run is in `LAB-RUN-2.md`. The tunnel is a lab road: a random
+tunnel address moves every run (G-275) and its provider can serve different code
+(G-276). The farm's host is still a decision for the maintainer (Q39).
+
 ### Running the reference store safely (G-060)
 
 `tools/blind-server.mjs` is a stand-in, but people will leave it running on a

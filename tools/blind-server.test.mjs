@@ -2,7 +2,7 @@
 // Each test starts the server on a free port with its own folder.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -183,5 +183,87 @@ describe("errors say little", () => {
     const r = await fetch(`${base}/%00`);
     const text = await r.text();
     assert.ok(!text.includes("/tmp") && !text.includes("at "), text);
+  });
+});
+
+describe("one origin for the app and its store (--site, G-273)", () => {
+  const token = "a-long-test-token-0123456789";
+  const siteDir = () => {
+    const d = mkdtempSync(join(tmpdir(), "kibiina-blind-site-"));
+    folders.push(d);
+    writeFileSync(join(d, "index.html"), "<p>app</p>");
+    writeFileSync(join(d, "app.js"), "export {}");
+    writeFileSync(join(d, ".secret"), "no");
+    mkdirSync(join(d, "kibiina"));
+    writeFileSync(join(d, "kibiina", "x.wasm"), "\0asm");
+    return d;
+  };
+  const begin = async () => {
+    const s = await start(["--site", siteDir()], { KIBIINA_STORE_TOKEN: token });
+    return { ...s, origin: s.base.replace(/\/store$/, "") };
+  };
+  const auth = { authorization: `Bearer ${token}` };
+
+  it("refuses to start without a token, because a tunnel makes it public", async () => {
+    await assert.rejects(start(["--site", siteDir()]), /--site needs a token/);
+  });
+
+  it("serves the app without a token, with the right types and safe headers", async () => {
+    const { origin } = await begin();
+    const page = await fetch(`${origin}/`);
+    assert.equal(page.status, 200);
+    assert.equal(await page.text(), "<p>app</p>");
+    assert.match(page.headers.get("content-type"), /text\/html/);
+    assert.equal(page.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(page.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(page.headers.get("cache-control"), "no-cache");
+    assert.equal((await fetch(`${origin}/kibiina/x.wasm`)).headers.get("content-type"), "application/wasm");
+    assert.equal((await fetch(`${origin}/nope.js`)).status, 404);
+  });
+
+  it("never serves dotfiles, a path outside the folder, or a write", async () => {
+    const { origin } = await begin();
+    assert.equal((await fetch(`${origin}/.secret`)).status, 404);
+    assert.equal((await fetch(`${origin}/%2e%2e/%2e%2e/etc/passwd`)).status, 404);
+    assert.equal((await fetch(`${origin}/..%2f..%2fetc%2fpasswd`)).status, 404);
+    assert.equal((await fetch(`${origin}/app.js`, { method: "PUT", body: "x", headers: auth })).status, 405);
+  });
+
+  it("keeps the store under /store/ and still demands the token there", async () => {
+    const { origin } = await begin();
+    assert.equal((await fetch(`${origin}/store/a/b.seg`)).status, 401);
+    assert.equal((await fetch(`${origin}/store/?list=`)).status, 401);
+    assert.equal((await fetch(`${origin}/store/a/b.seg`, { method: "PUT", body: "one", headers: { "if-none-match": "*", ...auth } })).status, 201);
+    assert.equal((await fetch(`${origin}/store/a/b.seg`, { method: "PUT", body: "two", headers: { "if-none-match": "*", ...auth } })).status, 412);
+    assert.equal(await (await fetch(`${origin}/store/a/b.seg`, { headers: auth })).text(), "one");
+    assert.deepEqual(await (await fetch(`${origin}/store/?list=a/`, { headers: auth })).json(), ["a/b.seg"]);
+    // The store is not also at the root: that is the app's.
+    assert.equal((await fetch(`${origin}/a/b.seg`, { headers: auth })).status, 404);
+  });
+
+  it("answers its own page but no other origin, even with the right token", async () => {
+    const { origin } = await begin();
+    const host = new URL(origin).host;
+    const same = await fetch(`${origin}/store/?list=`, { headers: { ...auth, origin: `https://${host}` } });
+    assert.equal(same.status, 200);
+    assert.equal(same.headers.get("access-control-allow-origin"), `https://${host}`);
+    const other = await fetch(`${origin}/store/?list=`, { headers: { ...auth, origin: "https://elsewhere.example" } });
+    assert.equal(other.status, 403);
+    const pre = await fetch(`${origin}/store/x`, { method: "OPTIONS", headers: { origin: "https://elsewhere.example", "access-control-request-method": "PUT" } });
+    assert.equal(pre.headers.get("access-control-allow-origin"), null);
+  });
+
+  it("accepts the Host a tunnel gives it", async () => {
+    const { origin } = await begin();
+    const { port } = new URL(origin);
+    const status = await new Promise((resolve, reject) => {
+      const r = request({ host: "127.0.0.1", port, path: "/store/?list=", headers: { host: "random-words.tunnel.example", ...auth } }, (res) => {
+        res.resume();
+        resolve(res.statusCode);
+      });
+      r.on("error", reject);
+      r.end();
+    });
+    assert.equal(status, 200);
   });
 });

@@ -258,6 +258,11 @@ What Calvin does (and what must be decided first, because hand deploys are his
      tunnel with a token (`HOSTING.md`). It needs the Mac awake and internet.
      Same exit test.
 
+The kit for this step is built and written up in `LAB-RUN-2.md`: one laptop
+command (`scripts/lab/web-host.sh`), a tunnel, the copy and send buttons, the
+file screen (G-264) and a filmable script. It closes G-273 and G-274 in code.
+Nothing in it has run on the A32 yet (G-278).
+
 Exit test: a record written on the A32 with the radio off reaches the Mac; the
 Mac is closed; the A32 still opens and shows the record; the Mac restores from
 the eight words in a fresh browser profile and the state hashes are equal
