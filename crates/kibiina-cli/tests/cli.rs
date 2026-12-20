@@ -683,3 +683,54 @@ fn a_label_given_later_still_names_a_device_that_has_not_joined() {
     let (_, out, _) = kibiina(&["invite", &request, "--home", &a]);
     assert!(out.contains("Letting in \"farm iPad\""), "{out}");
 }
+
+/// `tidy` gives back the space of sealed copies a shared place already holds,
+/// and leaves the files in their folders alone.
+#[test]
+fn tidy_frees_only_what_the_shared_place_holds() {
+    let base = std::env::temp_dir().join(format!("kibiina-cli-tidy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("src")).unwrap();
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home, folder, src) = (p("a"), p("shared"), p("src"));
+    std::fs::write(base.join("src/data.bin"), vec![7u8; 100_000]).unwrap();
+
+    // No shared place yet: nothing to check against, and it says so.
+    let (code, _, err) = kibiina(&["init", "farm", "--home", &home]);
+    assert_eq!(code, Some(0), "{err}");
+    let (code, _, err) = kibiina(&["tidy", "--home", &home]);
+    assert_ne!(code, Some(0));
+    assert!(err.contains("no shared folder"), "{err}");
+    assert_eq!(
+        kibiina(&["sync", "--home", &home, "--folder", &folder]).0,
+        Some(0)
+    );
+
+    assert_eq!(kibiina(&["keep", &src, "--home", &home]).0, Some(0));
+    // Not sent: they stay, and the command says to sync.
+    let (code, out, err) = kibiina(&["tidy", "--days", "0", "--home", &home]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.contains("Freed 0 sealed pieces") && out.contains("Run `kibiina sync`"),
+        "{out}"
+    );
+    assert_eq!(kibiina(&["sync", "--home", &home]).0, Some(0));
+    // Sent, but newer than the default day: they stay.
+    let (_, out, _) = kibiina(&["tidy", "--home", &home]);
+    assert!(
+        out.contains("Freed 0") && out.contains("newer than 1 day"),
+        "{out}"
+    );
+    let (code, out, err) = kibiina(&["tidy", "--days", "0", "--home", &home]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(!out.contains("Freed 0 "), "{out}");
+    assert!(
+        out.contains("files in their folders are untouched"),
+        "{out}"
+    );
+    assert!(base.join("src/data.bin").exists());
+    assert_eq!(
+        kibiina(&["tidy", "--days", "x", "--home", &home]).0,
+        Some(64)
+    );
+}

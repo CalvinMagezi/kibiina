@@ -78,6 +78,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "write the circle's files into a folder: fetch <folder>",
         "",
     ),
+    (
+        "tidy",
+        "give back the space of sealed copies the shared place already holds: tidy [--days N]",
+        "",
+    ),
     ("add", "write a record: add <kind> <text>", ""),
     ("list", "show the records that count", ""),
     ("members", "show who is in the circle", ""),
@@ -182,6 +187,7 @@ struct Args {
     role: String,
     kinds: Vec<String>,
     prune: bool,
+    days: Option<u64>,
     every: Option<u64>,
     hub: Option<String>,
     hub_opts: hub::HubOpts,
@@ -201,6 +207,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         role: "writer".into(),
         kinds: Vec::new(),
         prune: false,
+        days: None,
         every: None,
         hub: None,
         hub_opts: hub::HubOpts::default(),
@@ -229,6 +236,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--role" => a.role = value()?,
             "--kinds" => a.kinds = value()?.split(',').map(str::to_string).collect(),
             "--prune" => a.prune = true,
+            "--days" => {
+                a.days =
+                    Some(value()?.parse().map_err(|_| {
+                        "--days needs a number of days (0 means any age)".to_string()
+                    })?);
+            }
             "--hub" => a.hub = Some(value()?),
             "--lan" => a.hub_opts.lan = true,
             "--listen" => a.hub_opts.listen = Some(value()?),
@@ -912,6 +925,36 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 println!("  left out: {path} ({why})");
             }
             println!("Run `kibiina sync` to send them.");
+        }
+        "tidy" => {
+            let roads = hub::roads(&p, &home)?;
+            if roads.is_empty() {
+                return Err("no shared place to check against: link a hub or set a folder".into());
+            }
+            let days = a.days.unwrap_or(1);
+            let stores: Vec<&dyn kibiina_sync::BlindStore> =
+                roads.iter().map(|r| r.store.as_ref()).collect();
+            let r = p
+                .keep_free_sent(&stores, std::time::Duration::from_secs(days * 86_400))
+                .map_err(e)?;
+            println!(
+                "Freed {} sealed pieces ({}).",
+                r.freed,
+                hub::human_bytes(r.bytes)
+            );
+            if r.unsent > 0 {
+                println!(
+                    "{} pieces stay: a shared place does not hold them yet. Run `kibiina sync`.",
+                    r.unsent
+                );
+            }
+            if r.too_new > 0 {
+                println!(
+                    "{} pieces stay: they are newer than {days} day(s).",
+                    r.too_new
+                );
+            }
+            println!("Your files in their folders are untouched.");
         }
         "fetch" => {
             let root = need(0, "the folder to write into")?;

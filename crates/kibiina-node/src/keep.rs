@@ -96,6 +96,18 @@ pub struct KeepReport {
     pub skipped: Vec<(String, String)>,
 }
 
+/// What `keep_free_sent` did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct FreeReport {
+    /// Sealed pieces removed from this device, and the bytes they held.
+    pub freed: usize,
+    pub bytes: u64,
+    /// Pieces left because a shared place does not hold them yet.
+    pub unsent: usize,
+    /// Pieces left because they are newer than the age asked for.
+    pub too_new: usize,
+}
+
 /// What `fetch` did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FetchReport {
@@ -488,6 +500,76 @@ impl Profile {
             }
         }
         Ok(sent)
+    }
+
+    /// Give back the space the sealed copies of kept files take on this device
+    /// (G-280). Keeping a file seals a copy of it here so the entry is never ahead
+    /// of its pieces, and fetching from a store caches the pieces it reads. Once
+    /// every store this device uses holds a piece, and the piece is `min_age` old,
+    /// the copy here is only a second copy and goes. A piece any store lacks is
+    /// never removed, so this cannot make the circle's only copy of a file
+    /// disappear. If a store is later lost, the device still has the file in
+    /// its folder, and keeping it again makes the pieces afresh.
+    pub fn keep_free_sent(
+        &self,
+        stores: &[&dyn BlindStore],
+        min_age: std::time::Duration,
+    ) -> Result<FreeReport, Error> {
+        let mut r = FreeReport::default();
+        if stores.is_empty() {
+            return Ok(r); // nothing to be sure of
+        }
+        let root = self.dir.join("chunks");
+        let Ok(epochs) = fs::read_dir(&root) else {
+            return Ok(r);
+        };
+        for e in epochs {
+            let e = e.map_err(io)?;
+            let Some(n) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
+                continue;
+            };
+            let dir = self.blob_dir(Epoch(n))?;
+            let mut held: Vec<BTreeSet<String>> = Vec::new();
+            for s in stores {
+                held.push(
+                    s.list(&dir)
+                        .map_err(|x| Error::Storage(x.to_string()))?
+                        .into_iter()
+                        .collect(),
+                );
+            }
+            for f in fs::read_dir(e.path()).map_err(io)? {
+                let f = f.map_err(io)?;
+                let name = f.file_name().to_string_lossy().into_owned();
+                if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    continue; // a half written file or something else: not ours
+                }
+                let full = format!("{dir}{name}");
+                if !held.iter().all(|h| h.contains(&full)) {
+                    r.unsent += 1;
+                    continue;
+                }
+                let meta = f.metadata().map_err(io)?;
+                let age = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .unwrap_or_default();
+                if age < min_age {
+                    r.too_new += 1;
+                    continue;
+                }
+                match fs::remove_file(f.path()) {
+                    Ok(()) => {
+                        r.freed += 1;
+                        r.bytes += meta.len();
+                    }
+                    Err(x) if x.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(x) => return Err(io(x)),
+                }
+            }
+        }
+        Ok(r)
     }
 
     /// How many pieces of kept files are on this device and not in the store,

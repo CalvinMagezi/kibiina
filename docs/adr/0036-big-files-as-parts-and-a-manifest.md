@@ -56,9 +56,10 @@ written restore.
   every night usually is not, and costs the whole file each time (note this to
   any app that wants to save bytes).
 - The sealed copy of a kept file is held on the device as well as the file
-  itself, and nothing removes it once sent (G-280). For small files that was
-  cheap. For backups it is not. That is the next thing to fix, before an app
-  relies on this for more than a trial.
+  itself (G-280). For small files that was cheap. For backups it is not, so
+  `kibiina tidy` gives the space back once every shared place holds the piece.
+  It is a command, not a side effect of sync, so a person or a nightly job
+  decides when; an app that keeps backups should run it after each sync.
 - A member who may write can claim a file as big as 16 GiB. Memory is bounded,
   disk is not (G-281).
 - `docs/FUZZING.md` gains the target `keep_big`, which reads hostile entries and
@@ -69,5 +70,5 @@ written restore.
 If a real backup is over 16 GiB, raise the cap and re-check the manifest's size
 (about 70 bytes of text per 64 KiB piece). If a backup tool needs byte ranges
 inside a big file, add them as a separate kind, not as a change to this one. If
-the sealed copy on the device is not freed (G-280), apps with nightly backups
-should not use this road yet.
+backups pile up in the shared place faster than anyone can pay for (nothing
+retires an old version yet), that is the next design.
