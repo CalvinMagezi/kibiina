@@ -21,6 +21,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 echo "== tests"
 cargo test --workspace
 
+echo "== hub soak scripts (a hub killed once, about a minute)"
+sh scripts/lab/hub-soak-test.sh target/debug/kibiina
+
 echo "== doc tests"
 cargo test --workspace --doc
 

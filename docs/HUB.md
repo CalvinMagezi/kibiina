@@ -54,6 +54,8 @@ the circle one more full copy for `kibiina status` to count, and the hub then
 sets its own list of devices from its own copy of the circle, so removing a
 device cuts it off at the next round and no list has to travel.
 
+The two week run that settles whether a hub stays up on real devices is in `docs/HUB-SOAK.md`.
+
 A device can have a hub and a shared folder at once. `kibiina sync` uses both,
 which is two copies instead of one. If one cannot be reached it says so and
 carries on with the other.

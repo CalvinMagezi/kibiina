@@ -23,6 +23,7 @@ grows? If an item does neither this quarter, it waits.
 - [ ] **Lab 0** (`docs/LAB.md`). Argon2 cost on the oldest phone (G-036), replay time on a cheap phone (G-027, G-037), uptime of the home laptop (Q19).
 - [ ] **S53, the cold start.** Someone who was not at setup restores from the paper card. Also watch for G-049 (a restore waiting on a dead turn) and G-033 (typing eight words once a month).
 - [ ] **S49 to S52 with real people**, the lost-device and lost-words drills, run by someone who did not build them.
+- [ ] **The 14 day hub soak** (G-081, G-124): the scripts and the guide are ready (`docs/HUB-SOAK.md`, `scripts/lab/hub-soak.sh`, tested on one machine). It needs two real devices on one network and two weeks. Start it right after Lab run 1.
 - [ ] **The dogfood week** on devices we already own. Start with `sh scripts/lab/dogfood-smoke.sh` on each device. `kibiina keep`, `fetch`, `sync --every` and now `kibiina hub` exist for it (BRIEF-04, G-057, G-058, `docs/HUB.md`).
 - [ ] **Set the `PERSONAL_DENYLIST` Actions secret** (one pattern per line). CI fails until it is set.
 - [ ] **Add `PERSONAL_DENYLIST` to the cloud session environment**, if you accept the names living there, so cloud hooks catch names before a push.

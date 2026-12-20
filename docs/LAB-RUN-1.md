@@ -275,6 +275,17 @@ Expected output, in short:
 - Each `lab-pair.sh` step prints `ok:` and its time. `FAIL:` ends the step and says why.
 - `lab-pair.sh check` prints `fingerprint` and the same words on all three.
 
+## A fourth device: a second Android phone that stays home
+
+A home may have a second phone that stays on a charger and could serve as a
+standby hub. It runs the same steps as the A32 below (`docs/ANDROID.md`, Termux
+from F-Droid, `uname -m`, `termux-wake-lock`): install, `lab-run.sh`, and as a
+member in step 5. Say in the results file which phone it is and that it was
+plugged in, because its battery and heat are the question for an always-on
+phone. Its results are the second line of G-081 and G-124. The two week test of
+which device is a good keeper is `docs/HUB-SOAK.md`: start it once step 5b has
+passed.
+
 ## The Galaxy A32
 
 `docs/ANDROID.md` is the guide: Termux, which route, 32-bit or 64-bit, and the
@@ -316,4 +327,5 @@ files show the change.
 
 Not covered here, and still waiting on a person: S53, the cold-start run by
 someone who was not at setup (`docs/LAB.md`), the iPad and Safari, the 14 day
-heartbeat (L0-4, L0-5), and the always-on hub on a real network for days (G-081).
+heartbeat (L0-4, L0-5), and the always-on hub on a real network for days (G-081,
+scripts and guide ready in `docs/HUB-SOAK.md`).
