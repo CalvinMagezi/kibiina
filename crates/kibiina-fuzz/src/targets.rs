@@ -28,6 +28,7 @@ use kibiina_node::checkpoint::{Checkpoint, verify};
 use kibiina_node::code::{Invite, JoinRequest, base32_decode, base32_encode};
 use kibiina_node::fuzzing as private;
 use kibiina_node::keep::{KIND_FILE, KIND_GONE, check_path};
+use kibiina_node::keep_big::{MAX_BIG_BYTES, PART_BYTES};
 use kibiina_sync::{SegmentName, decode_segment, parse_segment, validate_name};
 use kibiina_testkit::{Dev, TestEntropy, epoch_key, fixture};
 
@@ -55,6 +56,7 @@ pub const TARGETS: &[Target] = &[
     ("blob", blob),
     ("blob_round_trip", blob_round_trip),
     ("keep_record", keep_record),
+    ("keep_big", keep_big),
     ("keep_path", keep_path),
     ("store_name", store_name),
     ("base32", base32),
@@ -409,6 +411,37 @@ pub fn keep_record(data: &[u8]) {
             }
             (_, None) => panic!("a file record has a file"),
         }
+    }
+}
+
+/// The records of a file bigger than one blob (ADR-0036). The first bit picks
+/// the entry in the log or the manifest it points at; for a manifest the next
+/// four bytes say how big the file is.
+pub fn keep_big(data: &[u8]) {
+    let Some((&k, rest)) = data.split_first() else {
+        return;
+    };
+    if k & 1 == 0 {
+        if let Ok((path, big)) = private::keep_big_decode(rest) {
+            assert!(check_path(&path).is_ok());
+            assert!(big.total > PART_BYTES as u64 && big.total <= MAX_BIG_BYTES);
+            assert!(big.manifest.size >= 1 && big.manifest.size <= MAX_BLOB_BYTES as u64);
+            assert!(!big.manifest.chunks.is_empty());
+        }
+        return;
+    }
+    if rest.len() < 4 {
+        return;
+    }
+    let span = MAX_BIG_BYTES - PART_BYTES as u64;
+    let total =
+        PART_BYTES as u64 + 1 + u64::from(u32::from_be_bytes(rest[..4].try_into().unwrap())) % span;
+    if let Ok(parts) = private::keep_big_manifest(&rest[4..], total) {
+        assert_eq!(parts.iter().map(|p| p.size).sum::<u64>(), total);
+        assert!(parts.len() as u64 == total.div_ceil(PART_BYTES as u64));
+        let (last, full) = parts.split_last().unwrap();
+        assert!(full.iter().all(|p| p.size == PART_BYTES as u64));
+        assert!(last.size >= 1 && last.size <= PART_BYTES as u64);
     }
 }
 

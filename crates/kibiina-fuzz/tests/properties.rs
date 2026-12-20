@@ -216,6 +216,7 @@ per_target! {
     blob_reader => "blob",
     blob_sealing => "blob_round_trip",
     keep_records => "keep_record",
+    keep_big_records => "keep_big",
     keep_paths => "keep_path",
     store_names => "store_name",
     base32_text => "base32",

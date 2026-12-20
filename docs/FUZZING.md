@@ -29,6 +29,7 @@ leave its folder, or two replicas of the same entries that disagree.
 | `pointer` | the recovery pointer, sealed under both suites, and raw bytes |
 | `blob`, `blob_round_trip` | a picture reference with hostile claims, and seal then open |
 | `keep_record`, `keep_path` | the record a kept file leaves in the log, and the paths a folder may be written to |
+| `keep_big` | the record of a file bigger than one blob, and the manifest of its parts (ADR-0036) |
 | `store_name` | names a blind store accepts |
 | `base32`, `words` | the code alphabet and the eight recovery words |
 | `hub_url`, `hub_head` | a pasted hub address, and the head and body a hub reads first from a stranger (PR 20) |

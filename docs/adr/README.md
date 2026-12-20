@@ -35,5 +35,6 @@ says it supersedes the old one.
 | 0033 | A release is a signed object, and a pinned publisher decides who may publish | accepted, direction only |
 | 0034 | Delivery by any road, an installer that switches in one step, and the app runs from the device's own storage | accepted, direction only |
 | 0035 | What app delivery is for, what it will not do, and when we stop | accepted, direction only |
+| 0036 | A file bigger than one blob is kept as parts and a manifest | accepted |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

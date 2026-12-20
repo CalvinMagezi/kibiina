@@ -368,6 +368,25 @@ pub fn samples() -> Vec<Sample> {
         "empty-file",
         format!("\0keep/1\npath a\nsize 0\nepoch 0\ncontent {hex}\n").into_bytes(),
     ));
+    // A big file: its entry, and a two-part manifest for a file of 32 MiB and 5 bytes.
+    out.push(s(
+        "keep_big",
+        "entry",
+        format!(
+            "\0keep/1\npath backup/vault.enc\ntotal 33554437\nsize 100\nepoch 0\ncontent {hex}\nidentity {hex}\nchunk {hex}\n"
+        )
+        .into_bytes(),
+    ));
+    let mut manifest = vec![1u8];
+    manifest.extend(5u32.to_be_bytes()); // total = 32 MiB + 1 + 5 = 32 MiB and 6 bytes
+    manifest.extend(
+        format!(
+            "keepbig/1\npart 33554432 0 {hex}\n{}part 6 0 {hex}\nchunk {hex}\n",
+            format!("chunk {hex}\n").repeat(512)
+        )
+        .into_bytes(),
+    );
+    out.push(s("keep_big", "manifest", manifest));
     for (n, p) in [
         "fields/north.txt",
         "a/b/c d.txt",
