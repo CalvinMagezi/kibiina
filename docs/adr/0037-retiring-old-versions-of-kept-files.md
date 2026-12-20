@@ -1,0 +1,71 @@
+# ADR-0037: Retiring old versions of kept files from a store you own
+
+Status: proposed 2026-12-20. Needs the maintainer's yes before any code. Follows ADR-0036 and G-280.
+
+## Context
+
+A nightly backup kept in a circle (ADR-0036) leaves a new set of parts in every
+store each night. A compressed or encrypted archive made fresh each night shares
+almost no parts with yesterday's, so a 2 GiB backup adds about 2 GiB a night.
+Nothing is ever deleted from a store (spec 07), so a year is three-quarters of
+a terabyte on the home laptop and on the rented server. That is the next thing
+that stops a backup circle from being usable, and it costs real money on a
+rented disk.
+
+The log keeps every entry forever, and an entry about an old version still
+names its pieces. Retiring a version must not make the log lie: a device must be
+told plainly that an old version's pieces are gone, not "waiting for the
+network" for ever.
+
+## Options
+
+1. **A delete verb in the protocol.** A signed "retire" entry plus a delete on the
+   blind store. It touches the one rule every store relies on (a name, once
+   written, never changes), every store implementation (folder, hub, HTTP,
+   buckets) and the threat model: a delete is the first thing a stolen writer
+   key could use to do harm. Biggest change, widest blast radius.
+2. **A new circle for each period.** Make a backup circle per quarter and throw
+   away the old circle's whole store folder. No protocol change. But every circle
+   has its own eight words and its own members, which is a lot to ask of a
+   person each quarter, and the app must know which circle is current.
+3. **The keeper sweeps its own store.** The device that runs the hub or owns the
+   store folder is a member of the circle, so it can read every entry, work out
+   which pieces the newest N versions of each path still need (the manifest
+   lists a big file's pieces), and delete the rest from the folder it owns, with
+   ordinary file deletion. Other stores the keeper does not own (a rented
+   server) are cleaned by the same command run where they live, or by
+   `rsync --delete` from the cleaned one. The protocol, the spec and the blind
+   store's rules do not change: a store you own can always be tidied by you.
+
+## Recommendation
+
+Option 3. It needs no new trust and no new verb, and a person who has the key
+and the disk is exactly who may decide what the disk holds. The safeguards it
+must have:
+
+- Only a member that holds the epoch key can work out what is referenced, so a
+  stranger running the command on a copy deletes nothing (it cannot name a piece).
+- It keeps the newest N versions per path (default 3) and every version newer
+  than D days (default 14), and never touches a piece younger than 7 days, so a
+  piece sent just before its entry arrives is not taken for an orphan.
+- If any manifest it needs cannot be read, it deletes nothing and says so.
+- It lists what it would delete first (`--dry-run` by default; `--yes` to do it),
+  and prints the bytes it will free.
+- A device asked for an old version whose pieces are gone says "retired on
+  <date>", never "waiting for the network". The entry stays; only the pieces go.
+
+## Consequences if accepted
+
+- A backup circle is bounded: roughly N times the size of the backup.
+- Old versions beyond the window cannot be restored. That is the point, and the
+  app (HQ's backup) must say how many versions it keeps.
+- Deleted pieces are gone from that store for good. Other copies are only as
+  safe as someone's `rsync --delete` is correct, so the first run is always a dry run.
+- G-280's `tidy` and this sweep are separate: `tidy` frees a device's own sealed
+  copies, `sweep` frees a store.
+
+## Revisit
+
+If a store that cannot be reached with file deletion (a bucket with no delete
+right, or a store nobody owns) must hold backups, option 1 is the way and needs
+its own ADR with the threat model written first.
