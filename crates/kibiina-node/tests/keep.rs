@@ -315,3 +315,87 @@ fn a_damaged_piece_in_the_store_is_refused() {
     assert!(r.is_err());
     assert!(!t.path("dst-b").join("f.bin").exists());
 }
+
+fn stash_files(home: &Path) -> usize {
+    let chunks = home.join("chunks");
+    if !chunks.exists() {
+        return 0;
+    }
+    walk(&chunks).len()
+}
+
+#[test]
+fn sealed_copies_go_only_when_every_shared_place_holds_them() {
+    use kibiina_sync::{BlindStore, DirBlindStore};
+    use std::time::Duration;
+    let t = Tmp::new("tidy");
+    let (mut a, mut b, folder) = pair(&t);
+    let store = DirBlindStore::new(folder.clone());
+    let src = t.path("src-a");
+    let content = big(300_000);
+    put(&src, "docs/plan.md", &content);
+    a.keep_folder(&src, false).unwrap();
+    let held = stash_files(&t.path("a"));
+    assert!(held > 0);
+
+    // Nothing is sent yet: nothing may go.
+    let r = a.keep_free_sent(&[&store], Duration::ZERO).unwrap();
+    assert_eq!((r.freed, r.unsent), (0, held));
+    assert_eq!(stash_files(&t.path("a")), held);
+
+    sync_both(&mut a, &mut b, &folder);
+
+    // Sent, but too new for a one day rule: they stay and are counted.
+    let r = a
+        .keep_free_sent(&[&store], Duration::from_secs(86_400))
+        .unwrap();
+    assert_eq!((r.freed, r.too_new), (0, held));
+
+    // A second shared place that holds nothing keeps them too.
+    let empty_dir = t.path("other-place");
+    std::fs::create_dir_all(&empty_dir).unwrap();
+    let empty = DirBlindStore::new(empty_dir);
+    let stores: [&dyn BlindStore; 2] = [&store, &empty];
+    let r = a.keep_free_sent(&stores, Duration::ZERO).unwrap();
+    assert_eq!((r.freed, r.unsent), (0, held));
+
+    // No shared place at all: nothing is known, nothing goes.
+    let r = a.keep_free_sent(&[], Duration::ZERO).unwrap();
+    assert_eq!(r.freed, 0);
+
+    // Held by the one place this device uses: the copies go, and the files in
+    // the folder and the circle's other devices are untouched.
+    let r = a.keep_free_sent(&[&store], Duration::ZERO).unwrap();
+    assert_eq!((r.freed, r.unsent, r.too_new), (held, 0, 0));
+    assert!(r.bytes > 0);
+    assert_eq!(stash_files(&t.path("a")), 0);
+    assert_eq!(std::fs::read(src.join("docs/plan.md")).unwrap(), content);
+
+    // Both devices can still write the file out: from the shared place.
+    let dst_b = t.path("dst-b");
+    let f = b.keep_fetch(&dst_b, Some(&store)).unwrap();
+    assert_eq!((f.written, f.waiting.len()), (1, 0));
+    assert_eq!(std::fs::read(dst_b.join("docs/plan.md")).unwrap(), content);
+    let dst_a = t.path("dst-a");
+    let f = a.keep_fetch(&dst_a, Some(&store)).unwrap();
+    assert_eq!((f.written, f.waiting.len()), (1, 0));
+    assert_eq!(std::fs::read(dst_a.join("docs/plan.md")).unwrap(), content);
+
+    // The pieces b read are cached on b, and b can free those too.
+    assert!(stash_files(&t.path("b")) > 0);
+    let r = b.keep_free_sent(&[&store], Duration::ZERO).unwrap();
+    assert!(r.freed > 0);
+    assert_eq!(stash_files(&t.path("b")), 0);
+
+    // New work after a tidy still keeps, sends and arrives.
+    put(&src, "docs/plan.md", &big(250_000));
+    a.keep_folder(&src, false).unwrap();
+    assert!(stash_files(&t.path("a")) > 0);
+    sync_both(&mut a, &mut b, &folder);
+    let f = b.keep_fetch(&dst_b, Some(&store)).unwrap();
+    assert_eq!(f.written, 1);
+    assert_eq!(
+        std::fs::read(dst_b.join("docs/plan.md")).unwrap(),
+        big(250_000)
+    );
+}
