@@ -157,6 +157,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "keep_big"
+path = "fuzz_targets/keep_big.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "keep_path"
 path = "fuzz_targets/keep_path.rs"
 test = false

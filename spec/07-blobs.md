@@ -18,6 +18,14 @@ by an ordinary small entry.
 5. The app keeps a reference in **its own entry's payload**: epoch, size, content hash and the chunk names in order, plus whatever it likes (a caption, the thumbnail as a data URL). The protocol never parses it (ADR-0004). The blob layer takes a reference and the sealed chunks and gives back the bytes, or an error.
 6. Apps refer to the blob by that entry, so attribution and ordering come for free.
 
+## Files bigger than a blob
+
+A blob is at most 32 MiB. A folder keeper that must hold a bigger file (a backup)
+cuts it into parts of 32 MiB, seals each as a blob and stores a list of the parts
+in one more blob, the manifest. The entry carries the manifest's reference and a
+hash over every part's content hash. This is the app's layer, not the protocol's
+(ADR-0004, ADR-0036). The cap there is 16 GiB. Nothing in this spec changes.
+
 ## Behaviour
 
 - **Offline first.** The chunks are sealed and kept on the device before the entry is written, and the entry is written at once. The entry and its thumbnail travel with the log. The chunks go to the store in the background, when there is a connection. Another device sees the thumbnail first and gets "the full picture has not reached the shared place yet" until the chunks arrive (S46).

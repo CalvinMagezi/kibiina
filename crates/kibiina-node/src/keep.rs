@@ -38,6 +38,7 @@ use kibiina_crypto::Suite;
 use kibiina_sync::BlindStore;
 
 use crate::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, chunk_size, content_hash};
+use crate::keep_big::{self, BigRef, KIND_BIG, MAX_BIG_BYTES};
 use crate::profile::{Profile, io};
 
 pub const KIND_FILE: &str = "keep.file";
@@ -52,8 +53,26 @@ pub struct Kept {
     pub path: String,
     pub author: DeviceId,
     pub seq: u64,
-    /// `None` when the newest entry says the file was removed.
+    /// A file that fits one blob. `None` when the newest entry says the file
+    /// was removed, or holds a big file (see `big`).
     pub file: Option<BlobRef>,
+    /// A file over one blob (ADR-0036): its parts are listed in a manifest.
+    pub big: Option<BigRef>,
+}
+
+impl Kept {
+    /// Is the file there, small or big?
+    pub fn is_there(&self) -> bool {
+        self.file.is_some() || self.big.is_some()
+    }
+
+    /// What identifies these bytes: a blob's content hash, or a big file's identity.
+    pub fn identity(&self) -> Option<[u8; 32]> {
+        self.file
+            .as_ref()
+            .map(|f| f.content)
+            .or(self.big.as_ref().map(|b| b.identity))
+    }
 }
 
 /// What the circle holds now, and every version it has ever held per path.
@@ -140,6 +159,30 @@ fn field<'a>(line: Option<&'a str>, name: &str) -> Result<&'a str, Error> {
         .ok_or(Error::BadEncoding("a kept file's record is not valid"))
 }
 
+/// The `chunk` lines of a record, checked against the size they cover. The
+/// writer picks the piece size from the file size (`chunk_size`), and a record
+/// made when every piece was 64 KB is still read.
+pub(crate) fn read_chunks<'a>(
+    lines: impl Iterator<Item = &'a str>,
+    size: u64,
+    bad: impl Fn() -> Error,
+) -> Result<Vec<[u8; 32]>, Error> {
+    let now = (size as usize).div_ceil(chunk_size(size as usize));
+    let before = (size as usize).div_ceil(CHUNK_BYTES);
+    let most = now.max(before);
+    let mut chunks = Vec::with_capacity(most);
+    for l in lines {
+        if chunks.len() == most {
+            return Err(bad());
+        }
+        chunks.push(hex::decode_array::<32>(field(Some(l), "chunk")?)?);
+    }
+    if chunks.len() != now && chunks.len() != before {
+        return Err(bad());
+    }
+    Ok(chunks)
+}
+
 /// Read a payload. Strict: anything unexpected is refused.
 pub(crate) fn decode(kind: &str, payload: &[u8]) -> Result<(String, Option<BlobRef>), Error> {
     let bad = || Error::BadEncoding("a kept file's record is not valid");
@@ -163,21 +206,7 @@ pub(crate) fn decode(kind: &str, payload: &[u8]) -> Result<(String, Option<BlobR
     if size > MAX_BLOB_BYTES as u64 {
         return Err(bad());
     }
-    // The writer picks the piece size from the file size (`chunk_size`), and a
-    // record made when every piece was 64 KB is still read.
-    let now = (size as usize).div_ceil(chunk_size(size as usize));
-    let before = (size as usize).div_ceil(CHUNK_BYTES);
-    let most = now.max(before);
-    let mut chunks = Vec::with_capacity(most);
-    for l in lines {
-        if chunks.len() == most {
-            return Err(bad());
-        }
-        chunks.push(hex::decode_array::<32>(field(Some(l), "chunk")?)?);
-    }
-    if chunks.len() != now && chunks.len() != before {
-        return Err(bad());
-    }
+    let chunks = read_chunks(lines, size, bad)?;
     Ok((
         path,
         Some(BlobRef {
@@ -231,7 +260,19 @@ pub(crate) fn walk(root: &Path) -> Result<Walked, Error> {
 }
 
 pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    use std::io::Write;
+    write_atomic_with(path, |f| {
+        use std::io::Write;
+        f.write_all(bytes)
+    })
+}
+
+/// Make `path` appear whole or not at all: `fill` writes a fresh file next to
+/// it, which is flushed and renamed over `path`. Used with a closure for files
+/// too big to hold in memory.
+pub(crate) fn write_atomic_with(
+    path: &Path,
+    fill: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> Result<(), Error> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     // A name nobody can have planted: made fresh, and never through a link (G-133).
@@ -248,7 +289,7 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), Error> {
             Err(e) => return Err(io(e)),
         }
     };
-    let done = file.write_all(bytes).and_then(|()| file.sync_all());
+    let done = fill(&mut file).and_then(|()| file.sync_all());
     drop(file);
     if let Err(e) = done {
         let _ = fs::remove_file(&tmp);
@@ -295,26 +336,32 @@ impl Profile {
         let mut v = KeepView::default();
         for e in c.valid_replay() {
             let kind = e.header.kind.as_str();
-            if e.header.class != EntryClass::Data || (kind != KIND_FILE && kind != KIND_GONE) {
+            if e.header.class != EntryClass::Data
+                || (kind != KIND_FILE && kind != KIND_GONE && kind != KIND_BIG)
+            {
                 continue;
             }
             let Some(payload) = c.log().payload(&e.id) else {
                 continue; // the key has not arrived: not ours to judge yet
             };
-            match decode(kind, payload) {
-                Ok((path, file)) => {
-                    if let Some(f) = &file {
-                        v.history.entry(path.clone()).or_default().insert(f.content);
+            let read = if kind == KIND_BIG {
+                keep_big::decode(payload).map(|(path, big)| (path, None, Some(big)))
+            } else {
+                decode(kind, payload).map(|(path, file)| (path, file, None))
+            };
+            match read {
+                Ok((path, file, big)) => {
+                    let kept = Kept {
+                        path: path.clone(),
+                        author: e.header.author,
+                        seq: e.header.seq,
+                        file,
+                        big,
+                    };
+                    if let Some(h) = kept.identity() {
+                        v.history.entry(path.clone()).or_default().insert(h);
                     }
-                    v.latest.insert(
-                        path.clone(),
-                        Kept {
-                            path,
-                            author: e.header.author,
-                            seq: e.header.seq,
-                            file,
-                        },
-                    );
+                    v.latest.insert(path, kept);
                 }
                 Err(_) => v.unreadable += 1,
             }
@@ -337,14 +384,30 @@ impl Profile {
         for (path, full) in files {
             on_disk.insert(path.clone());
             let meta = fs::metadata(&full).map_err(io)?;
+            if meta.len() > MAX_BIG_BYTES {
+                r.skipped.push((path, "bigger than 16 GiB".into()));
+                continue;
+            }
             if meta.len() > MAX_BLOB_BYTES as u64 {
-                r.skipped.push((path, "bigger than 32 MiB".into()));
+                let before = view.latest.get(&path).and_then(|k| k.identity());
+                match self.keep_big_file(&path, &full, before)? {
+                    keep_big::Kept::Unchanged => r.unchanged += 1,
+                    keep_big::Kept::Skipped(why) => r.skipped.push((path, why)),
+                    keep_big::Kept::Written(bytes) => {
+                        r.bytes_sealed += bytes;
+                        if view.latest.get(&path).is_some_and(Kept::is_there) {
+                            r.changed += 1;
+                        } else {
+                            r.added += 1;
+                        }
+                    }
+                }
                 continue;
             }
             let bytes = fs::read(&full).map_err(io)?;
             let content = content_hash(&suite.hasher, &bytes);
-            let before = view.latest.get(&path).and_then(|k| k.file.as_ref());
-            if before.is_some_and(|b| b.content == content) {
+            let before = view.latest.get(&path).filter(|k| k.is_there());
+            if before.is_some_and(|b| b.identity() == Some(content)) {
                 r.unchanged += 1;
                 continue;
             }
@@ -378,7 +441,7 @@ impl Profile {
         }
         if prune {
             for (path, k) in &view.latest {
-                if k.file.is_some() && !on_disk.contains(path) {
+                if k.is_there() && !on_disk.contains(path) {
                     self.write_entry(EntryClass::Data, KIND_GONE, &encode_gone(path))?;
                     r.removed += 1;
                 }
@@ -519,7 +582,6 @@ impl Profile {
         root: &Path,
         store: Option<&dyn BlindStore>,
     ) -> Result<FetchReport, Error> {
-        let suite = Suite::default();
         let view = self.keep_view()?;
         fs::create_dir_all(root).map_err(io)?;
         let mut r = FetchReport::default();
@@ -530,14 +592,13 @@ impl Profile {
             }
             let dest = root.join(path);
             let local = if dest.exists() {
-                let bytes = fs::read(&dest).map_err(io)?;
-                Some(content_hash(&suite.hasher, &bytes))
+                Some(keep_big::identity_of_file(&dest)?)
             } else {
                 None
             };
             let saved = |h: &[u8; 32]| view.history.get(path).is_some_and(|s| s.contains(h));
-            match &k.file {
-                None => match local {
+            match (&k.file, &k.big) {
+                (None, None) => match local {
                     None => {}
                     Some(h) if saved(&h) => {
                         fs::remove_file(&dest).map_err(io)?;
@@ -548,7 +609,28 @@ impl Profile {
                         "removed elsewhere, but this copy has changes that were never kept".into(),
                     )),
                 },
-                Some(blob) => {
+                (None, Some(big)) => {
+                    if local == Some(big.identity) {
+                        r.unchanged += 1;
+                        continue;
+                    }
+                    if local.is_some_and(|h| !saved(&h)) {
+                        r.skipped.push((
+                            path.clone(),
+                            "this copy has changes that were never kept: run keep first".into(),
+                        ));
+                        continue;
+                    }
+                    if let Some(parent) = dest.parent() {
+                        fs::create_dir_all(parent).map_err(io)?;
+                    }
+                    if self.keep_big_fetch(big, store, &dest)? {
+                        r.written += 1;
+                    } else {
+                        r.waiting.push(path.clone());
+                    }
+                }
+                (Some(blob), _) => {
                     if local == Some(blob.content) {
                         r.unchanged += 1;
                         continue;

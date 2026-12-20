@@ -12,6 +12,8 @@ pub mod code;
 pub mod health;
 #[cfg(feature = "native")]
 pub mod keep;
+#[cfg(feature = "native")]
+pub mod keep_big;
 pub mod listed;
 pub mod peek;
 pub mod profile;
@@ -51,6 +53,16 @@ pub mod fuzzing {
 
     pub fn keep_decode(kind: &str, payload: &[u8]) -> Result<(String, Option<BlobRef>), Error> {
         crate::keep::decode(kind, payload)
+    }
+
+    /// The record of a file bigger than one blob (ADR-0036).
+    pub fn keep_big_decode(payload: &[u8]) -> Result<(String, crate::keep_big::BigRef), Error> {
+        crate::keep_big::decode(payload)
+    }
+
+    /// The manifest of a big file, checked for shape against its total.
+    pub fn keep_big_manifest(bytes: &[u8], total: u64) -> Result<Vec<BlobRef>, Error> {
+        crate::keep_big::parse_manifest(bytes, total)
     }
 
     /// One author's mark in a note: the author, the seq, the head and the digest.
