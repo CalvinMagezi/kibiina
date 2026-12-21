@@ -734,3 +734,103 @@ fn tidy_frees_only_what_the_shared_place_holds() {
         Some(64)
     );
 }
+
+fn count_files(p: &std::path::Path) -> usize {
+    std::fs::read_dir(p).map_or(0, |rd| {
+        rd.map(|e| e.unwrap().path())
+            .map(|e| if e.is_dir() { count_files(&e) } else { 1 })
+            .sum()
+    })
+}
+
+fn backdate(p: &std::path::Path) {
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 86_400);
+    for e in std::fs::read_dir(p).unwrap() {
+        let e = e.unwrap().path();
+        if e.is_dir() {
+            backdate(&e);
+        } else {
+            let f = std::fs::OpenOptions::new().write(true).open(&e).unwrap();
+            f.set_modified(old).unwrap();
+        }
+    }
+}
+
+/// `sweep` counts first, removes only with `--yes`, leaves young pieces, and
+/// keeps the newest version whole.
+#[test]
+fn sweep_removes_old_versions_only_when_told() {
+    let base = std::env::temp_dir().join(format!("kibiina-cli-sweep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(base.join("src")).unwrap();
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home, folder, src, out_dir) = (p("a"), p("shared"), p("src"), p("restored"));
+    let (code, _, err) = kibiina(&["init", "backups", "--home", &home]);
+    assert_eq!(code, Some(0), "{err}");
+    for seed in [1u8, 2, 3] {
+        let bytes: Vec<u8> = (0..60_000usize)
+            .map(|i| (i as u8).wrapping_mul(7).wrapping_add(seed))
+            .collect();
+        std::fs::write(base.join("src/night.bak"), bytes).unwrap();
+        assert_eq!(kibiina(&["keep", &src, "--home", &home]).0, Some(0));
+        let (code, _, err) = kibiina(&["sync", "--home", &home, "--folder", &folder]);
+        assert_eq!(code, Some(0), "{err}");
+    }
+    let before = count_files(&base.join("shared/blobs"));
+    assert!(before >= 6, "{before}");
+
+    // Without a number that makes sense, or a place to sweep, it stops.
+    assert_eq!(
+        kibiina(&["sweep", "--keep", "0", "--home", &home]).0,
+        Some(64)
+    );
+    let (code, _, err) = kibiina(&["sweep", "--home", &home, "--dir", &p("nowhere")]);
+    assert_ne!(code, Some(0));
+    assert!(err.contains("not a folder"), "{err}");
+
+    // A dry run says what it would do and does none of it.
+    let args = |yes: bool| {
+        let mut v = vec![
+            "sweep", "--home", &home, "--dir", &folder, "--keep", "1", "--days", "0",
+        ];
+        if yes {
+            v.push("--yes");
+        }
+        v.into_iter().map(String::from).collect::<Vec<_>>()
+    };
+    let run = |v: Vec<String>| kibiina(&v.iter().map(String::as_str).collect::<Vec<_>>());
+    let (code, out, err) = run(args(false));
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.contains("Dry run") && out.contains("Nothing was removed"),
+        "{out}"
+    );
+    assert_eq!(count_files(&base.join("shared/blobs")), before);
+
+    // With --yes, pieces younger than a week still stay.
+    let (code, out, err) = run(args(true));
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.contains("Removed 0 pieces") && out.contains("newer than 7 days"),
+        "{out}"
+    );
+    assert_eq!(count_files(&base.join("shared/blobs")), before);
+
+    // Old enough, they go, and the newest version still restores from the store.
+    backdate(&base.join("shared/blobs"));
+    let (code, out, err) = run(args(true));
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.contains("Removed ") && !out.contains("Removed 0 "),
+        "{out}"
+    );
+    assert!(count_files(&base.join("shared/blobs")) < before);
+    let (code, _, err) = kibiina(&["fetch", &out_dir, "--home", &home]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(
+        std::fs::read(base.join("restored/night.bak"))
+            .unwrap()
+            .len(),
+        60_000
+    );
+}
