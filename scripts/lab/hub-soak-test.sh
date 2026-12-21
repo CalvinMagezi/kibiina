@@ -24,7 +24,13 @@ cleanup() {
   [ -n "$PROBE" ] && kill "$PROBE" 2>/dev/null || true
   [ -n "$KEEPER" ] && kill "$KEEPER" 2>/dev/null || true
   [ -s "$T/s/hub.pid" ] && kill "$(cat "$T/s/hub.pid")" 2>/dev/null || true
-  rm -rf "$T"
+  # The keeper may still be writing as it stops: wait for it, then try again.
+  [ -n "$KEEPER" ] && wait "$KEEPER" 2>/dev/null || true
+  for _ in 1 2 3 4 5; do
+    rm -rf "$T" 2>/dev/null && break
+    sleep 1
+  done
+  return 0
 }
 trap cleanup EXIT
 say() { printf '\n== %s\n' "$*"; }
