@@ -42,7 +42,7 @@ grows? If an item does neither this quarter, it waits.
 In order of value to the farm:
 
 - [x] **A hub in one command and an HTTP store client** (G-058, ADR-0021, `docs/HUB.md`). `kibiina hub`, `kibiina link`, and `sync`, `fetch`, `restore` use it. Done in a cloud session, on loopback only. Still to do by a person: run it on a phone and the old laptop for 14 days (G-081, L1-1).
-- [x] **Files over 32 MiB** (G-279, ADR-0036): `keep` cuts a big file into parts with a manifest, up to 16 GiB. `kibiina tidy` frees the sealed copies once the shared place holds them (G-280). Open: fetch checks no free space (G-281), and nothing yet retires old versions from a store.
+- [x] **Files over 32 MiB** (G-279, ADR-0036): `keep` cuts a big file into parts with a manifest, up to 16 GiB. `kibiina tidy` frees the sealed copies once the shared place holds them (G-280). `kibiina sweep` retires old versions from a store you own, dry run first (ADR-0037). Open: fetch checks no free space (G-281), and no command restores an old version (G-285).
 - [ ] **The chosen store's adapter** once Q3 is answered (BRIEF-03). Do the capability check at start (G-012).
 - [x] **Browser tests in CI** (G-042). Done: the job is a required check.
 - [x] **`cargo audit` and `cargo deny` in CI** (G-020, S57).

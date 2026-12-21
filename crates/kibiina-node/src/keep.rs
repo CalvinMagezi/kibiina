@@ -84,6 +84,17 @@ pub struct KeepView {
     pub unreadable: usize,
 }
 
+/// The kept-file entries of the log, as read by [`Profile::keep_log`].
+#[derive(Debug, Default)]
+pub(crate) struct KeepLog {
+    /// Each entry with the wall time it was written (milliseconds).
+    pub entries: Vec<(Kept, u64)>,
+    /// Entries with a payload we refused to read.
+    pub unreadable: usize,
+    /// Entries whose key this device does not hold.
+    pub unseen: usize,
+}
+
 /// What `keep` did.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct KeepReport {
@@ -342,10 +353,12 @@ impl Profile {
         self.dir.join("chunks").join(epoch.0.to_string())
     }
 
-    /// What the circle holds now.
-    pub fn keep_view(&self) -> Result<KeepView, Error> {
+    /// Every kept-file entry that counts, in replay order, with the wall time it
+    /// was written, how many could not be read, and how many are sealed under a
+    /// key this device does not hold.
+    pub(crate) fn keep_log(&self) -> Result<KeepLog, Error> {
         let c = self.need_circle()?;
-        let mut v = KeepView::default();
+        let mut log = KeepLog::default();
         for e in c.valid_replay() {
             let kind = e.header.kind.as_str();
             if e.header.class != EntryClass::Data
@@ -354,7 +367,8 @@ impl Profile {
                 continue;
             }
             let Some(payload) = c.log().payload(&e.id) else {
-                continue; // the key has not arrived: not ours to judge yet
+                log.unseen += 1; // the key has not arrived: not ours to judge yet
+                continue;
             };
             let read = if kind == KIND_BIG {
                 keep_big::decode(payload).map(|(path, big)| (path, None, Some(big)))
@@ -362,21 +376,34 @@ impl Profile {
                 decode(kind, payload).map(|(path, file)| (path, file, None))
             };
             match read {
-                Ok((path, file, big)) => {
-                    let kept = Kept {
-                        path: path.clone(),
+                Ok((path, file, big)) => log.entries.push((
+                    Kept {
+                        path,
                         author: e.header.author,
                         seq: e.header.seq,
                         file,
                         big,
-                    };
-                    if let Some(h) = kept.identity() {
-                        v.history.entry(path.clone()).or_default().insert(h);
-                    }
-                    v.latest.insert(path, kept);
-                }
-                Err(_) => v.unreadable += 1,
+                    },
+                    e.header.hlc.wall_ms,
+                )),
+                Err(_) => log.unreadable += 1,
             }
+        }
+        Ok(log)
+    }
+
+    /// What the circle holds now.
+    pub fn keep_view(&self) -> Result<KeepView, Error> {
+        let log = self.keep_log()?;
+        let mut v = KeepView {
+            unreadable: log.unreadable,
+            ..KeepView::default()
+        };
+        for (kept, _) in log.entries {
+            if let Some(h) = kept.identity() {
+                v.history.entry(kept.path.clone()).or_default().insert(h);
+            }
+            v.latest.insert(kept.path.clone(), kept);
         }
         Ok(v)
     }

@@ -83,6 +83,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "give back the space of sealed copies the shared place already holds: tidy [--days N]",
         "",
     ),
+    (
+        "sweep",
+        "free the space of old versions of kept files in a store you own: sweep [--dir <folder>] [--keep N] [--days D] [--yes]",
+        "",
+    ),
     ("add", "write a record: add <kind> <text>", ""),
     ("list", "show the records that count", ""),
     ("members", "show who is in the circle", ""),
@@ -188,6 +193,8 @@ struct Args {
     kinds: Vec<String>,
     prune: bool,
     days: Option<u64>,
+    keep: Option<usize>,
+    yes: bool,
     every: Option<u64>,
     hub: Option<String>,
     hub_opts: hub::HubOpts,
@@ -208,6 +215,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         kinds: Vec::new(),
         prune: false,
         days: None,
+        keep: None,
+        yes: false,
         every: None,
         hub: None,
         hub_opts: hub::HubOpts::default(),
@@ -242,6 +251,13 @@ fn parse(args: &[String]) -> Result<Args, String> {
                         "--days needs a number of days (0 means any age)".to_string()
                     })?);
             }
+            "--keep" => {
+                a.keep =
+                    Some(value()?.parse().ok().filter(|n| *n >= 1).ok_or_else(|| {
+                        "--keep needs a number of versions, one or more".to_string()
+                    })?);
+            }
+            "--yes" => a.yes = true,
             "--hub" => a.hub = Some(value()?),
             "--lan" => a.hub_opts.lan = true,
             "--listen" => a.hub_opts.listen = Some(value()?),
@@ -955,6 +971,66 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 );
             }
             println!("Your files in their folders are untouched.");
+        }
+        "sweep" => {
+            // The store is a folder this device owns: the hub's, or the shared one.
+            let dir = match (&a.hub_opts.dir, p.folder()) {
+                (Some(d), _) => d.clone(),
+                (None, _) if hub::store_dir(&home, &a.hub_opts).is_dir() => {
+                    hub::store_dir(&home, &a.hub_opts)
+                }
+                (None, Some(f)) => f.to_path_buf(),
+                (None, None) => {
+                    return Err(
+                        "no store folder to sweep: pass --dir <the folder the store lives in>"
+                            .into(),
+                    );
+                }
+            };
+            let o = kibiina_node::keep_sweep::SweepOptions {
+                keep_versions: a.keep.unwrap_or(3),
+                keep_days: a.days.unwrap_or(14),
+                apply: a.yes,
+                ..Default::default()
+            };
+            let r = p.keep_sweep(&dir, &o).map_err(e)?;
+            if !r.blocked.is_empty() {
+                for why in &r.blocked {
+                    println!("Nothing was removed: {why}.");
+                }
+                return Err("the sweep stopped, so no file was touched".into());
+            }
+            println!(
+                "{} versions stay (the newest {} of each file, and anything from the last {} days). {} are older.",
+                r.versions_kept, o.keep_versions, o.keep_days, r.versions_retired
+            );
+            if r.applied {
+                println!(
+                    "Removed {} pieces ({}) from {}.",
+                    r.pieces,
+                    hub::human_bytes(r.bytes),
+                    dir.display()
+                );
+            } else {
+                println!(
+                    "Dry run: {} pieces ({}) in {} are only needed by older versions. Nothing was removed. To remove them, run the same command with --yes.",
+                    r.pieces,
+                    hub::human_bytes(r.bytes),
+                    dir.display()
+                );
+            }
+            if r.too_new > 0 {
+                println!("{} pieces stay: they are newer than 7 days.", r.too_new);
+            }
+            if r.unlisted > 0 {
+                println!(
+                    "{} older versions have no readable list of parts (retired before, or not here yet): left alone.",
+                    r.unlisted
+                );
+            }
+            println!(
+                "The log still lists every version. Other stores need the same command where they live."
+            );
         }
         "fetch" => {
             let root = need(0, "the folder to write into")?;

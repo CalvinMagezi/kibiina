@@ -1,6 +1,6 @@
 # ADR-0037: Retiring old versions of kept files from a store you own
 
-Status: proposed 2026-12-20. Needs the maintainer's yes before any code. Follows ADR-0036 and G-280.
+Status: accepted 2026-12-21 (option 3, as recommended; built as `kibiina sweep`). Proposed 2026-12-20. Follows ADR-0036 and G-280.
 
 ## Context
 
@@ -53,6 +53,9 @@ must have:
   and prints the bytes it will free.
 - A device asked for an old version whose pieces are gone says "retired on
   <date>", never "waiting for the network". The entry stays; only the pieces go.
+  (Today no command asks for an old version: `fetch` writes the newest one, which
+  a sweep always keeps. The wording waits for the verb that restores an old
+  version, G-285.)
 
 ## Consequences if accepted
 
@@ -69,3 +72,32 @@ must have:
 If a store that cannot be reached with file deletion (a bucket with no delete
 right, or a store nobody owns) must hold backups, option 1 is the way and needs
 its own ADR with the threat model written first.
+
+## As built
+
+`kibiina sweep [--dir <folder>] [--keep N] [--days D] [--yes]`, in
+`kibiina-node/src/keep_sweep.rs`. The folder defaults to the hub's store, then
+the shared folder. Nothing here changes the protocol, the spec or the blind store.
+
+- A **version** is one `keep.file` or `keep.big` entry. A removal entry is not a
+  version. The newest N per path (default 3, at least 1) and every version written
+  in the last D days (default 14, by the entry's own clock) are kept.
+- It removes only pieces that a **retired** version names and no kept version
+  names. A piece nothing in the log names is left alone, so a photo of a record,
+  or a piece that arrived before its entry, is never taken for an orphan. The cost
+  is that a circle which keeps other blobs in the same folder must not be swept
+  carelessly: a kept file whose bytes equal a photo's would share its pieces
+  (G-284). Sweep backup circles, not circles that also hold photos.
+- It reads each kept big file's manifest, from this device's pieces or the store,
+  without keeping a copy. If it cannot read what a kept version needs, or the log
+  holds entries it cannot read or has no key for, it removes nothing and says why
+  (the command exits with an error).
+- A retired big file whose manifest cannot be read (already retired, or not here
+  yet) is left alone and counted. Its parts go before its manifest, so a cut
+  sweep never leaves parts that no list names.
+- A piece younger than 7 days is never removed. A dry run is the default: the
+  report says the pieces and bytes, and `--yes` does it.
+- A writer who is a member can add versions of a path and so push an honest
+  version out of the newest N. The day window covers the last D days and members
+  are trusted to write the files already (ADR-0036), so this adds no new power; the
+  dry run is how a keeper sees an odd count first.
