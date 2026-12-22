@@ -32,7 +32,7 @@ say "A and B are in one circle"
 a init farm --folder "$T/shared" --label "laptop" >/dev/null
 a sync >/dev/null
 REQ="$(b request --label "phone")"
-INV="$(a invite "$(printf '%s' "$REQ" | tail -1)" --role writer | tail -1)"
+INV="$(a invite "$(printf '%s' "$REQ" | tail -1)" --role writer --yes | tail -1)"
 b join "$(printf '%s' "$INV" | tail -1)" --folder "$T/shared" >/dev/null
 
 say "version 1 of a small app"

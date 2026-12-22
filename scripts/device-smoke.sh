@@ -137,7 +137,7 @@ else
 
   k request --home "$b" --label "smoke second device" >"$log" 2>&1
   request="$(tail -n 1 "$log")"
-  k invite "$request" --role writer --home "$a" >"$log" 2>&1
+  k invite "$request" --role writer --yes --home "$a" >"$log" 2>&1
   invite="$(tail -n 1 "$log")"
   run "a second device joins by code" t_join k join "$invite" --home "$b" --folder "$shared"
 
@@ -155,7 +155,7 @@ else
   # The hand-carried road: a .circle file, no shared folder.
   k request --home "$c" >"$log" 2>&1
   request="$(tail -n 1 "$log")"
-  k invite "$request" --role reader --home "$a" >"$log" 2>&1
+  k invite "$request" --role reader --yes --home "$a" >"$log" 2>&1
   invite="$(tail -n 1 "$log")"
   k join "$invite" --home "$c" >"$log" 2>&1
   run "writes a .circle file to carry by hand" t_export k export "$work/smoke.circle" --home "$a"

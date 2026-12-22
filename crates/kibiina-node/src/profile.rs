@@ -32,6 +32,7 @@ use kibiina_sync::{BlindStore, DirBlindStore, Keys, MemBlindStore, SyncReport};
 
 use crate::bundle::{Files, decode_bundle, encode_bundle};
 use crate::code::{Invite, JoinRequest};
+use crate::recover::Turn;
 use crate::snapshot::{
     self, Mark, NoteVerifier, OpenReport, SNAPSHOT_KEY, Snapshot, chain_start, chain_step,
 };
@@ -228,6 +229,10 @@ pub struct Profile {
     pub(crate) argon: kibiina_crypto::recovery::Argon,
     /// How old a restore claim must be to count as abandoned.
     pub(crate) claim_stale_ms: u64,
+    /// The person says the device holding the restore turn has stopped.
+    pub(crate) take_over_turn: bool,
+    /// The claim last asked for, kept until it is used (G-324).
+    pub(crate) asked_claim: Option<String>,
     /// How far this device's own checks have got, per author (ADR-0022).
     pub(crate) marks: BTreeMap<DeviceId, Mark>,
     pub(crate) note_full_ms: u64,
@@ -295,6 +300,8 @@ impl Profile {
             hub: None,
             argon: kibiina_crypto::recovery::PRODUCTION,
             claim_stale_ms: 15 * 60 * 1000,
+            take_over_turn: false,
+            asked_claim: None,
             marks: BTreeMap::new(),
             note_full_ms: 0,
             note_cursor: 0,
@@ -798,6 +805,11 @@ impl Profile {
         self.join_request().to_code(&Suite::default().hasher)
     }
 
+    /// The number to read to whoever lets this device in (spec 02).
+    pub fn join_check_number(&self) -> String {
+        self.join_request().check_number(&Suite::default().hasher)
+    }
+
     /// As an admin: let a device in, and make the invite that carries the keys.
     pub fn invite(
         &mut self,
@@ -889,6 +901,8 @@ impl Profile {
         let me = self.device_id();
         // A device that stays on must see what other commands wrote (G-271).
         self.catch_up()?;
+        // A restore that was overtaken must not send what it signed (G-324).
+        self.restore_turn(store)?;
         // A long directory is listed whole only now and then; in between each
         // author's directory is asked for what comes after what we hold (G-151).
         let delta = self.use_delta_listing()?;
@@ -935,13 +949,22 @@ impl Profile {
         // Our own log, and the recovery member's: a device restored from the
         // words writes as the recovery member once, and must carry that entry.
         let mut authors = vec![me];
-        authors.extend(
-            c.state()
-                .members
-                .iter()
-                .filter(|(d, m)| m.recovery && **d != me && c.log().head_seq(d) > 0)
-                .map(|(d, _)| *d),
-        );
+        let recovery: Vec<DeviceId> = c
+            .state()
+            .members
+            .iter()
+            .filter(|(d, m)| m.recovery && **d != me && c.log().head_seq(d) > 0)
+            .map(|(d, _)| *d)
+            .collect();
+        // Looked at again here, after the reads, which can take long.
+        let turn = self.restore_turn(store)?;
+        // While our own entry there waits to be sent, it goes only to the
+        // store where the turn was taken, where a rival can be seen.
+        if turn != Turn::Elsewhere {
+            authors.extend(recovery);
+        }
+        let c = self.need_circle()?;
+        let mut recovery_sent = 0;
         let mut now_in_store = 0;
         for author in authors {
             let known = if author == me { through } else { 0 };
@@ -957,11 +980,18 @@ impl Profile {
             .map_err(|e| Error::Storage(e.to_string()))?;
             if author == me {
                 now_in_store = c.log().head_seq(&me);
+            } else {
+                recovery_sent += pushed.uploaded.len();
             }
             // We wrote these: no need to fetch them back on the next pull.
             self.store.seen_add(&pushed.uploaded)?;
             report.uploaded.extend(pushed.uploaded);
             report.store_forks.extend(pushed.store_forks);
+        }
+        // Seen in the store with nothing left to send: the restore is over. A
+        // browser's store only records what to upload, so it takes two rounds.
+        if turn == Turn::Mine && recovery_sent == 0 {
+            self.restore_over()?;
         }
         if !delta {
             // At most once a day, with the whole listing: join our small segments,
