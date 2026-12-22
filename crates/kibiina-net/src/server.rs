@@ -27,7 +27,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use kibiina_crypto::mac::{Sha256Stream, sha256};
-use kibiina_sync::validate_name;
+use kibiina_sync::{Links, place_new, validate_name};
 
 use crate::auth::{self, Covered, MIN_TOKEN, Verdict};
 use crate::http::{Head, HeadError, hex, read_body, read_head, skip_body, write_message};
@@ -73,6 +73,11 @@ pub struct HubConfig {
     /// Serve the plain road with the shared token as well. Turn it off to speak
     /// only the secure road.
     pub allow_plain: bool,
+    /// Try a hard link to give an upload its name. Turn it off for a folder
+    /// that refuses links (Android, Termux, some shares): the hub then goes
+    /// straight to a claim and a rename. With it on, a refused link falls back
+    /// by itself, so this only saves the failed try (G-270).
+    pub use_links: bool,
     /// Extra `Host` names to accept on loopback (a tunnel's name).
     pub allowed_hosts: Vec<String>,
     pub max_connections: usize,
@@ -105,6 +110,7 @@ impl HubConfig {
             allow_bearer: false,
             secure: None,
             allow_plain: true,
+            use_links: true,
             allowed_hosts: Vec::new(),
             max_connections: 64,
             max_per_address: 16,
@@ -1072,11 +1078,12 @@ fn link_into_place(sh: &Shared, tmp: &Path, name: &str) -> io::Result<bool> {
     if let Some(dir) = target.parent() {
         fs::create_dir_all(dir)?;
     }
-    match fs::hard_link(tmp, &target) {
-        Ok(()) => Ok(true),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-        Err(e) => Err(e),
-    }
+    let links = if sh.cfg.use_links {
+        Links::Try
+    } else {
+        Links::Never
+    };
+    place_new(tmp, &target, links)
 }
 
 fn put_whole(

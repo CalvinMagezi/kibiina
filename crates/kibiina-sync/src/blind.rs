@@ -5,6 +5,8 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::place::{Links, place_new};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StoreError {
     /// The name breaks the naming rules. Never touches the disk.
@@ -97,19 +99,33 @@ pub fn validate_name(name: &str) -> Result<(), StoreError> {
 }
 
 /// A blind store in a folder. Works on a laptop, an external disk, a synced
-/// folder or a mounted share. Writes are atomic through a hard link, so a
-/// reader never sees half a segment. File systems without hard links
-/// (some FAT variants) are not supported yet.
+/// folder or a mounted share. A write goes to a hidden file first and gets its
+/// name in one step, so a reader never sees half a segment. The step is a hard
+/// link. Where links are refused (Android, Termux, some shares, G-270) it is a
+/// claim and a rename, see [`crate::place`].
 #[derive(Debug, Clone)]
 pub struct DirBlindStore {
     root: PathBuf,
+    links: Links,
 }
 
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl DirBlindStore {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            links: Links::Try,
+        }
+    }
+
+    /// A folder known to refuse hard links: skip the try and go straight to
+    /// the claim and rename. The answers are the same.
+    pub fn without_links(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            links: Links::Never,
+        }
     }
 
     fn path_of(&self, name: &str) -> PathBuf {
@@ -149,13 +165,9 @@ impl BlindStore for DirBlindStore {
             return Err(e.into());
         }
         drop(f);
-        let linked = fs::hard_link(&tmp, &target);
+        let placed = place_new(&tmp, &target, self.links);
         let _ = fs::remove_file(&tmp);
-        match linked {
-            Ok(()) => Ok(true),
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-            Err(e) => Err(e.into()),
-        }
+        Ok(placed?)
     }
 
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
@@ -304,6 +316,36 @@ mod tests {
         ));
         assert!(matches!(s.get("../escape"), Err(StoreError::BadName(_))));
         assert!(s.list("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_folder_that_refuses_links_behaves_the_same() {
+        let tmp = TempDir::new("nolinks");
+        let s = DirBlindStore::without_links(&tmp.0);
+        assert!(s.put_if_absent("c1/a1/seg1", b"one").unwrap());
+        assert!(!s.put_if_absent("c1/a1/seg1", b"two").unwrap());
+        assert_eq!(s.get("c1/a1/seg1").unwrap().as_deref(), Some(&b"one"[..]));
+        assert!(s.put_if_absent("c1/a1/seg2", b"three").unwrap());
+        // Hidden staging and claim files are never listed, and none is left.
+        assert_eq!(
+            s.list("").unwrap(),
+            vec!["c1/a1/seg1".to_string(), "c1/a1/seg2".to_string()]
+        );
+        let left: Vec<_> = fs::read_dir(tmp.0.join("c1").join("a1"))
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+            .collect();
+        assert!(left.is_empty());
+    }
+
+    #[test]
+    fn a_leftover_claim_is_not_listed() {
+        let tmp = TempDir::new("claimfiles");
+        let s = DirBlindStore::new(&tmp.0);
+        s.put_if_absent("c/a/s1", b"x").unwrap();
+        fs::write(tmp.0.join("c").join("a").join(".claim-s2"), b"").unwrap();
+        assert_eq!(s.list("c/").unwrap(), vec!["c/a/s1".to_string()]);
     }
 
     #[test]

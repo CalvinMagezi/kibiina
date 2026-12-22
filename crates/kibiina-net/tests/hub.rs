@@ -588,3 +588,64 @@ fn the_wrong_token_is_said_plainly_and_not_retried() {
     assert!(e.contains("did not accept this device's token"), "{e}");
     assert_eq!(c.stats().snapshot().requests, 1);
 }
+
+/// A hub whose folder refuses hard links (Android, Termux, G-270): the name is
+/// given by a claim and a rename, and the answers do not change.
+#[test]
+fn a_hub_without_hard_links_writes_once_and_keeps_the_first() {
+    let t = Tmp::new("nolinks");
+    let h = hub_with(t.path("store"), |c| c.use_links = false);
+    let mut retry = Retry::instant();
+    retry.piece = 10_000;
+    let c = HttpStore::with_retry(url(h.addr()), TOKEN, retry);
+    let a = name(1);
+    assert!(c.put_if_absent(&a, b"first").unwrap());
+    assert!(!c.put_if_absent(&a, b"second").unwrap());
+    assert_eq!(c.get(&a).unwrap().unwrap(), b"first");
+    // A big object goes in pieces and is named once the last one lands.
+    let data = bytes(95_000, 3);
+    assert!(c.put_if_absent(&name(2), &data).unwrap());
+    assert_eq!(c.get(&name(2)).unwrap().unwrap(), data);
+    assert!(!c.put_if_absent(&name(2), b"other").unwrap());
+    assert_eq!(c.get(&name(2)).unwrap().unwrap(), data);
+    let hidden: Vec<_> = std::fs::read_dir(t.path("store"))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().starts_with('.'))
+        .collect();
+    assert!(hidden.is_empty(), "no staging file is left: {hidden:?}");
+}
+
+#[test]
+fn two_writers_cannot_both_win_one_name_without_hard_links() {
+    for round in 0..5u64 {
+        let t = Tmp::new("nolinks-race");
+        let h = hub_with(t.path("store"), |c| c.use_links = false);
+        let addr = h.addr();
+        let n = name(100 + round);
+        let threads: Vec<_> = (0..8u8)
+            .map(|i| {
+                let n = n.clone();
+                std::thread::spawn(move || {
+                    let c = HttpStore::with_retry(url(addr), TOKEN, Retry::instant());
+                    let body = vec![i; 2_000 + usize::from(i)];
+                    let mut tries = 0;
+                    loop {
+                        match c.put_if_absent(&n, &body) {
+                            Ok(won) => return (won, body),
+                            // A loser may be told to send again; it did not win.
+                            Err(_) if tries < 5 => tries += 1,
+                            Err(e) => panic!("{e}"),
+                        }
+                    }
+                })
+            })
+            .collect();
+        let results: Vec<(bool, Vec<u8>)> =
+            threads.into_iter().map(|j| j.join().unwrap()).collect();
+        let winners: Vec<_> = results.iter().filter(|(won, _)| *won).collect();
+        assert_eq!(winners.len(), 1, "round {round}");
+        let c = client(addr);
+        assert_eq!(c.get(&n).unwrap().unwrap(), winners[0].1);
+    }
+}

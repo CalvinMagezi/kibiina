@@ -11,6 +11,7 @@
 pub mod blind;
 pub mod folder;
 pub mod meter;
+pub mod place;
 pub mod pointer;
 pub mod segment;
 pub mod simlink;
@@ -18,6 +19,7 @@ pub mod simlink;
 pub use blind::{BlindStore, DirBlindStore, MemBlindStore, StoreError, validate_name};
 pub use folder::{Keys, SyncReport, compact, ingest_batch, pull, pull_delta, push, push_after};
 pub use meter::{Meter, MeteredStore};
+pub use place::{Links, STALE_CLAIM, place_new};
 pub use pointer::{
     Pointer, find_pointer, pointer_name, publish_pointer, publish_tombstone, recovery_tag,
 };

@@ -57,7 +57,7 @@ need no envelope.
 
 1. Seal entries as normal. Write the segment locally first.
 2. `put_if_absent` it. If it reports "already there", fetch and compare. Identical bytes: fine. Different bytes under the same name: this is fork evidence (S35). Keep both, report, do not overwrite.
-3. A failed upload leaves nothing visible: the folder store writes through a temporary file and a hard link, and other stores MUST offer an equivalent.
+3. A failed upload leaves nothing visible: the folder store writes through a temporary file and then gives it its name in one step that fails if the name exists: a hard link, or on a file system that refuses links a claim file made with exclusive create followed by a rename. Other stores MUST offer an equivalent.
 
 ## Bundles (`.circle` files)
 
