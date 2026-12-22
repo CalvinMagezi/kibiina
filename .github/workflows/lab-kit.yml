@@ -1,0 +1,33 @@
+name: lab kit
+# The lab scripts and the command on a Mac, so a BSD difference shows here and not in front of a
+# device (G-193). It also builds the command for macOS before a release tag does. Kept apart from
+# `check`, and not a required check: GitHub is often short of Mac runners.
+on:
+  pull_request:
+    paths: ['scripts/lab/**', 'scripts/device-smoke.sh', 'crates/**', 'Cargo.lock', '.github/workflows/lab-kit.yml']
+  push:
+    branches: [main]
+    paths: ['scripts/lab/**', 'scripts/device-smoke.sh', 'crates/**', 'Cargo.lock', '.github/workflows/lab-kit.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-kit-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  macos:
+    name: Lab kit on macOS
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build -p kibiina-cli --locked
+      - run: sh scripts/lab/lab-kit-test.sh target/debug/kibiina

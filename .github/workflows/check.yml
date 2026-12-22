@@ -243,23 +243,6 @@ jobs:
         env:
           KIBIINA_TARGET: x86_64-unknown-linux-musl
 
-  # The lab scripts and the command on a Mac, so a BSD difference shows here and not in front of
-  # a device (G-193). It also means the command is built for macOS before a release tag is.
-  lab-kit-macos:
-    name: Lab kit on macOS
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo build -p kibiina-cli --locked
-      - run: sh scripts/lab/lab-kit-test.sh target/debug/kibiina
-
   # The browser scenarios. Needs the wasm tools and Chromium, so it is the slowest job.
   web:
     name: Browser scenarios
@@ -311,12 +294,18 @@ jobs:
   all-green:
     # Named by event, so the push run (the branch's own scanner) cannot satisfy the required check.
     name: ${{ github.event_name == 'pull_request' && 'All required checks' || 'All checks (push)' }}
-    needs: [ids, personal-data, personal-data-denylist, secrets, supply-chain, workflow-lint, gates, packaging, lab-kit-macos, web, fuzz]
+    needs: [ids, personal-data, personal-data-denylist, secrets, supply-chain, workflow-lint, gates, packaging, web, fuzz]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: No needed job failed or was cancelled
+      # Anything but success stops the merge. A job that no runner ever took is neither "failure"
+      # nor "cancelled" here, so naming the bad results let it through (G-366).
+      - name: Every needed job passed
         env:
-          BAD: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          if [ "$BAD" = "true" ]; then echo "a needed job did not pass"; exit 1; fi
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.value.result)  \(.key)"'
+          # Only the denylist job may be skipped: for forks, Dependabot, or once main runs it.
+          if ! echo "$NEEDS" | jq -e 'all(to_entries[]; .value.result == "success" or (.key == "personal-data-denylist" and .value.result == "skipped"))' > /dev/null; then
+            echo "a needed job did not pass"; exit 1
+          fi
