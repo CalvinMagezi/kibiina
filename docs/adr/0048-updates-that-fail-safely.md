@@ -1,4 +1,4 @@
-# ADR-0041: An update that fails safely
+# ADR-0048: An update that fails safely
 
 Status: proposed (2026-12-22). Changes what a device keeps and serves, not the
 signed release or any wire format. Adds to ADR-0033 point 6 and ADR-0034

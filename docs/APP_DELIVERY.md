@@ -58,7 +58,7 @@ Each row is a test in `crates/kibiina-node/tests/app_delivery.rs` or `app_safety
 | Write a release with wrong file bytes, or point it at wrong pieces | Refused at the door, or the right copy is used |
 | Cut the update half way (power, link) | The old version keeps running. A retry finishes without fetching again |
 | Change a file on the disk after install | It is not served (a 500) and the switch to it is refused |
-| Publish a version that opens a white page | Put aside after two openings, the one before runs (ADR-0041), if the app promises to say it started |
+| Publish a version that opens a white page | Put aside after two openings, the one before runs (ADR-0048), if the app promises to say it started |
 | Switch versions while a page is open | The page keeps its whole version until closed (served worker) |
 | Fill the circle with junk releases | None is installed; each reason is said once with a count |
 | Swap the stored release for another publisher's | `current` fails, the pin is checked at every load |
@@ -170,7 +170,7 @@ would share their cached pages and records, so `app serve` refuses it.
 
 Add each result to `LAB-RUN-1.md` under the device.
 
-0. On the A32, with a test app that promises: ship a broken version, open it until the old one returns, and time the first screen of a good one (ADR-0041).
+0. On the A32, with a test app that promises: ship a broken version, open it until the old one returns, and time the first screen of a good one (ADR-0048).
 1. `sh scripts/lab/app-smoke.sh` on the M4 Mac, the Intel Mac and the A32 (in Termux, `docs/ANDROID.md`). Record the time of each step.
 2. On the A32: `app install` of a 2 MB app from a file moved by chat, then `app serve`, then open it in Chrome, add to the home screen, switch to airplane mode, close the server, open the app. This is the real test of the claim above.
 3. A version change by hub or folder with the link cut half way (pull the cable or turn Wi-Fi off) and resumed: the old version must run in between.

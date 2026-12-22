@@ -1,4 +1,4 @@
-//! App updates that fail safely (ADR-0041): a version that does not start is
+//! App updates that fail safely (ADR-0048): a version that does not start is
 //! put aside (G-233), one page load holds one version (G-235, G-243), a skipped
 //! release is said (G-244), old versions go (G-247), junk cannot fill the
 //! screen (G-238), secrets are not packed (G-240). Real files, real SQLite,

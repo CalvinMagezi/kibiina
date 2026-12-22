@@ -3,7 +3,7 @@
 //! ```text
 //! <root>/<app>/pin              64 hex characters: the publisher this device trusts
 //! <root>/<app>/state            highest / current / previous / rolled back, as text
-//! <root>/<app>/trial            did the current version start (ADR-0041, `trial.rs`)
+//! <root>/<app>/trial            did the current version start (ADR-0048, `trial.rs`)
 //! <root>/<app>/newest           id of the newest release this device ran
 //! <root>/<app>/port             the port it is served on (`serve.rs`)
 //! <root>/<app>/releases/<id>    the signed release, kept for each version we may run
@@ -234,7 +234,7 @@ impl Installer {
     }
 
     /// The state as it now stands: a version that did not start is already put
-    /// aside and the one before runs (ADR-0041).
+    /// aside and the one before runs (ADR-0048).
     pub(super) fn state(&self) -> Result<State, Refusal> {
         let mut s = self.state_on_disk()?;
         let failed = self

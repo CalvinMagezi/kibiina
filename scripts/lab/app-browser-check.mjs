@@ -1,7 +1,7 @@
 // What `kibiina app serve` does in a real browser (docs/APP_DELIVERY.md):
 // a page on 127.0.0.1 is a secure context, the served worker opens the app
 // with the server stopped, an update never mixes two versions in one page, and
-// a version that does not start is put aside by itself (ADR-0041).
+// a version that does not start is put aside by itself (ADR-0048).
 // Opt-in: needs Playwright and a browser (a cloud session has both).
 //
 //   node scripts/lab/app-browser-check.mjs [path to the kibiina command]

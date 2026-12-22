@@ -1,4 +1,4 @@
-//! Did the new version start? (ADR-0041, G-233.)
+//! Did the new version start? (ADR-0048, G-233.)
 //!
 //! A release whose first page carries the marker below promises to say when it
 //! has started. After an update the server counts the times that page is

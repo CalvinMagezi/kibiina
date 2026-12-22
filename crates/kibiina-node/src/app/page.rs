@@ -1,4 +1,4 @@
-//! The two files `app serve` adds beside a release (ADR-0041): a script that
+//! The two files `app serve` adds beside a release (ADR-0048): a script that
 //! lets the page say it started, and a service worker that keeps one whole
 //! release together. They are made from the installed release, never carried
 //! in it, so no publisher has to write (or can get wrong) the caching rules.

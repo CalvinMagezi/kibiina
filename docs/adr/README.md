@@ -38,6 +38,6 @@ says it supersedes the old one.
 | 0036 | A file bigger than one blob is kept as parts and a manifest | accepted |
 | 0037 | Retiring old versions of kept files from a store you own | accepted |
 | 0038 | The recovery member lists a restored device on the hub | proposed |
-| 0041 | An update that fails safely | proposed |
+| 0048 | An update that fails safely | proposed |
 
 Format: Context, Decision, Consequences, and what would make us revisit.
