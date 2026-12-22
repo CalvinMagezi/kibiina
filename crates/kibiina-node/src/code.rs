@@ -12,6 +12,8 @@ use kibiina_core::suite::{AgreementPublic, MAX_AGREEMENT_LEN, check_public};
 
 const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 const CHECK_LABEL: &str = "circle/v0/invite-check";
+/// Domain of the number two people compare before a device is let in (spec 02).
+const JOIN_CHECK_LABEL: &str = "circle/v0/join-check";
 /// Longest code we will read, in characters. An invite for a long-lived circle
 /// carries one sealed key per epoch, so this leaves room for hundreds.
 /// Longest sealed key in an invite: a hybrid box around a 32 byte key is 1,193 bytes.
@@ -175,6 +177,27 @@ impl JoinRequest {
         wrap(hasher, "req", e.finish())
     }
 
+    /// The number the new device shows and the admin compares (spec 02). It
+    /// covers the whole request, above all the key the circle's keys will be
+    /// sealed to, so a request changed on the way gives another number. Sixteen
+    /// digits, so that making a second request with the same number is out of
+    /// reach, and digits because they read aloud in any language.
+    pub fn check_number(&self, hasher: &dyn Hasher) -> String {
+        let h = hasher.hash(
+            JOIN_CHECK_LABEL,
+            &[&self.device.0, &self.agreement, self.label.as_bytes()],
+        );
+        let n = u64::from_be_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]])
+            % 10_000_000_000_000_000;
+        format!(
+            "{:04} {:04} {:04} {:04}",
+            n / 1_000_000_000_000,
+            n / 100_000_000 % 10_000,
+            n / 10_000 % 10_000,
+            n % 10_000
+        )
+    }
+
     pub fn from_code(hasher: &dyn Hasher, code: &str) -> Result<Self, Error> {
         let body = unwrap_code(hasher, "req", code)?;
         let mut d = Dec::new(&body);
@@ -308,6 +331,35 @@ mod tests {
             sealed_keys: vec![(Epoch(0), vec![9; 80]), (Epoch(1), vec![8; 80])],
         };
         assert_eq!(Invite::from_code(&h, &i.to_code(&h)).unwrap(), i);
+    }
+
+    /// G-325: the device id alone says nothing about the key the circle's keys
+    /// will be sealed to.
+    #[test]
+    fn a_swapped_key_or_name_changes_the_check_number() {
+        let h = Sha256Hasher;
+        let r = JoinRequest {
+            device: DeviceId([1; 32]),
+            agreement: [&[1u8][..], &[2u8; 32]].concat(),
+            label: "farm phone".into(),
+        };
+        let n = r.check_number(&h);
+        assert_eq!(n.len(), 19, "{n}");
+        assert!(n.chars().all(|c| c.is_ascii_digit() || c == ' '));
+        let swapped = JoinRequest {
+            agreement: [&[1u8][..], &[3u8; 32]].concat(),
+            ..r.clone()
+        };
+        assert_eq!(swapped.device, r.device, "the device number stays the same");
+        assert_ne!(swapped.check_number(&h), n);
+        let renamed = JoinRequest {
+            label: "farm iPad".into(),
+            ..r.clone()
+        };
+        assert_ne!(renamed.check_number(&h), n);
+        // It is read off the code that travelled, so both ends agree.
+        let read = JoinRequest::from_code(&h, &r.to_code(&h)).unwrap();
+        assert_eq!(read.check_number(&h), n);
     }
 
     #[test]

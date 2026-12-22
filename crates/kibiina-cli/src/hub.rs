@@ -465,7 +465,7 @@ pub fn restore(
         if let Some(m) = failed {
             return Err(m);
         }
-        let report = r.map_err(|e| e.to_string())?;
+        let report = r.map_err(|e| crate::friendly::plain(&e))?;
         // The hub knows the recovery member and no one else yet. This device
         // has a new key of its own, so the recovery member, which the hub lists
         // as an admin, tells the hub about it now (G-288). Without this the
@@ -479,7 +479,7 @@ pub fn restore(
     })?;
     let report = p
         .restore(words, roads[0].store.as_ref())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| crate::friendly::plain(&e))?;
     Ok((report, None))
 }
 

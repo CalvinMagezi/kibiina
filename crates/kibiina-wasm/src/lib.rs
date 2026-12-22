@@ -196,6 +196,32 @@ impl Engine {
         self.profile.join_request_code()
     }
 
+    /// The number this device shows to whoever lets it in (spec 02).
+    #[wasm_bindgen(js_name = joinCheckNumber)]
+    pub fn join_check_number(&self) -> String {
+        self.profile.join_check_number()
+    }
+
+    /// The number of a request an admin received, to compare before `invite`.
+    #[wasm_bindgen(js_name = requestCheckNumber)]
+    pub fn request_check_number(&self, request: &str) -> Result<String, JsError> {
+        Ok(kibiina_node::peek::request_summary(request)
+            .map_err(err)?
+            .check_number)
+    }
+
+    /// The person says the device holding the restore turn has stopped.
+    #[wasm_bindgen(js_name = takeOverRestoreTurn)]
+    pub fn take_over_restore_turn(&mut self) {
+        self.profile.take_over_restore_turn();
+    }
+
+    /// Did an earlier restore sign and not finish sending? Then sync, no more.
+    #[wasm_bindgen(js_name = restoreWaitsToSend)]
+    pub fn restore_waits_to_send(&self) -> Result<bool, JsError> {
+        self.profile.restore_waits_to_send().map_err(err)
+    }
+
     /// As an admin, let a device in. Returns the invite code.
     pub fn invite(
         &mut self,
@@ -500,7 +526,7 @@ impl Engine {
     /// Returns `[name, bytes]` to put with put-if-absent, or null to wait.
     #[wasm_bindgen(js_name = restoreClaim)]
     pub fn restore_claim(
-        &self,
+        &mut self,
         names: Vec<String>,
         file_names: Vec<String>,
         files: Array,

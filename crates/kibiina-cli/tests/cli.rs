@@ -73,7 +73,9 @@ fn two_devices_converge_through_the_command_line() {
     ]);
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(std::fs::read_to_string(&req_file).unwrap().trim(), request);
-    let (code, out, err) = kibiina(&["invite", &request, "--role", "writer", "--home", &home_a]);
+    let (code, out, err) = kibiina(&[
+        "invite", &request, "--role", "writer", "--yes", "--home", &home_a,
+    ]);
     assert_eq!(code, Some(0), "{err}");
     let invite = out.lines().last().unwrap().to_string();
     // The invite can also come from a file: `@invite.txt`.
@@ -95,7 +97,9 @@ fn two_devices_converge_through_the_command_line() {
     // A third device gets everything from a file carried by hand.
     let (_, out, _) = kibiina(&["request", "--home", &home_c]);
     let request = out.lines().last().unwrap().to_string();
-    let (_, out, _) = kibiina(&["invite", &request, "--role", "reader", "--home", &home_a]);
+    let (_, out, _) = kibiina(&[
+        "invite", &request, "--role", "reader", "--yes", "--home", &home_a,
+    ]);
     let invite = out.lines().last().unwrap().to_string();
     kibiina(&["join", &invite, "--home", &home_c]);
     let file = p("farm.circle");
@@ -320,17 +324,21 @@ fn a_device_is_let_in_by_files_and_a_missing_folder_is_explained() {
     assert_eq!(code, Some(1));
     assert!(err.contains("could not read"), "{err}");
 
-    let (code, out, err) = kibiina(&[
-        "invite",
-        &format!("@{req}"),
-        "--home",
-        &home_a,
-        "--out",
-        &inv,
-    ]);
+    // At a keyboard the admin is asked, and answers.
+    let (code, out, err) = kibiina_in(
+        &[
+            "invite",
+            &format!("@{req}"),
+            "--home",
+            &home_a,
+            "--out",
+            &inv,
+        ],
+        "y\n",
+    );
     assert_eq!(code, Some(0), "{err}");
     assert!(out.contains("Wrote it to"), "{out}");
-    assert!(out.contains("Letting in \"laptop B\""), "{out}");
+    assert!(err.contains("A request from \"laptop B\""), "{err}");
     assert!(err.contains("kibiina sync"), "a next step is said: {err}");
     let invite = std::fs::read_to_string(&inv).unwrap();
     assert!(invite.starts_with("kib1-inv-"));
@@ -622,7 +630,7 @@ fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
     // The second device is linked with the one pasted line, then joins.
     let (_, out, _) = kibiina(&["request", "--home", &home_b, "--label", "farm phone"]);
     let request = out.lines().last().unwrap().to_string();
-    let (_, out, _) = kibiina(&["invite", &request, "--home", &home_a]);
+    let (_, out, _) = kibiina(&["invite", &request, "--yes", "--home", &home_a]);
     let invite = out.lines().last().unwrap().to_string();
     let (code, out, err) = kibiina(&["link", &link, "--home", &home_b]);
     assert_eq!(code, Some(0), "{err}");
@@ -914,8 +922,8 @@ fn a_label_given_later_still_names_a_device_that_has_not_joined() {
     assert_eq!(code, Some(1));
     let (_, out, _) = kibiina(&["request", "--home", &b, "--label", "farm iPad"]);
     let request = out.lines().last().unwrap().to_string();
-    let (_, out, _) = kibiina(&["invite", &request, "--home", &a]);
-    assert!(out.contains("Letting in \"farm iPad\""), "{out}");
+    let (_, _, err) = kibiina(&["invite", &request, "--yes", "--home", &a]);
+    assert!(err.contains("A request from \"farm iPad\""), "{err}");
 }
 
 /// `tidy` gives back the space of sealed copies a shared place already holds,
@@ -1096,7 +1104,9 @@ fn a_record_added_while_sync_every_runs_reaches_the_other_device() {
     assert_eq!(code, Some(0), "{err}");
     let (_, out, _) = kibiina(&["request", "--home", &home_b, "--label", "farm phone"]);
     let request = out.lines().last().unwrap().to_string();
-    let (_, out, _) = kibiina(&["invite", &request, "--role", "writer", "--home", &home_a]);
+    let (_, out, _) = kibiina(&[
+        "invite", &request, "--role", "writer", "--yes", "--home", &home_a,
+    ]);
     let invite = out.lines().last().unwrap().to_string();
     assert_eq!(
         kibiina(&["join", &invite, "--home", &home_b, "--folder", &folder]).0,
@@ -1229,7 +1239,9 @@ fn a_writer_is_not_asked_to_test_the_words() {
     assert_eq!(code, Some(0), "{err}");
     let (_, out, _) = kibiina(&["request", "--home", &home_b, "--label", "farm phone"]);
     let request = out.lines().last().unwrap().to_string();
-    let (_, out, _) = kibiina(&["invite", &request, "--role", "writer", "--home", &home_a]);
+    let (_, out, _) = kibiina(&[
+        "invite", &request, "--role", "writer", "--yes", "--home", &home_a,
+    ]);
     let invite = out.lines().last().unwrap().to_string();
     assert_eq!(
         kibiina(&["join", &invite, "--home", &home_b, "--folder", &folder]).0,
@@ -1247,4 +1259,71 @@ fn a_writer_is_not_asked_to_test_the_words() {
     // The admin device is still asked.
     let (_, out, _) = kibiina(&["doctor", "--home", &home_a]);
     assert!(out.contains("never been tested"), "{out}");
+}
+
+/// G-137, G-110, G-325, G-023, G-315: nobody is let in until the admin has said
+/// the numbers match, and two devices are told apart.
+#[test]
+fn a_device_is_let_in_only_after_the_numbers_are_compared() {
+    let base = std::env::temp_dir().join(format!("kibiina-cli-check-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (a, b, c) = (p("a"), p("b"), p("c"));
+    let (code, _, err) = kibiina(&["init", "farm", "--home", &a]);
+    assert_eq!(code, Some(0), "{err}");
+
+    let line = |out: &str, start: &str| {
+        out.lines()
+            .find_map(|l| l.strip_prefix(start))
+            .unwrap_or_else(|| panic!("no {start:?} line in {out}"))
+            .to_string()
+    };
+    // A device given no name is named from its own id, not `this device`.
+    let (_, out, _) = kibiina(&["request", "--home", &b]);
+    let request = out.lines().last().unwrap().to_string();
+    let number = line(&out, "Check number: ");
+    let named = line(&out, "This device is ");
+    assert!(
+        named.contains(&format!("(\"device-{}\")", &named[..4])),
+        "{named}"
+    );
+
+    // No answer, or anything but yes, lets nobody in.
+    for answer in ["", "n\n", "\n"] {
+        let (code, out, err) = kibiina_in(&["invite", &request, "--home", &a], answer);
+        assert_eq!(code, Some(1), "{err}");
+        assert!(!out.contains("kib1-inv-"), "{out}");
+        assert!(err.contains(&format!("Check number: {number}")), "{err}");
+        assert!(err.contains("not let in"), "{err}");
+    }
+    let (_, members, _) = kibiina(&["members", "--home", &a]);
+    assert_eq!(
+        members.lines().count(),
+        2,
+        "only the owner and recovery: {members}"
+    );
+
+    let (code, out, err) = kibiina_in(&["invite", &request, "--home", &a], "y\n");
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.lines().last().unwrap().starts_with("kib1-inv-"),
+        "{out}"
+    );
+
+    // A second device taking a name already in use is pointed out, and a name
+    // cannot rewrite the screen around the number.
+    let name = named.split('"').nth(1).unwrap().to_string();
+    let (_, out, _) = kibiina(&["request", "--home", &c, "--label", &name]);
+    let twin = out.lines().last().unwrap().to_string();
+    let (_, _, err) = kibiina_in(&["invite", &twin, "--home", &a], "n\n");
+    assert!(err.contains("already has a device called"), "{err}");
+    let (_, out, _) = kibiina(&["request", "--home", &c, "--label", "x\u{1b}[2K\u{202e}y"]);
+    let hostile = out.lines().last().unwrap().to_string();
+    let (_, _, err) = kibiina_in(&["invite", &hostile, "--home", &a], "n\n");
+    assert!(
+        !err.contains('\u{1b}') && !err.contains('\u{202e}'),
+        "{err:?}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
 }
