@@ -24,7 +24,7 @@ Found on an Apple chip Mac, an Intel Mac and a Galaxy Note 10 on `0ce5877`
 - [ ] **Sprint 1, Android** (G-270). No hard links in the folder store or the hub. Done when the device check, the dogfood test and the app smoke test pass in Termux, and a phone can be the hub.
 - [ ] **Sprint 2, restore through a hub** (G-288). A restored device can sync and fetch at once, also when no admin device is left, and its refused tries do not shut out the address.
 - [ ] **Sprint 3, the long-running loop** (G-271). `hub --every` and `sync --every` send records written by other commands.
-- [ ] **Sprint 4, doctor** (G-291). A device in a hub circle is not told to set a shared folder.
+- [x] **Sprint 4, doctor** (G-291). A device in a hub circle is not told to set a shared folder.
 - [ ] **Sprint 5, poor links** (G-283, G-289). Say something while waiting, and report what `fetch` used.
 - [ ] **Sprint 6, small things** (G-287, G-290, G-292). Closed output, names of restored devices, the words reminder on other devices.
 

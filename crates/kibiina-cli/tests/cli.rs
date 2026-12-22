@@ -453,6 +453,14 @@ fn doctor_says_what_to_fix_and_changes_nothing() {
     std::fs::remove_dir_all(&folder).unwrap();
     let (_, out, _) = kibiina(&["doctor", "--home", &home]);
     assert!(out.contains("is not there right now"), "{out}");
+
+    // Neither a folder nor a hub: told to set one, and the hub is named too.
+    let lone = base.join("lone").to_string_lossy().into_owned();
+    kibiina(&["init", "farm", "--home", &lone]);
+    let (code, out, _) = kibiina(&["doctor", "--home", &lone]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(out.contains("no shared folder or hub is set"), "{out}");
+    assert!(out.contains("kibiina link"), "{out}");
 }
 
 #[test]
@@ -601,6 +609,15 @@ fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
             .windows(token.len())
             .any(|w| w == token.as_bytes())
     );
+
+    // G-291: a device that reaches the others through the hub has no shared
+    // folder, and doctor must not tell it to set one. It says which hub, and
+    // never shows the key.
+    let (_, doc, _) = kibiina(&["doctor", "--home", &home_a]);
+    assert!(!doc.contains("no shared folder"), "{doc}");
+    assert!(!doc.contains("kibiina sync --folder"), "{doc}");
+    assert!(doc.contains("through the hub at"), "{doc}");
+    assert!(!doc.contains(&token), "{doc}");
 
     // The second device is linked with the one pasted line, then joins.
     let (_, out, _) = kibiina(&["request", "--home", &home_b, "--label", "farm phone"]);

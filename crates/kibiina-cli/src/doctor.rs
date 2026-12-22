@@ -128,12 +128,17 @@ pub fn run(home: &Path, label: &str) -> Result<Findings, String> {
     ));
 
     println!();
-    println!("The shared folder");
+    println!("How your devices reach each other");
     match p.folder() {
+        // A hub is the other road (G-291): no folder is needed on this device.
+        None if p.hub().is_some() => ok(&format!(
+            "this device syncs through the hub at {}",
+            p.hub().unwrap_or_default()
+        )),
         None => fix(
             &mut f,
-            "no shared folder is set, so nothing can reach your other devices",
-            "kibiina sync --folder <the shared folder>",
+            "no shared folder or hub is set, so nothing can reach your other devices",
+            "kibiina sync --folder <the shared folder>   (or, if a hub is running: kibiina link <the link line>)",
         ),
         Some(dir) => {
             if !dir.is_dir() {
@@ -161,7 +166,7 @@ pub fn run(home: &Path, label: &str) -> Result<Findings, String> {
     if other_devices == 0 {
         note(
             &mut f,
-            "this is the only device in the circle, so losing it loses everything the folder cannot give back",
+            "this is the only device in the circle, so losing it loses everything the shared place cannot give back",
             "add a second device: on it, install Kibiina and run `kibiina setup`",
         );
     } else {
