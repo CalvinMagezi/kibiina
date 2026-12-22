@@ -30,6 +30,8 @@ fn is_plain(text: &str) -> bool {
 
 fn git(root: &Path, args: &[&str]) -> Option<String> {
     let out = Command::new("git")
+        // `status` must not rewrite the index, which is watched below and would rebuild each time.
+        .arg("--no-optional-locks")
         .arg("-C")
         .arg(root)
         .args(args)
