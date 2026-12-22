@@ -1042,8 +1042,11 @@ impl Profile {
 
     /// Who a hub should talk to, worked out from the control log: every member
     /// that has not been removed, with whether it is an admin. The recovery
-    /// member is included as an ordinary member, so a blank device holding the
-    /// eight words can still reach the hub to restore. The version is the number
+    /// member is listed as an admin (ADR-0038). A blank device holding the
+    /// eight words reaches the hub with its key to restore, and when it has
+    /// restored it tells the hub about its own new key, which only an admin may
+    /// do. The words already let their holder make a new admin of the circle,
+    /// so this gives them nothing more. The version is the number
     /// of control entries held, which only grows, so a hub can tell a newer
     /// roster from an old one without a clock.
     pub fn hub_roster(&self) -> Result<HubRoster, Error> {
@@ -1054,7 +1057,7 @@ impl Profile {
             .filter(|m| !m.is_removed())
             .filter_map(|m| {
                 let key = kibiina_crypto::hubkey::public_in_agreement(&m.agreement)?;
-                Some((key, !m.recovery && m.current_role() == Role::Admin))
+                Some((key, m.recovery || m.current_role() == Role::Admin))
             })
             .collect();
         Ok(HubRoster {

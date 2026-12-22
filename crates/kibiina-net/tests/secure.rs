@@ -279,3 +279,38 @@ fn a_round_with_nothing_new_is_cheap_on_the_secure_road() {
     // The whole first connection: hello (102) and answer (50) plus the work.
     assert!(after.sent + after.received < 2_000, "{after:?}");
 }
+
+/// G-297. A device that holds the link line but is not on the roster yet (one
+/// just restored or just invited) must not shut the listed devices out. It used
+/// to count as a failed try for its address, and ten of them closed the door on
+/// everyone behind that address for a minute.
+#[test]
+fn an_unlisted_device_retrying_does_not_shut_out_the_listed_ones() {
+    let t = Tmp::new("sec-no-lockout");
+    let s = Secure::new();
+    let (secret, public) = device(1);
+    // Default rules: ten failed tries from one address shut it out.
+    let h = secure_hub(&t, &s, public);
+    let (stranger, _) = device(2);
+    let c = s.client(h.addr(), stranger);
+    for _ in 0..40 {
+        assert!(c.list("0123456789abcdef/").is_err());
+    }
+    // The listed device, on the same address, still gets in.
+    let ok = s.client(h.addr(), secret);
+    ok.put_if_absent(&name(1), b"still open").unwrap();
+    assert_eq!(ok.get(&name(1)).unwrap().unwrap(), b"still open");
+    // The stranger is still refused, and a wrong link secret still counts.
+    assert!(c.list("0123456789abcdef/").is_err());
+    let mut bad = s.link(secret);
+    bad.psk = [3; 32];
+    let guesser = kibiina_net::HttpStore::secure_with_retry(s.url(h.addr()), bad, Retry::instant());
+    for _ in 0..12 {
+        let _ = guesser.list("x/");
+    }
+    let shut = s.client(h.addr(), secret);
+    assert!(
+        shut.list("0123456789abcdef/").is_err(),
+        "wrong secrets must still shut the address"
+    );
+}

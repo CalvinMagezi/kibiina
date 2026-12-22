@@ -273,7 +273,8 @@ impl HttpStore {
                             .map_err(|e| {
                                 Fail::transient(format!(
                                     "the secure hello to the hub failed ({e}). The hub may be \
-                                     off, may not have this device on its list, or the link line \
+                                     off, may not have this device on its list yet (a device that is an \
+                                     admin adds it when it runs `kibiina sync`), or the link line \
                                      may be wrong"
                                 ))
                             })?,

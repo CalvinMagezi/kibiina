@@ -683,6 +683,109 @@ fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// G-288. Every device but the hub is lost. The words restore a blank device
+/// from the hub alone, and then `sync` and `fetch` work at once on that device's
+/// own key, with no other device running first. Strangers that retry on the way
+/// do not shut anyone out.
+#[test]
+fn restore_with_only_the_hub_left_then_sync_and_fetch_work_at_once() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    struct Stop(std::process::Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let base = scratch("lost-all");
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (hub_home, home_a, blank) = (p("hubhome"), p("a"), p("blank"));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+        .args(["hub", "--home", &hub_home, "--listen", "127.0.0.1:0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let _hub = Stop(child);
+    let mut link = String::new();
+    while let Some(Ok(l)) = lines.next() {
+        if let Some(rest) = l.trim().strip_prefix("kibiina link ") {
+            link = rest.to_string();
+            break;
+        }
+    }
+    assert!(link.starts_with("khub://"), "{link}");
+
+    // The only device writes, keeps a file, syncs, and is then lost.
+    let (code, out, err) = kibiina(&["init", "farm", "--home", &home_a, "--hub", &link]);
+    assert_eq!(code, Some(0), "{err}");
+    let words: Vec<String> = out
+        .lines()
+        .filter_map(|l| {
+            let (n, w) = l.trim().split_once(". ")?;
+            (n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) && !w.contains(' '))
+                .then(|| w.to_string())
+        })
+        .collect();
+    assert_eq!(words.len(), 8, "{out}");
+    kibiina(&["add", "farm.note", "bought", "feed", "--home", &home_a]);
+    let src = p("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(base.join("src/notes.txt"), b"herd list").unwrap();
+    assert_eq!(kibiina(&["keep", &src, "--home", &home_a]).0, Some(0));
+    assert_eq!(kibiina(&["sync", "--home", &home_a]).0, Some(0));
+
+    // A blank device restores from the hub. The hub does not know its own key.
+    let phrase = words.join(" ");
+    let (code, out, err) = kibiina_in(&["restore", "--home", &blank, "--hub", &link], &phrase);
+    assert_eq!(code, Some(0), "{out} {err}");
+    assert!(out.contains("Got it back"), "{out}");
+    assert!(
+        !out.contains("not on the hub's list"),
+        "the restore left the device unlisted: {out}"
+    );
+
+    // Strangers that hold the line but are not listed retry a few times. They
+    // must not shut the address out for the restored device (G-297).
+    for n in 0..4 {
+        let (code, out, _) = kibiina(&["link", &link, "--home", &p(&format!("stranger{n}"))]);
+        assert_eq!(code, Some(0));
+        assert!(out.contains("secure hello"), "{out}");
+    }
+
+    // The restored device works on its own key, at once.
+    let (code, out, err) = kibiina(&["sync", "--home", &blank]);
+    assert_eq!(code, Some(0), "{out} {err}");
+    let out_dir = p("fetched");
+    let (code, _, err) = kibiina(&["fetch", &out_dir, "--home", &blank]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(
+        std::fs::read(base.join("fetched/notes.txt")).unwrap(),
+        b"herd list"
+    );
+    kibiina(&[
+        "add",
+        "farm.note",
+        "after",
+        "the",
+        "restore",
+        "--home",
+        &blank,
+    ]);
+    let (code, _, err) = kibiina(&["sync", "--home", &blank]);
+    assert_eq!(code, Some(0), "{err}");
+    let (_, list, _) = kibiina(&["list", "--home", &blank]);
+    assert!(
+        list.contains("bought feed") && list.contains("after the restore"),
+        "{list}"
+    );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Any command opens a home, and that used to fix the device's name for good.
 #[test]
 fn a_label_given_later_still_names_a_device_that_has_not_joined() {
