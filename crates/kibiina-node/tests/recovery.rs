@@ -702,3 +702,96 @@ fn g034_only_an_admin_can_replace_the_words() {
     assert_eq!(roles.iter().filter(|r| *r == "recovery").count(), 1);
     assert!(!roles.iter().any(|r| r == "removed"));
 }
+
+/// G-049: a restore that broke after it read the circle can be run again.
+#[test]
+fn g049_a_restore_that_broke_part_way_can_be_run_again() {
+    let w = world("g049a");
+    let store = DirBlindStore::new(w.folder.clone());
+    let mut a = Profile::open(&w.t.path("blank-a"), "new laptop").unwrap();
+    let pa = a.restore_plan(&w.words).unwrap();
+    a.restore_adopt(&pa, &store).unwrap();
+    // The link breaks here. The command is closed and run again.
+    drop(a);
+    let mut a = Profile::open(&w.t.path("blank-a"), "new laptop").unwrap();
+    a.restore(&w.words, &store).expect("the second try works");
+    assert_eq!(texts(&a), vec!["first note", "12 litres"]);
+}
+
+/// G-049: a device that lost its turn must not upload what it signed, or the
+/// recovery member's log forks and the words stop working.
+#[test]
+fn g049_a_slow_device_that_was_overtaken_uploads_nothing() {
+    let mut w = world("g049b");
+    let store = DirBlindStore::new(w.folder.clone());
+    let mut a = Profile::open(&w.t.path("blank-a"), "new laptop").unwrap();
+    let mut b = Profile::open(&w.t.path("blank-b"), "new phone").unwrap();
+    let pa = a.restore_plan(&w.words).unwrap();
+    let pb = b.restore_plan(&w.words).unwrap();
+    for (p, plan) in [(&mut a, &pa), (&mut b, &pb)] {
+        p.restore_adopt(plan, &store).unwrap();
+        p.restore_read(plan, &store).unwrap();
+    }
+    let ca = a.restore_claim(&pa, &store, now()).unwrap().unwrap();
+    assert!(store.put_if_absent(&ca.0, &ca.1).unwrap());
+    a.restore_finish(&pa).unwrap(); // signed, but the link is too slow to send
+    b.set_claim_stale_ms_for_tests(1000);
+    let cb = b.restore_claim(&pb, &store, now() + 5000).unwrap().unwrap();
+    assert!(store.put_if_absent(&cb.0, &cb.1).unwrap());
+    b.restore_finish(&pb).unwrap();
+    b.sync_with(&store).unwrap();
+    // The link comes back for a.
+    let err = a.sync_with(&store).expect_err("a has lost its turn");
+    assert!(
+        err.to_string().contains("another device took over"),
+        "{err}"
+    );
+    w.owner.sync().unwrap();
+    assert_eq!(w.owner.fork_count().unwrap(), 0);
+    // The words still work.
+    let mut c = Profile::open(&w.t.path("blank-c"), "third").unwrap();
+    c.restore(&w.words, &store)
+        .expect("the words still open the circle");
+}
+
+/// G-049: a person who knows the other device has stopped need not wait the
+/// whole 15 minutes, but a turn just taken is still not snatched.
+#[test]
+fn g049_a_person_can_take_over_a_dead_restore_after_two_minutes() {
+    let w = world("g049c");
+    let store = DirBlindStore::new(w.folder.clone());
+    let mut a = Profile::open(&w.t.path("blank-a"), "new laptop").unwrap();
+    let mut b = Profile::open(&w.t.path("blank-b"), "new phone").unwrap();
+    let pa = a.restore_plan(&w.words).unwrap();
+    let pb = b.restore_plan(&w.words).unwrap();
+    for (p, plan) in [(&mut a, &pa), (&mut b, &pb)] {
+        p.restore_adopt(plan, &store).unwrap();
+        p.restore_read(plan, &store).unwrap();
+    }
+    let taken = now();
+    let ca = a.restore_claim(&pa, &store, taken).unwrap().unwrap();
+    assert!(store.put_if_absent(&ca.0, &ca.1).unwrap());
+    let minute = 60_000;
+    assert!(
+        b.restore_claim(&pb, &store, taken + 3 * minute)
+            .unwrap()
+            .is_none()
+    );
+    b.take_over_restore_turn();
+    assert!(
+        b.restore_claim(&pb, &store, taken + minute)
+            .unwrap()
+            .is_none()
+    );
+    let cb = b
+        .restore_claim(&pb, &store, taken + 3 * minute)
+        .unwrap()
+        .expect("taken over");
+    assert!(cb.0.ends_with("-0001.claim"), "{}", cb.0);
+    // A holder whose clock ran an hour ahead can be taken over too.
+    assert!(
+        b.restore_claim(&pb, &store, taken - 60 * minute)
+            .unwrap()
+            .is_some()
+    );
+}

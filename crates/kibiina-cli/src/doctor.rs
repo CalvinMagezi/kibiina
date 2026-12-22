@@ -202,7 +202,7 @@ pub fn run(home: &Path, label: &str, ask_hub: bool) -> Result<Findings, String> 
         None => fix(
             &mut f,
             "the eight words have never been tested",
-            "echo \"<your eight words>\" | kibiina restore-test   (or run it and type them)",
+            "kibiina restore-test   (it asks for the eight words and keeps them hidden)",
         ),
         Some(_) => ok("the eight words were tested"),
     }

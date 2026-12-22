@@ -154,7 +154,8 @@ case "$step" in
     code="$(getcode "${1:-}" "request code")"
     role="${2:-writer}"
     s="$(now_ms)"
-    k invite "$code" --role "$role" > "$lab/invite.out" 2>&1; rc=$?
+    # The question and the check number go to the screen, the invite to the file.
+    k invite "$code" --role "$role" > "$lab/invite.out"; rc=$?
     e="$(now_ms)"
     inv="$(tail -n 1 "$lab/invite.out")"
     case "$inv" in kib1-*) ;; *) note "invite as $role" FAIL "$((e - s))" "no invite made"; cat "$lab/invite.out" >&2; exit 1 ;; esac

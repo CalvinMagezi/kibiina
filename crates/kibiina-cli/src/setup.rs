@@ -309,20 +309,7 @@ fn in_circle(home: &Path, name: &str, folder: Option<&Path>) -> Result<(), Strin
             } else {
                 format!("@{}", typed_path(&ans))
             };
-            // The same reader as every other command: it caps the size of a file
-            // and understands the ways an editor saves one (G-221).
-            let code = crate::friendly::read_code(std::slice::from_ref(&request))?;
-            let (who, name) = kibiina_node::peek::request_summary(&code)
-                .map_err(|e| crate::friendly::plain(&e))?;
             println!();
-            println!(
-                "This request is from \"{name}\", device {}.",
-                &who.to_hex()[..8]
-            );
-            println!("The new device printed the same number when it made the request.");
-            if !yes("Does that match, and do you want to let it in?")? {
-                return Err("not let in. Nothing was changed.".into());
-            }
             let out = out_dir().join(format!("kibiina-invite-{}.txt", crate::friendly::stamp()));
             call(
                 "invite",
