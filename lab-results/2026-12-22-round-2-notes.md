@@ -23,3 +23,13 @@ phone made 6, the old limit was 10). Tests cover it.
 Not run: Galaxy A32, a loop left over a day (G-304), a throttled or paid link
 (G-311), `sweep --yes` on a live store, the 14 day soak, the offline page fix on
 a phone browser (G-286), iPad or Safari, a restore done by another person.
+
+## Hub soak, started 2026-12-22 20:15 UTC, build `37a549c`
+
+Keeper: the Intel Mac on mains power, sleep disabled. Probe: the Galaxy Note 10,
+on USB power with a wake lock, one sync a minute. Both stay at home on the same
+Wi-Fi. Throwaway circle. The binary is a copy kept beside the soak folder, so
+later installs do not change it. The first two probes passed. The 14 days end on
+2027-01-05.
+
+The same two devices also carry the day-long loop of G-304 during the first day.
