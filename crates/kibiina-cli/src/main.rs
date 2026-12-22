@@ -40,7 +40,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "invite",
-        "let a device in: invite <request code or @file> [--role R] [--kinds a,b] [--out FILE]",
+        "let a device in: invite <request code or @file> [--role R] [--kinds a,b] [--out FILE] [--yes]",
         "",
     ),
     (
@@ -115,12 +115,12 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "restore",
-        "get a circle back on a blank device, from the eight words",
+        "get a circle back on a blank device, from the eight words: restore [--show] [--take-over]",
         "",
     ),
     (
         "restore-test",
-        "prove the words and the folder rebuild the circle",
+        "prove the words and the folder rebuild the circle: restore-test [--show]",
         "",
     ),
     (
@@ -195,6 +195,8 @@ struct Args {
     days: Option<u64>,
     keep: Option<usize>,
     yes: bool,
+    show: bool,
+    take_over: bool,
     every: Option<u64>,
     hub: Option<String>,
     hub_opts: hub::HubOpts,
@@ -218,6 +220,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         days: None,
         keep: None,
         yes: false,
+        show: false,
+        take_over: false,
         every: None,
         hub: None,
         hub_opts: hub::HubOpts::default(),
@@ -261,6 +265,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
                     })?);
             }
             "--yes" => a.yes = true,
+            "--show" => a.show = true,
+            "--take-over" => a.take_over = true,
             "--hub" => a.hub = Some(value()?),
             "--lan" => a.hub_opts.lan = true,
             "--listen" => a.hub_opts.listen = Some(value()?),
@@ -320,10 +326,23 @@ fn home_dir(a: &Args) -> Result<PathBuf, String> {
 
 /// Text that another device wrote, made safe to print. A control character in a
 /// label or a record could move the cursor, rewrite earlier lines or set the
-/// terminal's title, so each one shows as a question mark (G-135).
+/// terminal's title, so each one shows as a question mark (G-135). So do the
+/// marks that reorder a line, which could move digits of a check number.
 fn clean(s: &str) -> String {
+    let reorders = |c| {
+        matches!(
+            c,
+            '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+        )
+    };
     s.chars()
-        .map(|c| if c.is_control() { '?' } else { c })
+        .map(|c| {
+            if c.is_control() || reorders(c) {
+                '?'
+            } else {
+                c
+            }
+        })
         .collect()
 }
 
@@ -332,26 +351,51 @@ fn short(d: &DeviceId) -> String {
 }
 
 /// The eight words are read from the keyboard or a pipe. They are never taken
-/// from an option, so they do not end up in a shell history.
-fn read_words() -> Result<String, String> {
+/// from an option, so they do not end up in a shell history. At a keyboard they
+/// stay hidden unless `--show` asks, because a screen is looked at and keeps
+/// its scroll-back (G-035).
+fn read_words(show: bool) -> Result<String, String> {
     use std::io::{BufRead, IsTerminal, Read};
-    let mut s = String::new();
-    if std::io::stdin().is_terminal() {
-        eprintln!("Type the eight words, then press Enter (they will show on the screen):");
-        // A person at the keyboard ends the line with Enter. Waiting for the
-        // end of the input would need Ctrl-D, which nobody knows.
-        std::io::stdin()
-            .lock()
-            .take(4096)
-            .read_line(&mut s)
-            .map_err(|e| e.to_string())?;
-    } else {
+    let e = |e: std::io::Error| e.to_string();
+    if !std::io::stdin().is_terminal() {
+        let mut s = String::new();
         std::io::stdin()
             .take(4096)
             .read_to_string(&mut s)
-            .map_err(|e| e.to_string())?;
+            .map_err(e)?;
+        return Ok(s);
     }
-    Ok(s)
+    // Hidden typing hides mistakes too, so a word that is not a word is said
+    // at once and the person types again.
+    let mut tries = 3;
+    loop {
+        eprintln!(
+            "Type the eight words, then press Enter ({}):",
+            if show {
+                "they will show on the screen"
+            } else {
+                "they stay hidden as you type; --show shows them"
+            }
+        );
+        // A person at the keyboard ends the line with Enter. Waiting for the
+        // end of the input would need Ctrl-D, which nobody knows.
+        let s = if show {
+            let mut s = String::new();
+            std::io::stdin()
+                .lock()
+                .take(4096)
+                .read_line(&mut s)
+                .map_err(e)?;
+            s
+        } else {
+            rpassword::read_password().map_err(e)?
+        };
+        tries -= 1;
+        match kibiina_backup::words::decode(&s) {
+            Err(why) if tries > 0 && !s.is_empty() => eprintln!("{why}."),
+            _ => return Ok(s),
+        }
+    }
 }
 
 fn when(ms: Option<u64>, now: u64) -> String {
@@ -365,6 +409,62 @@ fn when(ms: Option<u64>, now: u64) -> String {
                 d => format!("{d} days ago"),
             }
         }
+    }
+}
+
+/// A device that was given no name is named from its own id, which is unique:
+/// two devices both listed as `this device` cannot be told apart (G-290, G-315).
+fn name_if_unnamed(p: &mut Profile, a: &Args, kind: &str) -> Result<(), String> {
+    if a.label == DEFAULT_LABEL && p.label() == DEFAULT_LABEL {
+        let name = format!("{kind}-{}", &p.device_id().to_hex()[..4]);
+        p.rename_before_joining(&name)
+            .map_err(|e| friendly::plain(&e))?;
+    }
+    Ok(())
+}
+
+/// Show who is asking and wait for the admin to say the numbers match (G-137,
+/// G-110, G-325). A request travels by chat or file, where it can be swapped.
+/// All of it goes to stderr, so the invite alone is on stdout.
+fn confirm_request(p: &Profile, request: &str, role: &str, yes: bool) -> Result<(), String> {
+    let e = |e: kibiina_core::Error| friendly::plain(&e);
+    let asked = kibiina_node::peek::request_summary(request).map_err(e)?;
+    let members = p.members().map_err(e)?;
+    let name = clean(&asked.label);
+    eprintln!(
+        "A request from \"{name}\", device {}, to join as {role}.",
+        short(&asked.device)
+    );
+    eprintln!("Check number: {}", asked.check_number);
+    // A name is free text, so another member may already carry it (G-023).
+    let same = |a: &str| a.trim().to_lowercase() == asked.label.trim().to_lowercase();
+    for (d, label, _) in &members {
+        if *d != asked.device && same(label) {
+            eprintln!(
+                "Careful: this circle already has a device called \"{}\" ({}). Anyone can choose any name: go by the numbers.",
+                clean(label),
+                short(d)
+            );
+        }
+    }
+    if yes {
+        return Ok(());
+    }
+    eprintln!(
+        "Ask whoever holds the new device to read you its check number, on a call or face to face, not in the chat the request came in."
+    );
+    eprint!("Is it the same number? Let it in? [y/N]: ");
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .map_err(|e| e.to_string())?;
+    if matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
+        Ok(())
+    } else {
+        Err(
+            "not let in. Nothing was changed. (A script that has compared the number adds --yes.)"
+                .into(),
+        )
     }
 }
 
@@ -539,6 +639,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     match cmd {
         "init" => {
             let name = need(0, "a name for the circle")?;
+            name_if_unnamed(&mut p, a, "device")?;
             let made = p.init(&name).map_err(e)?;
             println!(
                 "Circle started. This device ({}) is its admin.",
@@ -697,11 +798,11 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         "restore" => {
             // Two devices restored with no name would both read `this device`
             // to everyone else. Name it from its own id, which is unique (G-290).
-            if a.label == DEFAULT_LABEL && p.label() == DEFAULT_LABEL {
-                let name = format!("restored-{}", &p.device_id().to_hex()[..4]);
-                p.rename_before_joining(&name).map_err(e)?;
+            name_if_unnamed(&mut p, a, "restored")?;
+            if a.take_over {
+                p.take_over_restore_turn();
             }
-            let (r, hub_note) = hub::restore(&mut p, &home, &read_words()?)?;
+            let (r, hub_note) = hub::restore(&mut p, &home, &read_words(a.show)?)?;
             println!("Got it back: {} entries.", r.entries);
             if let Some(m) = hub_note {
                 println!("{m}");
@@ -724,7 +825,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             ]);
         }
         "restore-test" => {
-            let words = read_words()?;
+            let words = read_words(a.show)?;
             // Send everything this device holds first, so the test compares like with like.
             let roads = hub::roads(&p, &home).map_err(
                 |_| "restore-test needs --folder <the shared folder> or --hub <the hub's line>",
@@ -814,11 +915,16 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             );
         }
         "request" => {
+            name_if_unnamed(&mut p, a, "device")?;
             let code = p.join_request_code();
             println!(
-                "This device is {} (\"{}\"). Whoever lets it in sees this number: check that it matches.",
+                "This device is {} (\"{}\").",
                 short(&p.device_id()),
-                a.label
+                clean(p.label())
+            );
+            println!("Check number: {}", p.join_check_number());
+            println!(
+                "Whoever lets it in is asked for this number. Read it to them on a call or face to face."
             );
             let fold = a
                 .folder
@@ -847,12 +953,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 Role::parse(&a.role).ok_or("the role is admin, writer, contributor or reader")?;
             let request = friendly::read_code(&a.positional)?;
             friendly::expect_kind(&request, "request")?;
-            let (who, name) = kibiina_node::peek::request_summary(&request).map_err(e)?;
-            println!(
-                "Letting in \"{name}\", device {}. The new device shows the same number: if it does not, stop and run `kibiina remove {}`.",
-                short(&who),
-                short(&who)
-            );
+            confirm_request(&p, &request, &a.role, a.yes)?;
             let code = p.invite(&request, role, &a.kinds).map_err(e)?;
             // The hub must know the new device before it first calls.
             if let Some(m) = hub::push_roster(&p, &home) {
