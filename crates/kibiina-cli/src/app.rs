@@ -7,15 +7,17 @@ use std::path::{Path, PathBuf};
 use kibiina_core::hex;
 use kibiina_crypto::OsEntropy;
 use kibiina_node::Profile;
-use kibiina_node::app::serve::Server;
+use kibiina_node::app::serve::{Server, choose_port, remember_port, remembered_port};
 use kibiina_node::app::{
-    Carried, Installer, Outcome, PackInput, ReleaseKey, pack, parse_fingerprint, read_folder,
-    show_fingerprint,
+    Carried, Installer, Outcome, PackInput, Refusal, ReleaseKey, UpdateReport, find_secrets, pack,
+    parse_fingerprint, promises_to_confirm, read_folder, show_fingerprint,
 };
 
 use super::{Args, friendly, hub};
 
 const KEY_MAGIC: &str = "kibiina-app-key/1";
+const MISSED: &str =
+    "Note: at least one release between the one you had and this one never reached this device.";
 
 fn opt<'a>(a: &'a Args, name: &str) -> Option<&'a str> {
     a.app_opts
@@ -157,6 +159,17 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                 })
                 .transpose()?;
             let (files, skipped) = read_folder(Path::new(&folder)).map_err(e)?;
+            let secrets = find_secrets(&files, &a.allow_secrets);
+            if !secrets.is_empty() {
+                for (path, why) in &secrets {
+                    println!("  {path}: {why}");
+                }
+                return Err("nothing was made. A release is public: every phone gets a copy and anyone holding the file can read it. Take these out of the folder, or, if you are sure one is not a secret, add --allow-secret <path>".into());
+            }
+            let entry = opt(a, "--entry").unwrap_or("index.html");
+            let promises = files
+                .iter()
+                .any(|(p, b)| p == entry && promises_to_confirm(b));
             let c = pack(
                 &key,
                 &PackInput {
@@ -164,7 +177,8 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                     version,
                     created_ms: now_ms(),
                     prev,
-                    entry: opt(a, "--entry").unwrap_or("index.html"),
+                    entry,
+                    allow_secrets: &a.allow_secrets,
                 },
                 files,
                 &OsEntropy,
@@ -190,6 +204,11 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
             for (path, why) in &skipped {
                 println!("  left out: {path} ({why})");
             }
+            if !promises {
+                println!(
+                    "Note: {entry} does not say when it has started, so a phone cannot put a broken version of it aside by itself. If an earlier release did say so, phones will put this one aside. See docs/APP_DELIVERY.md, \"Writing an app for this\"."
+                );
+            }
             Ok(())
         }
         "install" => {
@@ -212,6 +231,9 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                 .install_carried(&c, pin_arg(a)?)
                 .map_err(|x| x.to_string())?;
             println!("{name} is now at version {}.", s.version);
+            if s.missed {
+                println!("{MISSED}");
+            }
             Ok(())
         }
         "status" => {
@@ -250,6 +272,11 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                     Ok(None) => println!("{name}: nothing installed yet."),
                     Err(x) => println!("{name}: PROBLEM: {x}"),
                 }
+                if let Ok(Some(v)) = inst.failed_to_start() {
+                    println!(
+                        "  version {v} did not start on this device and was put aside. Tell the publisher."
+                    );
+                }
             }
             if !any {
                 println!("No apps on this device.");
@@ -272,12 +299,22 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
         }
         "serve" => {
             let inst = installer(home, a)?;
-            let port: u16 = opt(a, "--port")
-                .unwrap_or("8787")
-                .parse()
-                .map_err(|_| "--port is a number")?;
-            let srv = Server::start(home.join("apps"), inst.app(), port)
-                .map_err(|x| format!("could not listen on port {port}: {x}"))?;
+            let apps = home.join("apps");
+            let asked: Option<u16> = opt(a, "--port")
+                .map(|p| p.parse().map_err(|_| "--port is a number"))
+                .transpose()?;
+            let port = choose_port(&apps, inst.app(), asked).map_err(|x| x.to_string())?;
+            let before = remembered_port(&apps, inst.app());
+            let srv = Server::start(apps.clone(), inst.app(), port).map_err(|x| {
+                format!("could not listen on port {port}: {x}. It may be running already")
+            })?;
+            let port = srv.addr().port();
+            if let Some(old) = before.filter(|old| *old != port) {
+                println!(
+                    "Note: this app was on port {old}. The browser takes port {port} for a different site, so what the app saved there stays there."
+                );
+            }
+            remember_port(&apps, inst.app(), port).map_err(|x| x.to_string())?;
             println!(
                 "Open http://localhost:{} in the browser on this device. Only this device can reach it. Press Ctrl-C to stop.",
                 srv.addr().port()
@@ -288,7 +325,7 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
         "" => {
             println!("kibiina app key new <file> | key show <file>");
             println!(
-                "kibiina app pack <folder> --app NAME --version N --key FILE --out FILE [--entry index.html] [--prev ID]"
+                "kibiina app pack <folder> --app NAME --version N --key FILE --out FILE [--entry index.html] [--prev ID] [--allow-secret PATH]"
             );
             println!(
                 "kibiina app put <file>                  (in a circle: send it to every device)"
@@ -321,10 +358,27 @@ pub fn run_circle(p: &mut Profile, home: &Path, a: &Args) -> Result<(), String> 
         }
         "update" => {
             let inst = installer(home, a)?;
-            let roads = hub::roads(p, home).unwrap_or_default();
-            let r = p
-                .app_update(&inst, roads.first().map(|r| r.store.as_ref()), pin_arg(a)?)
-                .map_err(|x| x.to_string())?;
+            let mut roads = hub::roads(p, home).unwrap_or_default();
+            // The folder first: it costs no data. Then the hub for the rest.
+            roads.sort_by_key(|r| r.stats.is_some());
+            let pin = pin_arg(a)?;
+            let mut roads = roads.iter().peekable();
+            let r = loop {
+                let road = roads.next();
+                let result = p.app_update(&inst, road.map(|r| r.store.as_ref()), pin);
+                let more = roads.peek().is_some()
+                    && matches!(
+                        result,
+                        Err(Refusal::Road(_))
+                            | Ok(UpdateReport {
+                                outcome: Outcome::Waiting { .. },
+                                ..
+                            })
+                    );
+                if !more {
+                    break result.map_err(|x| x.to_string())?;
+                }
+            };
             match r.outcome {
                 Outcome::UpToDate => println!("Up to date."),
                 Outcome::Updated { from, to } => println!(
@@ -340,6 +394,9 @@ pub fn run_circle(p: &mut Profile, home: &Path, a: &Args) -> Result<(), String> 
             }
             for why in &r.passed_over {
                 println!("  passed over: {why}");
+            }
+            if r.missed {
+                println!("{MISSED}");
             }
             Ok(())
         }

@@ -5,8 +5,11 @@
 
 pub mod circle;
 pub mod install;
+pub mod page;
 pub mod release;
+pub mod secrets;
 pub mod serve;
+pub mod trial;
 
 pub use circle::{KIND_RELEASE, Offer, Outcome, UpdateReport};
 pub use install::{Checked, Installed, Installer, Refusal, Switched};
@@ -14,6 +17,8 @@ pub use release::{
     Carried, FileEntry, Identity, Manifest, PackInput, ReleaseKey, SignedRelease, pack,
     parse_fingerprint, show_fingerprint,
 };
+pub use secrets::find_secrets;
+pub use trial::{Opening, promises_to_confirm};
 
 /// Files read from a folder as `(path, bytes)`, and `(path, why)` for those left out.
 pub type FolderFiles = (Vec<(String, Vec<u8>)>, Vec<(String, String)>);

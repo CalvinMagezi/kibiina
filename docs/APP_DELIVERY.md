@@ -45,7 +45,7 @@ given a fingerprint for (the pin).
 
 ## What a phone checks, and what each attack gets
 
-Each row is a test in `crates/kibiina-node/tests/app_delivery.rs`.
+Each row is a test in `crates/kibiina-node/tests/app_delivery.rs` or `app_safety.rs`.
 
 | Someone tries to | What happens |
 |------------------|--------------|
@@ -58,6 +58,9 @@ Each row is a test in `crates/kibiina-node/tests/app_delivery.rs`.
 | Write a release with wrong file bytes, or point it at wrong pieces | Refused at the door, or the right copy is used |
 | Cut the update half way (power, link) | The old version keeps running. A retry finishes without fetching again |
 | Change a file on the disk after install | It is not served (a 500) and the switch to it is refused |
+| Publish a version that opens a white page | Put aside after two openings, the one before runs (ADR-0041), if the app promises to say it started |
+| Switch versions while a page is open | The page keeps its whole version until closed (served worker) |
+| Fill the circle with junk releases | None is installed; each reason is said once with a count |
 | Swap the stored release for another publisher's | `current` fails, the pin is checked at every load |
 | Reach the local server by a web page (DNS rebinding) or with a path outside the list | 421 or 404 |
 
@@ -99,8 +102,8 @@ kibiina app rollback --app dairy                 # one step back, no signal need
 kibiina app clean --app dairy
 ```
 
-The pack step prints the release id. Give it to the next pack as `--prev` so the
-chain is recorded (it is not enforced, G-244).
+The pack step prints the release id. Give it to the next pack as `--prev`: a
+phone that never got a release in between then says so (it still updates).
 
 ## The secure context (measured)
 
@@ -110,7 +113,8 @@ secure context, so it cannot have a service worker. A page from
 there only. We checked in Chromium on 2026-12-06 with
 `scripts/lab/app-browser-check.mjs`: the page is a secure context, a worker
 registers and goes active, and **after the server was stopped the page still
-opened from its worker**. So the server is needed to update, not to run.
+opened from its worker**. The same script checks that an open page keeps its
+version during an update and that a version which does not start is put aside. So the server is needed to update, not to run.
 
 Not checked: Safari and iOS (no way to run the command there, G-232), Chrome on
 a real Android phone after a restart (G-242), and install to the home screen.
@@ -129,17 +133,44 @@ Nothing here was measured on a cheap phone (G-237).
 
 ## Writing an app for this
 
+Two lines make updates safe. In the first page:
+
+```html
+<script src="/kibiina-start.js" data-confirms-start></script>
+```
+
+and in your script, once the first screen works:
+
+```js
+window.kibiinaStarted?.();
+```
+
+- `app serve` makes `kibiina-start.js` and a service worker for each release, so the app opens with the server stopped and one page never mixes two versions. Do not add a file of that name, and do not write your own worker (if you must, leave this out with `data-no-worker`, name your cache from the `X-Kibiina-Release` header and take over on the next start, never mid-session).
+- The promise (`data-confirms-start`) lets a phone put a broken version aside by itself. **Once a release promises, every later one must**, or phones will put it aside. `app pack` says so when a release does not.
+- **Your stored records must still open in the version before.** To change how they are stored, first ship a version that reads both forms, then one that writes the new one (G-376).
 - Use script files, not inline script. The page policy forbids inline script and `eval` on purpose (it stops text from another device from running as code). Inline styles are fine.
-- Put no secret in the bundle. It is public code and a carried file is plain (G-240).
-- Use relative paths. Every file is named in the signed list; a path not in it is a 404.
-- If you use a service worker, name its cache from the `X-Kibiina-Version` header and take over on the next start, not mid-session (G-243, G-235).
-- Keep to the limits: 1,000 files, 64 MiB, 32 MiB a file (G-236).
+- Put no secret in the bundle. It is public code and a carried file is plain. `app pack` refuses what looks like a key or a settings file (`.env`, `.pem`, `id_rsa`, a publisher key); `--allow-secret <path>` passes one file you have checked. It catches mistakes, not everything.
+- Use relative paths, or paths from `/`. Every file is named in the signed list; a path not in it is a 404.
+- Keep to the limits: 1,000 files, 64 MiB, 32 MiB a file (G-236). The worker keeps a second copy in the browser (G-378).
 - Keep data in the app's own circle, not in the bundle (ADR-0035 point 4).
+
+## When an update goes wrong
+
+- **The new version does not start.** Open it a few times, about half a minute apart. The old one comes back by the fourth time, with no signal. `kibiina app status` says which version was put aside. `app serve` must be running.
+- **It starts but is wrong.** `kibiina app rollback --app <name>` goes back to the last version that was known to start.
+- **For everyone.** The publisher sends the old files again under a higher number.
+
+## Each app has its own address
+
+The first app gets `http://localhost:8787`, the next 8788, and each keeps its
+number. A browser takes each port for a different site: two apps on one port
+would share their cached pages and records, so `app serve` refuses it.
 
 ## Checks to run on real devices (nothing here has)
 
 Add each result to `LAB-RUN-1.md` under the device.
 
+0. On the A32, with a test app that promises: ship a broken version, open it until the old one returns, and time the first screen of a good one (ADR-0041).
 1. `sh scripts/lab/app-smoke.sh` on the M4 Mac, the Intel Mac and the A32 (in Termux, `docs/ANDROID.md`). Record the time of each step.
 2. On the A32: `app install` of a 2 MB app from a file moved by chat, then `app serve`, then open it in Chrome, add to the home screen, switch to airplane mode, close the server, open the app. This is the real test of the claim above.
 3. A version change by hub or folder with the link cut half way (pull the cable or turn Wi-Fi off) and resumed: the old version must run in between.
@@ -159,8 +190,12 @@ Add each result to `LAB-RUN-1.md` under the device.
 | `crates/kibiina-node/src/app/release.rs` | the manifest, the two signatures, the carried file, `pack` |
 | `crates/kibiina-node/src/app/install.rs` | the pin, the rules, stage and switch, rollback, clean |
 | `crates/kibiina-node/src/app/circle.rs` | `app.release` entries, `app_put`, `app_update` |
-| `crates/kibiina-node/src/app/serve.rs` | the loopback server |
+| `crates/kibiina-node/src/app/serve.rs` | the loopback server and the port of each app |
+| `crates/kibiina-node/src/app/trial.rs` | did the new version start |
+| `crates/kibiina-node/src/app/page.rs` | the start script and the worker |
+| `crates/kibiina-node/src/app/secrets.rs` | what `pack` refuses |
 | `crates/kibiina-crypto/src/pq_sign.rs` | the release key's ML-DSA functions, with their own label and context |
 | `crates/kibiina-cli/src/app.rs` | `kibiina app` |
-| `crates/kibiina-node/tests/app_delivery.rs` | 17 tests, real files and sockets |
+| `crates/kibiina-node/tests/app_delivery.rs`, `app_safety.rs` | real files and sockets |
+| `crates/kibiina-net/tests/app_hub.rs` | a release through a real hub on loopback |
 | `scripts/lab/app-smoke.sh`, `app-browser-check.mjs` | the story end to end, and the browser check |
