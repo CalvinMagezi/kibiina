@@ -59,6 +59,11 @@ until then). A device the hub does not list gets no answer and does not count
 as a failed try, so it cannot shut out the listed ones; the hub's log names the
 key once a minute.
 
+A restore that stops part way can be run again on the same device. If it says
+another device is restoring and you know that one was switched off, add
+`--take-over`, from 2 minutes after it started. A device that was in fact still
+working finds it was overtaken and sends nothing (ADR-0041).
+
 To keep the hub's own copy of the circle fresh as well, run it as a member:
 `kibiina hub --lan --every 60`. That is the hub loop of `docs/LAB.md`. It gives
 the circle one more full copy for `kibiina status` to count, and the hub then

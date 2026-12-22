@@ -26,6 +26,29 @@ use crate::profile::{Created, Device, Profile, now_ms, random32, seal_to};
 /// How many times a restore asks for its turn before giving up.
 const CLAIM_TRIES: usize = 120;
 
+/// How old a turn must be before a person may take it over (ADR-0041).
+const TAKE_OVER_MS: u64 = 2 * 60 * 1000;
+
+/// Where an unfinished restore is noted on this device. It holds `ADOPTED`,
+/// `LOST`, the name of the claim it signed under, or nothing.
+const RESTORE_NOTE: &str = "restore";
+const ADOPTED: &str = "adopted";
+const LOST: &str = "lost";
+
+const TURN_BUSY: &str = "another device is restoring right now: wait a few minutes and try again. If that device was switched off or gave up, restore again and take over its turn";
+const TURN_LOST: &str = "another device took over this restore, so this one must send nothing. Nothing is lost: restore again in a new, empty place";
+
+/// Whether this device may send what it wrote as the recovery member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Turn {
+    /// No restore is waiting to be sent.
+    Free,
+    /// Waiting, and this store is where the turn was taken: it is still ours.
+    Mine,
+    /// Waiting, and this store is not that one.
+    Elsewhere,
+}
+
 const OLD_WORDS: &str = "these are old recovery words: they were replaced. Use the newest card";
 
 /// What a restore found, in numbers a person can check.
@@ -648,7 +671,12 @@ impl Profile {
     /// recovery member's keys for the rest of the restore. Takes a second or so:
     /// this is where the Argon2id cost is paid.
     pub fn restore_plan(&self, phrase: &str) -> Result<RestorePlan, Error> {
-        if self.circle.is_some() {
+        let note = self.restore_note()?;
+        if note == LOST {
+            return Err(Error::BadEncoding(TURN_LOST));
+        }
+        // A restore that broke part way may be run again (G-323).
+        if self.circle.is_some() && note.is_empty() {
             return Err(Error::BadEncoding(
                 "this device already has a circle: restore on a blank one",
             ));
@@ -691,8 +719,19 @@ impl Profile {
                 ));
             }
         };
-        self.store.kv_set("circle", &circle.0)?;
-        self.circle = Some(Circle::new(circle));
+        match &self.circle {
+            Some(c) if c.id() != circle => {
+                return Err(Error::BadEncoding(
+                    "these words open another circle than the one this restore began with",
+                ));
+            }
+            Some(_) => {}
+            None => {
+                self.store.kv_set(RESTORE_NOTE, ADOPTED.as_bytes())?;
+                self.store.kv_set("circle", &circle.0)?;
+                self.circle = Some(Circle::new(circle));
+            }
+        }
         for (e, k) in &keys {
             self.learn_key(*e, *k)?;
         }
@@ -775,9 +814,10 @@ impl Profile {
     /// claim from the store first, with put-if-absent, which only one can win.
     /// Returns the claim to put, or `None` when another device holds a fresh
     /// claim for this seq: wait, read the log again and ask again. A claim that
-    /// is older than 15 minutes with no entry behind it is abandoned.
+    /// is older than 15 minutes with no entry behind it is abandoned, and
+    /// after [`Profile::take_over_restore_turn`], one older than 2 minutes.
     pub fn restore_claim(
-        &self,
+        &mut self,
         plan: &RestorePlan,
         store: &dyn BlindStore,
         now: u64,
@@ -805,7 +845,10 @@ impl Profile {
                     .map_err(io)?
                     .and_then(|b| b.get(..8).and_then(|x| <[u8; 8]>::try_from(x).ok()))
                     .map_or(0, u64::from_be_bytes);
-                if now.saturating_sub(made) <= self.claim_stale_ms {
+                // A person who says the holder has stopped is believed after a
+                // short while, whichever way the holder's clock was wrong.
+                let taken_over = self.take_over_turn && now.abs_diff(made) > TAKE_OVER_MS;
+                if !taken_over && now.saturating_sub(made) <= self.claim_stale_ms {
                     return Ok(None);
                 }
                 a + 1
@@ -813,7 +856,75 @@ impl Profile {
         };
         let mut body = now.to_be_bytes().to_vec();
         body.extend_from_slice(&random32()[..8]);
-        Ok(Some((format!("{stem}{attempt:04x}.claim"), body)))
+        let name = format!("{stem}{attempt:04x}.claim");
+        self.asked_claim = Some(name.clone());
+        Ok(Some((name, body)))
+    }
+
+    /// The person says the device that holds the restore turn has stopped.
+    /// Taking over from one that has not stopped is safe: it finds it was
+    /// overtaken and sends nothing (ADR-0041).
+    pub fn take_over_restore_turn(&mut self) {
+        self.take_over_turn = true;
+    }
+
+    fn restore_note(&self) -> Result<String, Error> {
+        Ok(self
+            .store
+            .kv_get(RESTORE_NOTE)?
+            .and_then(|v| String::from_utf8(v).ok())
+            .unwrap_or_default())
+    }
+
+    pub(crate) fn restore_over(&mut self) -> Result<(), Error> {
+        self.store.kv_set(RESTORE_NOTE, b"")
+    }
+
+    /// Did an earlier try sign this device's entry and not finish sending it?
+    /// A sync then finishes the restore.
+    pub fn restore_waits_to_send(&self) -> Result<bool, Error> {
+        Ok(self.restore_note()?.ends_with(".claim") && self.is_member())
+    }
+
+    fn is_member(&self) -> bool {
+        self.circle
+            .as_ref()
+            .is_some_and(|c| c.state().members.contains_key(&self.device_id()))
+    }
+
+    /// Before anything written as the recovery member is sent: has another
+    /// device taken the same seq? Its claim has the same stem and a higher
+    /// attempt. If so this restore is dead, for good (G-324).
+    pub(crate) fn restore_turn(&mut self, store: &dyn BlindStore) -> Result<Turn, Error> {
+        let note = self.restore_note()?;
+        if note == LOST {
+            return Err(Error::BadEncoding(TURN_LOST));
+        }
+        let parsed = note
+            .strip_suffix(".claim")
+            .and_then(|r| r.rsplit_once('-'))
+            .and_then(|(stem, a)| Some((format!("{stem}-"), u32::from_str_radix(a, 16).ok()?)));
+        let Some((stem, mine)) = parsed else {
+            return Ok(Turn::Free);
+        };
+        let claims = store
+            .list(&stem)
+            .map_err(|e| Error::Storage(e.to_string()))?;
+        let overtaken = claims.iter().any(|n| {
+            n.strip_prefix(&stem)
+                .and_then(|r| r.strip_suffix(".claim"))
+                .and_then(|a| u32::from_str_radix(a, 16).ok())
+                .is_some_and(|a| a > mine)
+        });
+        if overtaken {
+            self.store.kv_set(RESTORE_NOTE, LOST.as_bytes())?;
+            return Err(Error::BadEncoding(TURN_LOST));
+        }
+        Ok(if claims.contains(&note) {
+            Turn::Mine
+        } else {
+            Turn::Elsewhere
+        })
     }
 
     fn report(&self) -> Result<RestoreReport, Error> {
@@ -865,6 +976,13 @@ impl Profile {
         store: &dyn BlindStore,
     ) -> Result<RestoreReport, Error> {
         self.restore_adopt(&plan, store)?;
+        // An earlier try got as far as signing: only the sending is left. The
+        // sync looks at the turn before it reads or writes anything.
+        if self.restore_waits_to_send()? {
+            self.sync_with(store)?;
+            self.restore_over()?;
+            return self.report();
+        }
         self.restore_read(&plan, store)?;
         // Take a turn at the recovery member's log before writing to it (G-030).
         for _ in 0..CLAIM_TRIES {
@@ -878,6 +996,7 @@ impl Profile {
                     // Send our own news, the recovery member's entry and our
                     // pointer, so the circle is whole again.
                     self.sync_with(store)?;
+                    self.restore_over()?;
                     return Ok(report);
                 }
                 // Another device is restoring at this moment. Let it finish,
@@ -889,9 +1008,7 @@ impl Profile {
                 }
             }
         }
-        Err(Error::BadEncoding(
-            "another device is restoring right now: wait a few minutes and try again",
-        ))
+        Err(Error::BadEncoding(TURN_BUSY))
     }
 
     /// The last step of a restore, once the log has been read: the recovery
@@ -908,6 +1025,14 @@ impl Profile {
             .is_some_and(|m| m.recovery && !m.is_removed());
         if !is_recovery {
             return Err(Error::BadEncoding(OLD_WORDS));
+        }
+        if self.is_member() {
+            return Ok(report);
+        }
+        // Noted before the entry is written, so a stop in between cannot leave
+        // a signed entry that nothing holds back.
+        if let Some(claim) = self.asked_claim.take() {
+            self.store.kv_set(RESTORE_NOTE, claim.as_bytes())?;
         }
         for role in [Role::Admin, Role::Writer] {
             let sealed = self

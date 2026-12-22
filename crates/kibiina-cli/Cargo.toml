@@ -19,6 +19,8 @@ kibiina-net = { path = "../kibiina-net" }
 kibiina-backup = { path = "../kibiina-backup" }
 kibiina-node = { path = "../kibiina-node" }
 kibiina-sync = { path = "../kibiina-sync" }
+# Reads the recovery words without showing them (G-035).
+rpassword = "7.5"
 
 [lints]
 workspace = true

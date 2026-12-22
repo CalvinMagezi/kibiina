@@ -207,6 +207,20 @@ export class Kibiina {
     return this.engine.joinRequestCode();
   }
 
+  /** The number to read to whoever lets this device in. Show it beside the code. */
+  checkNumber(): string {
+    return this.engine.joinCheckNumber();
+  }
+
+  /**
+   * As an admin: the number of a request you received. Show it, and call
+   * `invite` only once the person says their device shows the same one. A
+   * request can be swapped on its way (spec 02).
+   */
+  checkNumberOf(requestCode: string): string {
+    return this.engine.requestCheckNumber(requestCode.trim());
+  }
+
   /** As an admin: let a device in. Returns the invite to send back. */
   async invite(requestCode: string, role: Role, kinds: string[] = []): Promise<string> {
     this.needWriter();
@@ -489,8 +503,15 @@ export class Kibiina {
 
   // ---- getting it back ---------------------------------------------------------
 
-  /** On a blank device: get the circle back from the eight words. */
-  async restore(words: string): Promise<{ entries: number; newestMs: number | null }> {
+  /**
+   * On a blank device: get the circle back from the eight words. It can be run
+   * again if it broke part way. Set `takeOver` only when the person says the
+   * other device that was restoring has stopped.
+   */
+  async restore(
+    words: string,
+    opts: { takeOver?: boolean } = {},
+  ): Promise<{ entries: number; newestMs: number | null }> {
     this.needWriter();
     const store = this.need();
     const prefix = this.engine.restoreBegin(words);
@@ -498,22 +519,31 @@ export class Kibiina {
     const files = await this.fetchAll(store, names);
     this.engine.restoreAdopt(names, files.names, files.files);
     await this.commit();
-    await this.sync(); // read the whole log
-    this.engine.restoreCheck(); // refuses a card that was replaced
-    // Take a turn at the recovery member's log. Two devices restoring at once
-    // would fork it, so each puts a numbered claim that only one can win (G-030).
-    let waited = 0;
-    for (;;) {
-      const names = await store.list(prefix);
-      const claims = await this.fetchAll(store, names.filter((n) => n.endsWith(".claim")));
-      const claim = this.engine.restoreClaim(names, claims.names, claims.files);
-      if (claim && (await store.putIfAbsent(claim[0], claim[1]))) break;
-      if (++waited > 150) {
-        throw new KibiinaError("Another device is restoring right now. Wait a few minutes and try again.", "other");
-      }
-      // Someone else has the turn. Let them finish, read what they wrote, ask again.
-      await new Promise((r) => setTimeout(r, 2000));
+    if (opts.takeOver) this.engine.takeOverRestoreTurn();
+    if (this.engine.restoreWaitsToSend()) {
+      // An earlier try signed and did not finish sending. Only send.
       await this.sync();
+    } else {
+      await this.sync(); // read the whole log
+      this.engine.restoreCheck(); // refuses a card that was replaced
+      // Take a turn at the recovery member's log. Two devices restoring at once
+      // would fork it, so each puts a numbered claim that only one can win (G-030).
+      let waited = 0;
+      for (;;) {
+        const names = await store.list(prefix);
+        const claims = await this.fetchAll(store, names.filter((n) => n.endsWith(".claim")));
+        const claim = this.engine.restoreClaim(names, claims.names, claims.files);
+        if (claim && (await store.putIfAbsent(claim[0], claim[1]))) break;
+        if (++waited > 150) {
+          throw new KibiinaError(
+            "Another device is restoring right now. Wait a few minutes and try again. If that device was switched off, try again and take over.",
+            "other",
+          );
+        }
+        // Someone else has the turn. Let them finish, read what they wrote, ask again.
+        await new Promise((r) => setTimeout(r, 2000));
+        await this.sync();
+      }
     }
     const r = JSON.parse(this.engine.restoreFinish()) as { entries: number; newestMs: number | null };
     await this.commit();
