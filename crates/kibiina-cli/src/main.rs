@@ -681,8 +681,11 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             friendly::next(&steps);
         }
         "restore" => {
-            let r = hub::restore(&mut p, &home, &read_words()?)?;
+            let (r, hub_note) = hub::restore(&mut p, &home, &read_words()?)?;
             println!("Got it back: {} entries.", r.entries);
+            if let Some(m) = hub_note {
+                println!("{m}");
+            }
             if let Some(ms) = r.newest_ms {
                 let now = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)

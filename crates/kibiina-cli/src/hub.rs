@@ -323,30 +323,43 @@ pub fn restore(
     p: &mut Profile,
     home: &Path,
     words: &str,
-) -> Result<kibiina_node::recover::RestoreReport, String> {
+) -> Result<(kibiina_node::recover::RestoreReport, Option<String>), String> {
     let secure_hub = p
         .hub()
         .is_some_and(|a| HubUrl::parse(a).is_ok_and(|u| u.hub_public.is_some()));
     if secure_hub {
         let addr = p.hub().unwrap_or_default().to_string();
         let mut failed = None;
-        let r = p.restore_with(words, |secret| match hub_road(&addr, home, secret) {
-            Ok(r) => r.store,
-            Err(m) => {
-                failed = Some(m);
-                Box::new(kibiina_sync::MemBlindStore::new())
+        let mut recovery = None;
+        let r = p.restore_with(words, |secret| {
+            recovery = Some(*secret);
+            match hub_road(&addr, home, secret) {
+                Ok(r) => r.store,
+                Err(m) => {
+                    failed = Some(m);
+                    Box::new(kibiina_sync::MemBlindStore::new())
+                }
             }
         });
         if let Some(m) = failed {
             return Err(m);
         }
-        return r.map_err(|e| e.to_string());
+        let report = r.map_err(|e| e.to_string())?;
+        // The hub knows the recovery member and no one else yet. This device
+        // has a new key of its own, so the recovery member, which the hub lists
+        // as an admin, tells the hub about it now (G-288). Without this the
+        // restored device is refused by the hub until another admin device has
+        // synced, and with every other device lost that is never.
+        let note = recovery.and_then(|s| send_roster(p, home, &s, true));
+        return Ok((report, note));
     }
     let roads = roads(p, home).map_err(|_| {
         "restore needs --folder <the shared folder> or --hub <the hub's line>".to_string()
     })?;
-    p.restore(words, roads[0].store.as_ref())
-        .map_err(|e| e.to_string())
+    let report = p
+        .restore(words, roads[0].store.as_ref())
+        .map_err(|e| e.to_string())?;
+    Ok((report, None))
 }
 
 /// A hub that is a member sets its roster from its own copy of the circle.
@@ -366,14 +379,22 @@ pub fn follow_circle(p: &Profile, roster: &Roster) {
 /// it last did. This is how removing a device from the circle cuts it off the
 /// hub (ADR-0023). Says nothing when there is nothing to say.
 pub fn push_roster(p: &Profile, home: &Path) -> Option<String> {
+    let me = p.channel_public();
+    let r = p.hub_roster().ok()?;
+    if !r.devices.iter().any(|(k, admin)| *admin && *k == me) {
+        return None;
+    }
+    send_roster(p, home, &p.channel_secret(), false)
+}
+
+/// Send the hub the roster this device's copy of the circle gives, speaking as
+/// the device whose channel key is `secret`: this device's own, or on a restore
+/// the recovery member's. `restoring` only changes the words of the notice.
+fn send_roster(p: &Profile, home: &Path, secret: &[u8; 32], restoring: bool) -> Option<String> {
     let addr = p.hub()?;
     let url = HubUrl::parse(addr).ok()?;
     let hub_public = url.hub_public?;
     let r = p.hub_roster().ok()?;
-    let me = p.channel_public();
-    if !r.devices.iter().any(|(k, admin)| *admin && *k == me) {
-        return None;
-    }
     let mark = home.join("hub-roster.sent");
     let tag = format!("{} {}", kibiina_core::hex::encode(&hub_public), r.version);
     if read_secret(&mark).as_deref() == Some(tag.as_str()) {
@@ -384,7 +405,7 @@ pub fn push_roster(p: &Profile, home: &Path) -> Option<String> {
     let client = HttpStore::secure(
         url,
         Link {
-            device_secret: p.channel_secret(),
+            device_secret: *secret,
             hub_public,
             psk,
         },
@@ -395,18 +416,44 @@ pub fn push_roster(p: &Profile, home: &Path) -> Option<String> {
         .map(|(k, a)| (*k, if *a { Level::Admin } else { Level::Member }))
         .collect();
     match client.send_roster(r.version, &devices) {
-        Ok(_) => {
-            // 409 means the hub already holds this version or a newer one.
+        Ok(true) => {
             let _ = write_secret(&mark, &tag);
             Some(format!(
                 "The hub now knows which {} devices the circle has.",
                 devices.len()
             ))
         }
+        Ok(false) => {
+            // The hub holds this version or a newer one. That is fine for a
+            // device that is already on its list. A restoring device may not
+            // be, so say what to do rather than let its next sync fail.
+            let _ = write_secret(&mark, &tag);
+            (restoring && !hub_lists(p, home)).then(not_listed_note)
+        }
+        Err(e) if restoring => Some(format!(
+            "The records are back, but the hub would not take this device onto its list ({e}). {}",
+            not_listed_note()
+        )),
         Err(e) => Some(format!(
             "Could not tell the hub which devices the circle has ({e}). Run `kibiina sync` again, or a device you just added cannot use the hub yet."
         )),
     }
+}
+
+/// Can this device get through the hub's door with its own key? A cheap list.
+fn hub_lists(p: &Profile, home: &Path) -> bool {
+    match hub_road(p.hub().unwrap_or_default(), home, &p.channel_secret()) {
+        Ok(road) => road.store.list("").is_ok(),
+        Err(_) => false,
+    }
+}
+
+fn not_listed_note() -> String {
+    "This device is not on the hub's list yet, so `kibiina sync` will be refused. \
+     A device of the circle that is an admin runs `kibiina sync` once and the hub learns it. \
+     If every other device is lost, stop the hub, move its `hub.roster` file aside, start it again \
+     and run `kibiina sync` here first: an empty hub belongs to the first device that gets through."
+        .into()
 }
 
 /// One way to reach the circle's files.

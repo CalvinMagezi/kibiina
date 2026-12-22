@@ -46,7 +46,18 @@ device you remove from the circle is off the hub's list at the next admin sync.
 A new device can use the line before it has joined: `kibiina link ...`, then
 `kibiina join <invite code>`. A blank device restores with
 `kibiina restore --hub <line>` and the eight words (the words are the recovery
-member's key, which the hub always lists).
+member's key, which the hub always lists as an admin, ADR-0038). When it has
+read the circle, the restore tells the hub about its own new key, so `kibiina
+sync` and `kibiina fetch` work on that device at once, even when every other
+device is lost. A hub whose list was made before ADR-0038 cannot take that
+(G-298): the restore says so, and the way out is for an admin device to run
+`kibiina sync` after any change, or, with every other device lost, for the
+person who runs the hub to move its `hub.roster` file aside and start it again,
+then run `kibiina sync` on the restored device first (an empty hub belongs to
+the first device that gets through, so do it at once and do not share the line
+until then). A device the hub does not list gets no answer and does not count
+as a failed try, so it cannot shut out the listed ones; the hub's log names the
+key once a minute.
 
 To keep the hub's own copy of the circle fresh as well, run it as a member:
 `kibiina hub --lan --every 60`. That is the hub loop of `docs/LAB.md`. It gives

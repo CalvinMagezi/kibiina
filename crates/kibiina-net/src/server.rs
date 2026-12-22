@@ -131,6 +131,8 @@ struct Fail {
 }
 
 struct Shared {
+    /// When each unlisted key was last written to the log.
+    strangers: Mutex<HashMap<[u8; 32], Instant>>,
     cfg: HubConfig,
     key: [u8; 32],
     loopback: bool,
@@ -174,6 +176,30 @@ impl Shared {
             }
             None => false,
         }
+    }
+
+    /// A caller that passed the handshake but is not on the roster. Never
+    /// counted as a failed try. Logged once a minute for each key.
+    fn note_stranger(&self, device: &[u8; 32], ip: IpAddr) {
+        let now = Instant::now();
+        let mut m = self.strangers.lock().unwrap();
+        if m.len() > 256 {
+            m.retain(|_, t| now.duration_since(*t) < FAIL_WINDOW);
+            if m.len() > 256 {
+                return;
+            }
+        }
+        if m.get(device)
+            .is_some_and(|t| now.duration_since(*t) < FAIL_WINDOW)
+        {
+            return;
+        }
+        m.insert(*device, now);
+        drop(m);
+        self.log(&format!(
+            "{ip}: device {} is not on this hub's list, so it got no answer. A new or restored device is listed when an admin device runs `kibiina sync`",
+            hex(&device[..6])
+        ));
     }
 
     fn note_fail(&self, ip: IpAddr) {
@@ -278,6 +304,7 @@ impl Hub {
             used: Mutex::new(0),
             busy: Mutex::new(HashSet::new()),
             fails: Mutex::new(HashMap::new()),
+            strangers: Mutex::new(HashMap::new()),
             connections: AtomicUsize::new(0),
             per_address: Mutex::new(HashMap::new()),
             tmp_n: AtomicU64::new(0),
@@ -540,7 +567,13 @@ fn meet(sh: &Arc<Shared>, stream: TcpStream, ip: IpAddr) -> Option<(Wire, [u8; 3
                 hex(&device[..6])
             ));
         } else {
-            sh.note_fail(ip);
+            // This caller holds the link line's secret, so it is no guesser,
+            // and counting it against the address would shut out the devices
+            // that are on the list (G-143, G-297). A device just restored or
+            // just invited looks exactly like this until an admin device has
+            // told the hub about it. Say so in the log, once a minute for
+            // each such key, so whoever runs the hub can see why.
+            sh.note_stranger(&device, ip);
             return None;
         }
     }
