@@ -4,6 +4,7 @@ mod common;
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use common::*;
@@ -577,6 +578,37 @@ fn an_unreachable_hub_gives_up_in_plain_words() {
         "{e}"
     );
     assert_eq!(c.stats().snapshot().retries, 2);
+}
+
+/// G-283: a person on a link that is down is told, on every wait, that the
+/// hub is not answering and how many tries are left. Before this the client
+/// slept in silence for half a minute.
+#[test]
+fn a_hub_that_does_not_answer_is_said_on_every_wait() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    drop(l);
+    let mut retry = Retry::instant();
+    retry.attempts = 4;
+    let said = std::sync::Arc::new(Mutex::new(Vec::<String>::new()));
+    let sink = said.clone();
+    let c =
+        HttpStore::with_retry(url(addr), TOKEN, retry).with_notice(std::sync::Arc::new(move |m| {
+            sink.lock().unwrap().push(m.to_string())
+        }));
+    assert!(c.list("aa/").is_err());
+    let said = said.lock().unwrap();
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert!(
+        said[0].contains("slow or out of reach")
+            && said[0].contains("cannot reach the hub")
+            && said[0].contains("try 2 of 4"),
+        "{}",
+        said[0]
+    );
+    assert!(said[2].contains("try 4 of 4"), "{}", said[2]);
+    // The long advice stays in the final error, not in each wait.
+    assert!(!said[0].contains("Nothing is lost"), "{}", said[0]);
 }
 
 #[test]

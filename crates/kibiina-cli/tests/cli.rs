@@ -641,12 +641,13 @@ fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
     kibiina(&["sync", "--home", &home_a]);
     kibiina(&["sync", "--home", &home_b]);
     let out_dir = p("fetched");
-    let (code, _, err) = kibiina(&["fetch", &out_dir, "--home", &home_b]);
+    let (code, out, err) = kibiina(&["fetch", &out_dir, "--home", &home_b]);
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(
         std::fs::read(base.join("fetched/notes.txt")).unwrap(),
         b"herd list"
     );
+    assert!(out.contains("of data from the hub at"), "{out}");
 
     // The words restore a blank device from the hub alone, through the
     // recovery member's key (a blank device is not on the hub's list), and the restore test passes.
@@ -761,12 +762,21 @@ fn restore_with_only_the_hub_left_then_sync_and_fetch_work_at_once() {
     let (code, out, err) = kibiina(&["sync", "--home", &blank]);
     assert_eq!(code, Some(0), "{out} {err}");
     let out_dir = p("fetched");
-    let (code, _, err) = kibiina(&["fetch", &out_dir, "--home", &blank]);
+    let (code, out, err) = kibiina(&["fetch", &out_dir, "--home", &blank]);
     assert_eq!(code, Some(0), "{err}");
     assert_eq!(
         std::fs::read(base.join("fetched/notes.txt")).unwrap(),
         b"herd list"
     );
+    // G-289: fetch says what it used. Here the pieces came from the hub.
+    assert!(
+        out.contains("This used about ") && out.contains("of data from the hub at"),
+        "{out}"
+    );
+    // Again: nothing is missing, so nothing is downloaded, and it says so.
+    let (code, out, err) = kibiina(&["fetch", &out_dir, "--home", &blank]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("This used no data"), "{out}");
     kibiina(&[
         "add",
         "farm.note",
@@ -945,8 +955,13 @@ fn sweep_removes_old_versions_only_when_told() {
         "{out}"
     );
     assert!(count_files(&base.join("shared/blobs")) < before);
-    let (code, _, err) = kibiina(&["fetch", &out_dir, "--home", &home]);
+    let (code, out, err) = kibiina(&["fetch", &out_dir, "--home", &home]);
     assert_eq!(code, Some(0), "{err}");
+    // G-289: a shared folder is not mobile data, and the command says so.
+    assert!(
+        out.contains("This used no mobile data: it read the folder"),
+        "{out}"
+    );
     assert_eq!(
         std::fs::read(base.join("restored/night.bak"))
             .unwrap()

@@ -369,6 +369,7 @@ fn when(ms: Option<u64>, now: u64) -> String {
 fn sync_road(p: &mut Profile, road: &hub::Road, say_where: bool) -> Result<(), String> {
     let e = |e: kibiina_core::Error| friendly::plain(&e);
     let used_before = road.stats.as_ref().map(|s| s.snapshot());
+    let word = hub::Ticker::for_person(road.stats.clone());
     let r = p.sync_with(road.store.as_ref()).map_err(e)?;
     if say_where {
         println!("With {}:", road.name);
@@ -395,6 +396,7 @@ fn sync_road(p: &mut Profile, road: &hub::Road, say_where: bool) -> Result<(), S
         println!("Warning: a device may have been copied. Ask the admin to check.");
     }
     let n = p.keep_send_chunks(road.store.as_ref()).map_err(e)?;
+    drop(word);
     if n > 0 {
         println!("{n} pieces of kept files were sent.");
     }
@@ -1072,13 +1074,37 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         "fetch" => {
             let root = need(0, "the folder to write into")?;
             let roads = hub::roads(&p, &home).unwrap_or_default();
+            let road = roads.first();
+            let used_before = road.and_then(|r| r.stats.as_ref()).map(|s| s.snapshot());
+            let word = hub::Ticker::for_person(road.and_then(|r| r.stats.clone()));
             let r = p
-                .keep_fetch(Path::new(&root), roads.first().map(|r| r.store.as_ref()))
+                .keep_fetch(Path::new(&root), road.map(|r| r.store.as_ref()))
                 .map_err(e)?;
+            drop(word);
             println!(
                 "Done. {} written, {} removed, {} already the same.",
                 r.written, r.removed, r.unchanged
             );
+            // Say what it used (G-289): a person on paid data is owed this.
+            match (road, used_before) {
+                (Some(rd), Some(before)) => {
+                    let now = rd.stats.as_ref().map(|s| s.snapshot()).unwrap_or(before);
+                    let used = (now.sent - before.sent) + (now.received - before.received);
+                    if used == 0 {
+                        println!("This used no data: every piece was already on this device.");
+                    } else {
+                        println!(
+                            "This used about {} of data from {}.",
+                            hub::human_bytes(used),
+                            rd.name
+                        );
+                    }
+                }
+                (Some(rd), None) => println!("This used no mobile data: it read {}.", rd.name),
+                (None, _) => {
+                    println!("This used no data: it used only what this device already held.")
+                }
+            }
             for path in &r.waiting {
                 println!(
                     "  not here yet: {path} (its pieces have not arrived: sync and try again)"

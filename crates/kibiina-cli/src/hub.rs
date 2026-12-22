@@ -149,6 +149,68 @@ pub fn check(r: &Road) -> Result<String, String> {
     })
 }
 
+/// Says "still working" while a slow hub call goes on (G-283). Silent when
+/// the call is quick: the first word comes after `first`, then one every
+/// `every`. It stops when dropped.
+pub struct Ticker {
+    stop: Option<std::sync::mpsc::Sender<()>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Ticker {
+    pub fn start(
+        stats: Option<Arc<Stats>>,
+        first: std::time::Duration,
+        every: std::time::Duration,
+        say: impl Fn(&str) + Send + 'static,
+    ) -> Self {
+        let Some(stats) = stats else {
+            return Self {
+                stop: None,
+                thread: None,
+            };
+        };
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let before = stats.snapshot();
+        let thread = std::thread::spawn(move || {
+            let mut wait = first;
+            // A message or a closed channel both mean "finished".
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(wait) {
+                let now = stats.snapshot();
+                let used = (now.sent - before.sent) + (now.received - before.received);
+                say(&format!(
+                    "still working with the hub, about {} of data so far. Ctrl-C stops it; nothing is lost.",
+                    human_bytes(used)
+                ));
+                wait = every;
+            }
+        });
+        Self {
+            stop: Some(tx),
+            thread: Some(thread),
+        }
+    }
+
+    /// The usual timing for a person at a screen.
+    pub fn for_person(stats: Option<Arc<Stats>>) -> Self {
+        Self::start(
+            stats,
+            std::time::Duration::from_secs(4),
+            std::time::Duration::from_secs(10),
+            |m| eprintln!("kibiina: {m}"),
+        )
+    }
+}
+
+impl Drop for Ticker {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
 pub fn human_bytes(n: u64) -> String {
     match n {
         0..=999 => format!("{n} bytes"),
@@ -308,7 +370,9 @@ pub fn hub_road(addr: &str, home: &Path, device_secret: &[u8; 32]) -> Result<Roa
             )
         }
         None => HttpStore::new(url, &token),
-    };
+    }
+    // A person on a slow link must not face a blank screen (G-283).
+    .with_notice(Arc::new(|m| eprintln!("kibiina: {m}")));
     Ok(Road {
         name: format!("the hub at {addr}"),
         stats: Some(c.stats()),
@@ -482,4 +546,66 @@ pub fn roads(p: &Profile, home: &Path) -> Result<Vec<Road>, String> {
         return Err("no shared folder is set on this device yet. Say where it is: kibiina sync --folder <the shared folder>, or link a hub: kibiina link <the line the hub printed>".into());
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    fn collect() -> (Arc<Mutex<Vec<String>>>, impl Fn(&str) + Send + 'static) {
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let sink = said.clone();
+        (said, move |m: &str| {
+            sink.lock().unwrap().push(m.to_string())
+        })
+    }
+
+    /// G-283: a quick call says nothing, a slow one says it is still working.
+    #[test]
+    fn the_ticker_is_silent_when_quick_and_speaks_when_slow() {
+        let (said, say) = collect();
+        let t = Ticker::start(
+            Some(Arc::new(Stats::default())),
+            Duration::from_secs(30),
+            Duration::from_secs(30),
+            say,
+        );
+        drop(t);
+        assert!(said.lock().unwrap().is_empty());
+
+        let (said, say) = collect();
+        let t = Ticker::start(
+            Some(Arc::new(Stats::default())),
+            Duration::from_millis(30),
+            Duration::from_millis(30),
+            say,
+        );
+        std::thread::sleep(Duration::from_millis(200));
+        drop(t);
+        let said = said.lock().unwrap();
+        assert!(said.len() >= 2, "{said:?}");
+        assert!(
+            said[0].contains("still working with the hub"),
+            "{}",
+            said[0]
+        );
+        assert!(said[0].contains("0 bytes of data so far"), "{}", said[0]);
+    }
+
+    /// A folder road has no counter, so there is nothing to say about data.
+    #[test]
+    fn the_ticker_does_nothing_without_a_hub() {
+        let (said, say) = collect();
+        let t = Ticker::start(
+            None,
+            Duration::from_millis(1),
+            Duration::from_millis(1),
+            say,
+        );
+        std::thread::sleep(Duration::from_millis(30));
+        drop(t);
+        assert!(said.lock().unwrap().is_empty());
+    }
 }

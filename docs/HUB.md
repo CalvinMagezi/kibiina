@@ -108,7 +108,8 @@ The client assumes the link will drop.
 - An upload larger than 256 KiB goes in pieces. After a break the client asks how much arrived and sends the rest. A cut costs at most the piece in flight.
 - Every object has its SHA-256 on the way in and on the way out.
 - Waits double (1 s up to 20 s) and the client gives up only after six tries in a row that moved nothing. A failed round loses nothing: the device keeps its records and tries again.
-- `kibiina sync` prints how many bytes it used, for a person on paid data.
+- `kibiina sync` and `kibiina fetch` print how many bytes they used, for a person on paid data (`fetch` also says when it used none).
+- Nothing waits in silence: each wait before a new try says what failed and which try is next, and a call that runs past four seconds says `still working` with the data used so far, every ten seconds (G-283).
 
 ## The wire, for anyone writing another client
 

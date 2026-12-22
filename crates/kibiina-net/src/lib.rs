@@ -19,7 +19,7 @@ pub mod server;
 pub mod url;
 pub mod wire;
 
-pub use client::{HttpStore, Retry, Stats};
+pub use client::{HttpStore, Notice, Retry, Stats};
 pub use roster::{Level, Roster, RosterError};
 pub use server::{Hub, HubConfig, HubHandle, MAX_OBJECT, SecureConfig};
 pub use url::HubUrl;

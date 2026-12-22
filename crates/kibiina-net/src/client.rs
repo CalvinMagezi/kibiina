@@ -168,7 +168,13 @@ pub struct HttpStore {
     conn: Mutex<Option<BufReader<Wire>>>,
     lists: Mutex<HashMap<String, (String, Vec<String>)>>,
     stats: Arc<Stats>,
+    /// Told a plain sentence each time a try fails and the client waits.
+    notice: Option<Notice>,
 }
+
+/// Where the client says it is waiting (G-283). The command prints it, so a
+/// person on a slow link sees a word before the tries run out.
+pub type Notice = Arc<dyn Fn(&str) + Send + Sync>;
 
 impl HttpStore {
     /// `token` is the hub's shared secret. It is not kept in the address.
@@ -185,7 +191,15 @@ impl HttpStore {
             conn: Mutex::new(None),
             lists: Mutex::new(HashMap::new()),
             stats: Arc::new(Stats::default()),
+            notice: None,
         }
+    }
+
+    /// Say it, in one plain sentence, each time a try failed and the client
+    /// is about to wait and try again.
+    pub fn with_notice(mut self, notice: Notice) -> Self {
+        self.notice = Some(notice);
+        self
     }
 
     /// A client for the secure road: the device's own key, the hub's pinned
@@ -469,7 +483,17 @@ impl HttpStore {
             .base
             .saturating_mul(1u32 << (stuck - 1).min(10))
             .min(self.retry.max);
-        std::thread::sleep(f.wait.unwrap_or(backoff));
+        let wait = f.wait.unwrap_or(backoff);
+        if let Some(say) = &self.notice {
+            say(&format!(
+                "The hub is slow or out of reach ({}). Trying again in {} seconds (try {} of {}).",
+                short_reason(&f.msg),
+                wait.as_secs().max(1),
+                stuck + 1,
+                self.retry.attempts
+            ));
+        }
+        std::thread::sleep(wait);
         Ok(())
     }
 
@@ -495,6 +519,13 @@ impl HttpStore {
         // Names use only a-z 0-9 . _ - and /, which need no escaping.
         format!("/?list={prefix}")
     }
+}
+
+/// The first clause of a failure, for a person: the long advice stays in the
+/// final error.
+fn short_reason(msg: &str) -> &str {
+    let end = msg.find(". ").unwrap_or(msg.len());
+    &msg[..end]
 }
 
 fn io_err(msg: &str) -> StoreError {
