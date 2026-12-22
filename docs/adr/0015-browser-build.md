@@ -25,7 +25,7 @@ laptop compiles C code that does not build for the browser.
 
 - The engine API is a set of strings and bytes. Records and members cross as JSON, so the TypeScript types are written by hand next to the Rust.
 - A tab holds the whole circle in memory. At 20,000 entries that is a few tens of megabytes. Opening replays and verifies every entry: 4.2 s on this machine and 16.8 s with the CPU slowed four times (S48). That is the number that will force a trusted snapshot before a circle grows past a few years (G-037).
-- Device secrets sit in IndexedDB in the clear (G-001). A stolen unlocked iPad exposes the device key. Removal is the defence, and it works (S52). Since ADR-0041 they are locked with a non-extractable key, which does not stop a script on the origin.
+- Device secrets sit in IndexedDB in the clear (G-001). A stolen unlocked iPad exposes the device key. Removal is the defence, and it works (S52). Since ADR-0046 they are locked with a non-extractable key, which does not stop a script on the origin.
 - No browser other than Chromium was tested here. Safari behaviour on an iPad is unknown until the maintainers run S40 to S44 on it.
 
 ## Revisit

@@ -32,7 +32,7 @@ async function storeFromPage(): Promise<BlindStoreClient | undefined> {
     const wiped = offered !== null || hash.has("token");
     // Wiped before anything is waited for, so the token is gone from the address at once.
     if (wiped) history.replaceState(null, "", location.pathname);
-    // The address and token are kept locked beside the keys (ADR-0041). An older
+    // The address and token are kept locked beside the keys (ADR-0046). An older
     // version kept them in localStorage in the clear: move them once.
     const old = localStorage.getItem("kibiina.store");
     if (old !== null) {

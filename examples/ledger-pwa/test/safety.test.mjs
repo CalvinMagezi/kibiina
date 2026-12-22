@@ -1,4 +1,4 @@
-// What the browser app keeps, and what it accepts (ADR-0041, G-001, G-262,
+// What the browser app keeps, and what it accepts (ADR-0046, G-001, G-262,
 // G-177, G-178). Headless Chromium only.
 //
 //   ./scripts/web-test.sh

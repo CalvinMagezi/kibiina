@@ -70,9 +70,9 @@ no small-order keys). The crates are in ADR-0006.
 | Platform | Device key at rest | Known weakness |
 |----------|--------------------|----------------|
 | Native (laptop, phone) | Operating system keystore where one exists, else a file with owner-only permissions | A file is readable by anyone with the unlocked account |
-| Browser and installed PWA | IndexedDB, locked with a non-extractable WebCrypto AES-256-GCM key in the same database (ADR-0041). WebCrypto cannot hold a portable Ed25519 key everywhere, so signing runs in WebAssembly | Any script on the origin can still open and use it. A stolen unlocked iPad exposes it. Assume a copied browser profile does too. Without a secure context it is not locked. Mitigation: removal by an admin (02) |
+| Browser and installed PWA | IndexedDB, locked with a non-extractable WebCrypto AES-256-GCM key in the same database (ADR-0046). WebCrypto cannot hold a portable Ed25519 key everywhere, so signing runs in WebAssembly | Any script on the origin can still open and use it. A stolen unlocked iPad exposes it. Assume a copied browser profile does too. Without a secure context it is not locked. Mitigation: removal by an admin (02) |
 
-This is a real gap, narrowed by ADR-0041 and tracked as G-001 in `docs/GAPS.md`.
+This is a real gap, narrowed by ADR-0046 and tracked as G-001 in `docs/GAPS.md`.
 
 ## Identity is not a person
 

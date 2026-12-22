@@ -38,6 +38,6 @@ says it supersedes the old one.
 | 0036 | A file bigger than one blob is kept as parts and a manifest | accepted |
 | 0037 | Retiring old versions of kept files from a store you own | accepted |
 | 0038 | The recovery member lists a restored device on the hub | proposed |
-| 0041 | Keys in the browser are locked with a key that cannot be exported | accepted, amends 0015 |
+| 0046 | Keys in the browser are locked with a key that cannot be exported | accepted, amends 0015 |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

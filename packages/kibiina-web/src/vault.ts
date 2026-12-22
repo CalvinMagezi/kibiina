@@ -1,5 +1,5 @@
 /**
- * Locks the secrets this device keeps in IndexedDB (ADR-0041).
+ * Locks the secrets this device keeps in IndexedDB (ADR-0046).
  *
  * The lock is an AES-256-GCM key made by the browser's WebCrypto with
  * `extractable: false`, kept as a key object in the same database. So:

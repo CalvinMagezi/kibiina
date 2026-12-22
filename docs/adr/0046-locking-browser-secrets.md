@@ -1,4 +1,4 @@
-# ADR-0041: Keys in the browser are locked with a key that cannot be exported
+# ADR-0046: Keys in the browser are locked with a key that cannot be exported
 
 Status: accepted 2026-12-22. Amends ADR-0015 (which left them in the clear).
 

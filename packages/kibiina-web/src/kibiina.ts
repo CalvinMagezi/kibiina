@@ -89,7 +89,7 @@ export class Kibiina {
   }
 
   /**
-   * Are the keys on this device locked (ADR-0041)? False on an address that is
+   * Are the keys on this device locked (ADR-0046)? False on an address that is
    * not secure, where the browser has no WebCrypto.
    */
   get secretsLocked(): boolean {
