@@ -28,9 +28,10 @@ cp "$bin" "$T/kit/kibiina"
 chmod 755 "$T/kit/kibiina"
 cd "$T"
 
+answer="" # typed at a question, if the step asks one. A step never waits for a keyboard.
 pair() { # pair DEVICE STEP [ARG]
   dev="$1"; shift
-  HOME="$T/home" KIBIINA_BIN="$bin" KIBIINA_LAB_HOME="$T/$dev" KIBIINA_LAB_LABEL="$dev" \
+  printf '%s\n' "$answer" | HOME="$T/home" KIBIINA_BIN="$bin" KIBIINA_LAB_HOME="$T/$dev" KIBIINA_LAB_LABEL="$dev" \
     sh "$T/kit/lab/lab-pair.sh" "$@" > "$T/step.out" 2>&1 ||
     { echo "lab-kit-test: FAIL at $dev $1" >&2; cat "$T/step.out" >&2; exit 1; }
 }
@@ -39,7 +40,10 @@ fingerprint() { sed -n 's/.*fingerprint \([0-9a-f]*\).*/\1/p' "$T/step.out" | he
 echo "== lab-pair: start, request, invite, join, export, import, write, check"
 pair keeper start
 pair joiner request
-pair keeper invite "$T/keeper/../joiner/out/joiner-request.txt"
+# Letting a device in asks whether the check numbers match (G-325): here they do.
+answer=y
+pair keeper invite "$T/joiner/out/joiner-request.txt"
+answer=""
 invite="$(ls "$T"/keeper/out/keeper-invite-*.txt)"
 pair joiner join "$invite"
 pair keeper export

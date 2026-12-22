@@ -26,6 +26,14 @@ pub fn plain(e: &kibiina_core::Error) -> String {
     if text.contains("this device is not in a circle yet") {
         return "this device is not in a circle yet. Run `kibiina setup` and it will ask what you want.".into();
     }
+    if text.contains("take over its turn") {
+        return format!(
+            "{text}: kibiina restore --take-over (from 2 minutes after the other one started)"
+        );
+    }
+    if text.contains("another device took over this restore") {
+        return format!("{text}: kibiina restore --home <a new folder>");
+    }
     if text.contains("this device is already in a circle") {
         return "this device is already in a circle. To change its shared folder run `kibiina sync --folder <folder>`. To use a second circle, give it its own place with --home <folder>."
             .into();
