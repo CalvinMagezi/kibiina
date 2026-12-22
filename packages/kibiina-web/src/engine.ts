@@ -13,6 +13,10 @@ export interface RawEngine {
   hasCircle(): boolean;
   init(tag: string): string[];
   joinRequestCode(): string;
+  joinCheckNumber(): string;
+  requestCheckNumber(request: string): string;
+  takeOverRestoreTurn(): void;
+  restoreWaitsToSend(): boolean;
   invite(request: string, role: string, kinds: string[]): string;
   join(invite: string): string;
   add(kind: string, text: string): void;

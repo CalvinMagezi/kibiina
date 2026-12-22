@@ -33,7 +33,7 @@ kibiina setup            # choose 1
 
 # 3. Each next machine: makes a request file (~/kibiina-request-<name>.txt). Send it to a machine that is in.
 kibiina setup            # choose 2
-# 4. On that machine: checks the device number, makes an invite file. Send it back.
+# 4. On that machine: compare the check number, make an invite file. Send it back.
 kibiina setup            # choose 1 ("Let another device in")
 # 5. On the new machine: finish.
 kibiina setup            # choose 3

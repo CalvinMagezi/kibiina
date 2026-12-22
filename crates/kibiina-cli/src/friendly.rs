@@ -19,6 +19,12 @@ pub fn plain(e: &kibiina_core::Error) -> String {
         Error::NoFolder => "no shared folder is set on this device yet. Say where it is: kibiina sync --folder <the shared folder>".into(),
         Error::NotInCircle => "this device is not in a circle yet. Run `kibiina setup` and it will ask what you want.".into(),
         Error::AlreadyInCircle => "this device is already in a circle. To change its shared folder run `kibiina sync --folder <folder>`. To use a second circle, give it its own place with --home <folder>.".into(),
+        Error::Refused(why) if why.contains("take over its turn") => {
+            format!("{why}: kibiina restore --take-over (from 2 minutes after the other one started)")
+        }
+        Error::Refused(why) if why.contains("another device took over this restore") => {
+            format!("{why}: kibiina restore --home <a new folder>")
+        }
         // A code or file that does not decode: the reason, without the label.
         Error::BadEncoding(why) => (*why).to_string(),
         other => other.to_string(),

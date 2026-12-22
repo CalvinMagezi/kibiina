@@ -52,6 +52,7 @@ with it.
 | `circle/v0/invite-check` | Four-byte check on request and invite codes (typo detection, not security) |
 | `circle/v0/key-check` | The check that names an epoch key in a control entry (spec 02) |
 | `circle/v0/key-drop` | The directory and file name of keys left for a member (spec 05) |
+| `circle/v0/join-check` | The number two people compare before a device is let in (spec 02) |
 | `circle/v0/state-hash` | Hash over the ids of the entries that count, in replay order, to compare two replicas |
 
 Adding a label means editing this table in the same change.
