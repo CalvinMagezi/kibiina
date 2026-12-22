@@ -954,3 +954,61 @@ fn sweep_removes_old_versions_only_when_told() {
         60_000
     );
 }
+
+/// Stops a background command when the test ends, however it ends.
+struct Kill(std::process::Child);
+
+impl Drop for Kill {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// G-271: `sync --every` stays on while other commands write to the same home.
+/// A record added by a second command must reach the other device on a later
+/// round, with no restart.
+#[test]
+fn a_record_added_while_sync_every_runs_reaches_the_other_device() {
+    let base = scratch("every");
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home_a, home_b, folder) = (p("a"), p("b"), p("shared"));
+    let (code, _, err) = kibiina(&["init", "farm", "--home", &home_a, "--folder", &folder]);
+    assert_eq!(code, Some(0), "{err}");
+    let (_, out, _) = kibiina(&["request", "--home", &home_b, "--label", "farm phone"]);
+    let request = out.lines().last().unwrap().to_string();
+    let (_, out, _) = kibiina(&["invite", &request, "--role", "writer", "--home", &home_a]);
+    let invite = out.lines().last().unwrap().to_string();
+    assert_eq!(
+        kibiina(&["join", &invite, "--home", &home_b, "--folder", &folder]).0,
+        Some(0)
+    );
+
+    // The loop starts first and holds the circle from here on.
+    let _loop = Kill(
+        Command::new(env!("CARGO_BIN_EXE_kibiina"))
+            .args(["sync", "--every", "5", "--home", &home_a])
+            .env("KIBIINA_HINTS", "0")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("the loop starts"),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(1500));
+    // A different command writes. The loop's copy has never seen it.
+    let (code, _, err) = kibiina(&["add", "farm.note", "added", "meanwhile", "--home", &home_a]);
+    assert_eq!(code, Some(0), "{err}");
+
+    // Within a few rounds the other device gets it.
+    let mut seen = false;
+    for _ in 0..8 {
+        kibiina(&["sync", "--home", &home_b]);
+        let (_, list, _) = kibiina(&["list", "--home", &home_b]);
+        if list.contains("added meanwhile") {
+            seen = true;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+    }
+    assert!(seen, "the record written by a second command never arrived");
+}

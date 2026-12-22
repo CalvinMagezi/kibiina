@@ -408,6 +408,65 @@ impl Profile {
         self.refresh_note()
     }
 
+    /// Pick up what another command on this home has written since this
+    /// profile was opened or last caught up, and say whether anything changed
+    /// (G-271). A device that stays on (`sync --every`, `hub --every`) holds the
+    /// circle in memory, while `add`, `invite`, `remove` and `link` run as other
+    /// processes on the same database. Without this its copy goes stale: new
+    /// records are never sent, and its next entry takes a sequence number a
+    /// command already used. Cheap when nothing changed: one query for each
+    /// author's newest entry and a few settings.
+    pub fn catch_up(&mut self) -> Result<bool, Error> {
+        if !self.disk_differs()? {
+            return Ok(false);
+        }
+        self.load()?;
+        Ok(true)
+    }
+
+    /// Does the database hold something this profile's memory does not, or the
+    /// other way round? Either way the database wins: it is what a restart
+    /// would read, and what every other command has already acted on.
+    fn disk_differs(&self) -> Result<bool, Error> {
+        let text = |k: &str| -> Result<Option<String>, Error> {
+            Ok(self
+                .store
+                .kv_get(k)?
+                .map(|v| String::from_utf8_lossy(&v).into_owned()))
+        };
+        if text("hub")? != self.hub {
+            return Ok(true);
+        }
+        if text("folder")?.map(PathBuf::from) != self.folder {
+            return Ok(true);
+        }
+        let stored_circle = self.store.kv_get("circle")?;
+        let held_circle = self.circle.as_ref().map(|c| c.id().0);
+        if stored_circle.as_deref() != held_circle.as_ref().map(|id| id.as_slice()) {
+            return Ok(true);
+        }
+        let Some(c) = self.circle.as_ref() else {
+            return Ok(false);
+        };
+        let stored = self.store.heads();
+        let mut authors = 0;
+        for (author, (seq, id)) in stored.iter() {
+            authors += 1;
+            if c.log().head_seq(author) != *seq
+                || c.log().chain(author).last().map(|e| e.id) != Some(*id)
+            {
+                return Ok(true);
+            }
+        }
+        // An entry only memory holds was never saved, so it is not real yet.
+        let held = c
+            .log()
+            .authors()
+            .filter(|a| c.log().head_seq(a) > 0)
+            .count();
+        Ok(held != authors)
+    }
+
     /// What the last open did: how many signatures it checked, how many it took
     /// from the note, and why it checked everything if it did.
     pub fn opened(&self) -> OpenReport {
@@ -592,7 +651,22 @@ impl Profile {
         let heads = self.store.heads();
         let mut wrote = false;
         for author in c.log().authors() {
-            let held = heads.get(author).map_or(0, |(seq, _)| seq) as usize;
+            let (held, stored_head) = heads
+                .get(author)
+                .map_or((0, None), |(s, id)| (s as usize, Some(id)));
+            // Another command may have used a sequence number this profile also
+            // used. Skipping the stored count would lose our entry without a word
+            // while the store went on to carry two entries at one number (G-271).
+            if let (Some(id), Some(mine)) =
+                (stored_head, c.log().chain(author).get(held.wrapping_sub(1)))
+            {
+                if mine.id != id {
+                    return Err(Error::Fork {
+                        author: *author,
+                        seq: held as u64,
+                    });
+                }
+            }
             for e in c.log().chain(author).iter().skip(held) {
                 self.store.append(e.clone())?;
                 wrote = true;
@@ -647,6 +721,9 @@ impl Profile {
     ) -> Result<Entry, Error> {
         let suite = Suite::default();
         let me = signer.device_id();
+        // The next sequence number comes from the saved log, not from a copy
+        // another command has already moved past (G-271).
+        self.catch_up()?;
         let c = self.need_circle()?;
         let chain = c.log().chain(&me);
         let (seq, prev, last_hlc) = chain.last().map_or((1, None, None), |l| {
@@ -689,7 +766,12 @@ impl Profile {
         )?;
         self.circle_mut()?
             .ingest(&suite.crypto(), now_ms(), entry.clone())?;
-        self.persist_new()?;
+        if let Err(e) = self.persist_new() {
+            // Lost a race with another command on this home: forget the entry
+            // that was not saved, so memory matches what is stored.
+            let _ = self.load();
+            return Err(e);
+        }
         Ok(entry)
     }
 
@@ -800,6 +882,8 @@ impl Profile {
         let suite = Suite::default();
         let mut report = SyncReport::default();
         let me = self.device_id();
+        // A device that stays on must see what other commands wrote (G-271).
+        self.catch_up()?;
         // A long directory is listed whole only now and then; in between each
         // author's directory is asked for what comes after what we hold (G-151).
         let delta = self.use_delta_listing()?;
