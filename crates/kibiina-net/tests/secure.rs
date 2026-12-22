@@ -289,7 +289,6 @@ fn an_unlisted_device_retrying_does_not_shut_out_the_listed_ones() {
     let t = Tmp::new("sec-no-lockout");
     let s = Secure::new();
     let (secret, public) = device(1);
-    // Default rules: ten failed tries from one address shut it out.
     let h = secure_hub(&t, &s, public);
     let (stranger, _) = device(2);
     let c = s.client(h.addr(), stranger);
@@ -300,17 +299,78 @@ fn an_unlisted_device_retrying_does_not_shut_out_the_listed_ones() {
     let ok = s.client(h.addr(), secret);
     ok.put_if_absent(&name(1), b"still open").unwrap();
     assert_eq!(ok.get(&name(1)).unwrap().unwrap(), b"still open");
-    // The stranger is still refused, and a wrong link secret still counts.
+    // The stranger is still refused, and so is a wrong link secret.
     assert!(c.list("0123456789abcdef/").is_err());
     let mut bad = s.link(secret);
     bad.psk = [3; 32];
     let guesser = kibiina_net::HttpStore::secure_with_retry(s.url(h.addr()), bad, Retry::instant());
-    for _ in 0..12 {
-        let _ = guesser.list("x/");
+    for _ in 0..3 {
+        assert!(guesser.list("x/").is_err());
     }
-    let shut = s.client(h.addr(), secret);
-    assert!(
-        shut.list("0123456789abcdef/").is_err(),
-        "wrong secrets must still shut the address"
-    );
+    // G-138, G-143: and wrong secrets do not shut the address either.
+    let after = s.client(h.addr(), secret);
+    after.list("0123456789abcdef/").unwrap();
+}
+
+/// G-142: an owner who reads their number off their own screen and gives it to
+/// the hub cannot be beaten to it by somebody else who was sent the line.
+#[test]
+fn a_hub_that_expects_an_owner_refuses_everyone_else_first() {
+    let t = Tmp::new("sec-expect");
+    let s = Secure::new();
+    let (owner, owner_public) = device(1);
+    let (other, other_public) = device(2);
+    let h = hub_with(t.path("store"), |c| {
+        let mut sc = s.config(true);
+        sc.expect = Some(owner_public[..8].to_vec());
+        c.secure = Some(sc);
+        c.allow_plain = false;
+    });
+    // Somebody else with the link line gets there first, and gets nothing.
+    assert!(s.client(h.addr(), other).list("x/").is_err());
+    assert!(s.roster.is_empty());
+    s.client(h.addr(), owner)
+        .put_if_absent(&name(1), b"mine")
+        .unwrap();
+    assert_eq!(s.roster.level(&owner_public), Some(Level::Admin));
+    assert_eq!(s.roster.level(&other_public), None);
+}
+
+#[test]
+fn a_number_too_short_to_be_safe_is_refused_at_start() {
+    let t = Tmp::new("sec-expect-short");
+    let s = Secure::new();
+    let mut cfg = HubConfig::new(t.path("store"), TOKEN);
+    let mut sc = s.config(true);
+    sc.expect = Some(vec![1; 4]);
+    cfg.secure = Some(sc);
+    assert!(Hub::bind("127.0.0.1:0".parse().unwrap(), cfg).is_err());
+}
+
+/// A wrong proof or hello is held before it is turned away, and the good
+/// caller beside it is not.
+#[test]
+fn a_wrong_secret_waits_and_a_right_one_does_not() {
+    let t = Tmp::new("sec-wait");
+    let s = Secure::new();
+    let (secret, public) = device(1);
+    let wait = std::time::Duration::from_millis(400);
+    s.roster
+        .replace(None, 1, vec![(public, Level::Admin)])
+        .unwrap();
+    let h = hub_with(t.path("store"), |c| {
+        c.secure = Some(s.config(false));
+        c.allow_plain = false;
+        c.fail_delay = wait;
+    });
+    let good = s.client(h.addr(), secret);
+    let start = std::time::Instant::now();
+    good.list("x/").unwrap();
+    assert!(start.elapsed() < wait, "{:?}", start.elapsed());
+    let mut bad = s.link(secret);
+    bad.psk = [3; 32];
+    let guesser = kibiina_net::HttpStore::secure_with_retry(s.url(h.addr()), bad, Retry::instant());
+    let start = std::time::Instant::now();
+    assert!(guesser.list("x/").is_err());
+    assert!(start.elapsed() >= wait, "{:?}", start.elapsed());
 }

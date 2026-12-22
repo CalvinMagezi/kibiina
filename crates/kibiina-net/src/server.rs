@@ -11,8 +11,8 @@
 //! * It binds to the address it is given, and the CLI gives loopback unless
 //!   the person asks for the network.
 //! * A quota (`max_bytes`), a size cap per object, a cap on connections,
-//!   timeouts on every read, and a lock-out of an address after repeated bad
-//!   proofs.
+//!   timeouts on every read, and a wait before a wrong proof or a failed hello
+//!   is turned away. No address is ever shut out (ADR-0041).
 //! * It never deletes, never overwrites, and never follows a link out of its
 //!   folder.
 
@@ -34,11 +34,15 @@ use crate::http::{Head, HeadError, hex, read_body, read_head, skip_body, write_m
 use crate::roster::{self, Level, Roster, RosterError};
 use crate::wire::{self, Tap, Wire};
 
+/// The fewest bytes of a device's channel key that can name the hub's owner
+/// (`SecureConfig::expect`). 64 bits: too many to make a key that fits.
+pub const MIN_EXPECT: usize = 8;
 /// The largest object, in bytes. A segment is at most 8 MiB open (spec 05).
 pub const MAX_OBJECT: u64 = 16 << 20;
-/// Bad proofs from one address before it is shut out for a minute (the default).
-const MAX_FAILS: u32 = 10;
-const FAIL_WINDOW: Duration = Duration::from_secs(60);
+/// How long a caller that is turned away is held first (the default).
+const FAIL_DELAY: Duration = Duration::from_secs(2);
+/// The same caller is written to the log once in this long.
+const LOG_EVERY: Duration = Duration::from_secs(60);
 /// A half-sent upload is kept this long, then dropped.
 const PART_TTL: Duration = Duration::from_secs(3600);
 /// A body this small is read and thrown away after an early answer, so the
@@ -56,6 +60,11 @@ pub struct SecureConfig {
     /// A hub with an empty roster belongs to the first device that gets
     /// through the handshake. False refuses everyone until the roster is set.
     pub claim_open: bool,
+    /// The start of the channel key of the only device that may claim an empty
+    /// hub (G-142). `None` lets any device with the link line claim it. The
+    /// caller must give enough bytes that nobody can make a key that fits:
+    /// see [`MIN_EXPECT`].
+    pub expect: Option<Vec<u8>>,
 }
 
 pub struct HubConfig {
@@ -86,9 +95,10 @@ pub struct HubConfig {
     /// (G-224). 0 means no limit. Not applied to a hub that listens on loopback
     /// only, where every connection comes from this machine or its tunnel.
     pub max_per_address: usize,
-    /// Wrong proofs, failed hellos or unknown devices from one address before
-    /// it is shut out for a minute.
-    pub max_fails: u32,
+    /// How long a wrong proof, a failed hello or a device that is not on the
+    /// list is held before it is turned away. The connection keeps its slot
+    /// meanwhile, so the caps on connections also cap how fast anyone can try.
+    pub fail_delay: Duration,
     /// How long a request head may take to arrive.
     pub head_timeout: Duration,
     /// How long a quiet connection is kept for the next request.
@@ -114,7 +124,7 @@ impl HubConfig {
             allowed_hosts: Vec::new(),
             max_connections: 64,
             max_per_address: 16,
-            max_fails: MAX_FAILS,
+            fail_delay: FAIL_DELAY,
             head_timeout: Duration::from_secs(15),
             idle_timeout: Duration::from_secs(30),
             read_timeout: Duration::from_secs(30),
@@ -124,22 +134,18 @@ impl HubConfig {
     }
 }
 
-struct Fail {
-    count: u32,
-    since: Instant,
-    blocked_until: Option<Instant>,
-}
-
 struct Shared {
     /// When each unlisted key was last written to the log.
     strangers: Mutex<HashMap<[u8; 32], Instant>>,
+    /// When each address that sent a wrong proof or hello was last written to
+    /// the log. For the log only: it decides nothing.
+    wrong: Mutex<HashMap<IpAddr, Instant>>,
     cfg: HubConfig,
     key: [u8; 32],
     loopback: bool,
     bearer: bool,
     used: Mutex<u64>,
     busy: Mutex<HashSet<String>>,
-    fails: Mutex<HashMap<IpAddr, Fail>>,
     connections: AtomicUsize,
     per_address: Mutex<HashMap<IpAddr, usize>>,
     tmp_n: AtomicU64,
@@ -166,70 +172,63 @@ impl Shared {
         *used = used.saturating_sub(n);
     }
 
-    fn blocked(&self, ip: IpAddr) -> bool {
-        let mut f = self.fails.lock().unwrap();
-        match f.get(&ip).and_then(|x| x.blocked_until) {
-            Some(t) if t > Instant::now() => true,
-            Some(_) => {
-                f.remove(&ip);
-                false
-            }
-            None => false,
-        }
-    }
-
-    /// A caller that passed the handshake but is not on the roster. Never
-    /// counted as a failed try. Logged once a minute for each key.
-    fn note_stranger(&self, device: &[u8; 32], ip: IpAddr) {
-        let now = Instant::now();
-        let mut m = self.strangers.lock().unwrap();
-        if m.len() > 256 {
-            m.retain(|_, t| now.duration_since(*t) < FAIL_WINDOW);
-            if m.len() > 256 {
-                return;
-            }
-        }
-        if m.get(device)
-            .is_some_and(|t| now.duration_since(*t) < FAIL_WINDOW)
-        {
-            return;
-        }
-        m.insert(*device, now);
-        drop(m);
-        self.log(&format!(
-            "{ip}: device {} is not on this hub's list, so it got no answer. A new or restored device is listed when an admin device runs `kibiina sync`",
-            hex(&device[..6])
-        ));
-    }
-
-    fn note_fail(&self, ip: IpAddr) {
-        let now = Instant::now();
-        let mut f = self.fails.lock().unwrap();
-        if f.len() > 4096 {
-            f.retain(|_, x| x.blocked_until.is_some_and(|t| t > now));
-            if f.len() > 4096 {
-                f.clear();
-            }
-        }
-        let e = f.entry(ip).or_insert(Fail {
-            count: 0,
-            since: now,
-            blocked_until: None,
-        });
-        if now.duration_since(e.since) > FAIL_WINDOW {
-            e.count = 0;
-            e.since = now;
-        }
-        e.count += 1;
-        if e.count >= self.cfg.max_fails && e.blocked_until.is_none() {
-            e.blocked_until = Some(now + FAIL_WINDOW);
-            drop(f);
+    /// A wrong proof or a hello that failed. The caller is held for
+    /// `fail_delay` and then turned away. Nothing is remembered against its
+    /// address: many people share one behind a tunnel, a VPN or a phone
+    /// company, and one stranger must not close the door on them (G-138,
+    /// G-143, ADR-0041).
+    fn turn_away(&self, ip: IpAddr) {
+        if once_a_minute(&self.wrong, ip) {
             self.log(&format!(
-                "{ip} failed to get in {} times: shut out for a minute",
-                self.cfg.max_fails
+                "{ip}: a try with a wrong key or link secret was turned away. Each one is slowed, and nobody is shut out"
             ));
         }
+        std::thread::sleep(self.cfg.fail_delay);
     }
+
+    /// A caller that passed the handshake but is not on the roster. It holds
+    /// the link line's secret, so it is no guesser. It is held like any other
+    /// caller turned away, so a removed device in a loop costs the hub little,
+    /// and it is logged once a minute for each key.
+    fn turn_away_stranger(&self, device: &[u8; 32], ip: IpAddr) {
+        if once_a_minute(&self.strangers, *device) {
+            let waiting = self
+                .cfg
+                .secure
+                .as_ref()
+                .is_some_and(|s| s.expect.is_some() && s.roster.is_empty());
+            let why = if waiting {
+                "this hub has no owner yet and waits for the device named with --expect"
+            } else {
+                "it is not on this hub's list. A new or restored device is listed when an admin device runs `kibiina sync`"
+            };
+            self.log(&format!(
+                "{ip}: device {} got no answer: {why}",
+                hex(&device[..6])
+            ));
+        }
+        std::thread::sleep(self.cfg.fail_delay);
+    }
+}
+
+/// True when `key` has not been logged in the last [`LOG_EVERY`]. The map is
+/// bounded: a flood of new keys goes unlogged rather than filling memory.
+fn once_a_minute<K: std::hash::Hash + Eq>(seen: &Mutex<HashMap<K, Instant>>, key: K) -> bool {
+    let now = Instant::now();
+    let mut m = seen.lock().unwrap_or_else(|e| e.into_inner());
+    if m.len() > 256 {
+        m.retain(|_, t| now.duration_since(*t) < LOG_EVERY);
+        if m.len() > 256 {
+            return false;
+        }
+    }
+    if m.get(&key)
+        .is_some_and(|t| now.duration_since(*t) < LOG_EVERY)
+    {
+        return false;
+    }
+    m.insert(key, now);
+    true
 }
 
 pub struct Hub {
@@ -288,6 +287,14 @@ impl Hub {
                 "a hub with no plain road needs the secure road",
             ));
         }
+        if let Some(e) = cfg.secure.as_ref().and_then(|s| s.expect.as_ref())
+            && !(MIN_EXPECT..=32).contains(&e.len())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("the expected device number must be {MIN_EXPECT} to 32 bytes"),
+            ));
+        }
         if cfg.token.len() < MIN_TOKEN {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -303,7 +310,7 @@ impl Hub {
             loopback,
             used: Mutex::new(0),
             busy: Mutex::new(HashSet::new()),
-            fails: Mutex::new(HashMap::new()),
+            wrong: Mutex::new(HashMap::new()),
             strangers: Mutex::new(HashMap::new()),
             connections: AtomicUsize::new(0),
             per_address: Mutex::new(HashMap::new()),
@@ -547,33 +554,29 @@ fn handle(sh: &Arc<Shared>, stream: TcpStream) {
 /// on the roster, gets no answer: the hub says nothing a scanner could use.
 fn meet(sh: &Arc<Shared>, stream: TcpStream, ip: IpAddr) -> Option<(Wire, [u8; 32])> {
     let sc = sh.cfg.secure.as_ref()?;
-    if sh.blocked(ip) {
-        return None;
-    }
     let _ = stream.set_write_timeout(Some(sh.cfg.read_timeout));
+    // Kept open while a bad hello waits, so the caller learns nothing sooner.
+    let held = stream.try_clone();
     let hello = match wire::hear(Tap::new(stream, None), &sc.hub_secret, &sc.psk) {
         Ok(h) => h,
         Err(_) => {
-            sh.note_fail(ip);
+            sh.turn_away(ip);
+            drop(held);
             return None;
         }
     };
     let device = hello.device();
     if sc.roster.level(&device).is_none() {
-        let claimed = sc.claim_open && sc.roster.claim(device).unwrap_or(false);
-        if claimed {
+        let may_claim = sc.claim_open && sc.expect.as_ref().is_none_or(|e| device.starts_with(e));
+        if may_claim && sc.roster.claim(device).unwrap_or(false) {
             sh.log(&format!(
                 "the first device to link is now the owner of this hub: {}",
                 hex(&device[..6])
             ));
         } else {
-            // This caller holds the link line's secret, so it is no guesser,
-            // and counting it against the address would shut out the devices
-            // that are on the list (G-143, G-297). A device just restored or
-            // just invited looks exactly like this until an admin device has
-            // told the hub about it. Say so in the log, once a minute for
-            // each such key, so whoever runs the hub can see why.
-            sh.note_stranger(&device, ip);
+            // A device just restored or just invited looks exactly like this
+            // until an admin device has told the hub about it.
+            sh.turn_away_stranger(&device, ip);
             return None;
         }
     }
@@ -612,10 +615,6 @@ fn one_request(
     // request with one is somebody's web page, and gets nothing.
     if head.header("origin").is_some() {
         out.text(403, "not for web pages", true)?;
-        return Ok(false);
-    }
-    if sh.blocked(ip) {
-        out.send(429, &[("retry-after", "60".into())], b"", true)?;
         return Ok(false);
     }
     // On loopback the Host must name this machine, or a web page could reach
@@ -657,7 +656,7 @@ fn one_request(
         auth::check(&sh.key, &sh.cfg.token, sh.bearer, method, target, head)
     };
     if verdict == Verdict::No {
-        sh.note_fail(ip);
+        sh.turn_away(ip);
         out.send(
             401,
             &[("www-authenticate", auth::SCHEME.into())],

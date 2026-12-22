@@ -40,6 +40,13 @@ fn scratch(what: &str) -> PathBuf {
     dir.join(format!("f{}", FILES.fetch_add(1, Ordering::Relaxed)))
 }
 
+/// The devices a roster holds now, read back from its own text.
+fn held_devices(r: &Roster) -> Vec<([u8; 32], Level)> {
+    let text = r.text();
+    let lines: Vec<_> = text.lines().skip(2).collect();
+    roster::parse_devices(&lines.join("\n")).expect("a held roster reads back")
+}
+
 /// The roster: its body, its file, and the rules for replacing it.
 ///
 /// Whatever the text, a roster that reads must write back to a roster that
@@ -126,6 +133,7 @@ pub fn hub_roster(data: &[u8]) {
             })
             .collect();
         let sender_was_admin = by.is_some_and(|b| r.level(&b) == Some(Level::Admin));
+        let before = held_devices(&r);
         match r.replace(by.as_ref(), version, devices.clone()) {
             Ok(()) => {
                 assert!(n <= MAX_DEVICES);
@@ -135,7 +143,17 @@ pub fn hub_roster(data: &[u8]) {
                         sender_was_admin,
                         "a device that was no admin replaced the roster"
                     );
-                    assert!(version > held, "an old roster replaced a newer one");
+                    // The one exception (ADR-0041): at the same version, the
+                    // same devices with no level lowered.
+                    let raised_only = version == held
+                        && before.len() == r.len()
+                        && before
+                            .iter()
+                            .all(|(k, l)| r.level(k).is_some_and(|n| n >= *l));
+                    assert!(
+                        version > held || raised_only,
+                        "an old roster replaced a newer one"
+                    );
                 } else {
                     assert!(version >= held);
                 }
@@ -291,7 +309,7 @@ fn start_rig() -> Rig {
     let mut cfg = HubConfig::new(base.join("hub"), TOKEN);
     cfg.max_bytes = 2 << 20;
     cfg.allow_bearer = true;
-    cfg.max_fails = u32::MAX;
+    cfg.fail_delay = Duration::ZERO;
     cfg.head_timeout = Duration::from_millis(250);
     cfg.idle_timeout = Duration::from_millis(250);
     cfg.read_timeout = Duration::from_millis(250);
@@ -302,6 +320,7 @@ fn start_rig() -> Rig {
         psk: PSK,
         roster: roster.clone(),
         claim_open: false,
+        expect: None,
     });
     let hub = Hub::bind("127.0.0.1:0".parse().unwrap(), cfg)
         .expect("the hub binds")

@@ -1,6 +1,6 @@
 # ADR-0023: The hub's secure road: an encrypted channel, and a key for each device that follows the circle
 
-Status: proposed 2026-12-05. Amends ADR-0021 points 2, 4 and 7. Amended by ADR-0038 (the recovery member is an admin on the roster, and an unlisted device no longer counts as a failed try). Changes no file format and no spec. The plain road of ADR-0021 stays, for a browser on the same machine and for anyone who turns it on. The maintainer can reject this and nothing else moves.
+Status: proposed 2026-12-05. Amends ADR-0021 points 2, 4 and 7. Amended by ADR-0038 (the recovery member is an admin on the roster, and an unlisted device no longer counts as a failed try) and by ADR-0041 (no lock-out by address, `--expect`, a level may rise at the same version). Changes no file format and no spec. The plain road of ADR-0021 stays, for a browser on the same machine and for anyone who turns it on. The maintainer can reject this and nothing else moves.
 
 ## Context
 

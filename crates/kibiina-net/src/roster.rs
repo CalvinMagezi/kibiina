@@ -15,7 +15,9 @@
 //!
 //! * **A roster has a version, and only a higher one replaces it.** The version
 //!   is the number of control entries the sender holds, which only grows. An old
-//!   roster, sent again, is refused.
+//!   roster, sent again, is refused. The one exception (ADR-0041): at the same
+//!   version, with the same devices, an admin may raise a level. That is how a
+//!   list made by an older command gets the recovery member as an admin.
 //! * **A roster must keep at least one admin**, so a mistake cannot lock every
 //!   device out of managing the hub.
 //!
@@ -141,17 +143,19 @@ impl Roster {
         {
             return Err(RosterError::Refused("only an admin can change the roster"));
         }
+        let map: BTreeMap<[u8; 32], Level> = devices.into_iter().collect();
         // The runner of the hub may send the same version again (a no-op or a
-        // fix). Anyone over the wire must send a higher one.
+        // fix). Anyone over the wire must send a higher one, or the same list
+        // with a level raised: never a device added or dropped, and never a
+        // level lowered.
         let ok = if by.is_some() {
-            version > g.version
+            version > g.version || (version == g.version && only_raises(&g.devices, &map))
         } else {
             version >= g.version
         };
         if !ok {
             return Err(RosterError::Stale { held: g.version });
         }
-        let map: BTreeMap<[u8; 32], Level> = devices.into_iter().collect();
         if !map.values().any(|l| *l == Level::Admin) {
             return Err(RosterError::Refused("a roster needs at least one admin"));
         }
@@ -178,6 +182,11 @@ impl Roster {
         fs::write(&tmp, render(inner))?;
         fs::rename(&tmp, path)
     }
+}
+
+/// The same devices, and no level lower than it was.
+fn only_raises(held: &BTreeMap<[u8; 32], Level>, new: &BTreeMap<[u8; 32], Level>) -> bool {
+    held.len() == new.len() && held.iter().all(|(k, l)| new.get(k).is_some_and(|n| n >= l))
 }
 
 /// The body of a roster call: one `<64 hex> <admin|member>` line each.
@@ -337,6 +346,34 @@ mod tests {
         fs::write(&path, "kibiina-roster 1\nversion 0\n").unwrap();
         assert!(Roster::open(&path).unwrap().is_empty());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// G-298: a hub whose list was made by an older command holds the recovery
+    /// member as a member. An admin with no circle change sends the same
+    /// version with that one level raised.
+    #[test]
+    fn an_admin_may_raise_a_level_at_the_same_version_and_nothing_else() {
+        let r = Roster::in_memory();
+        r.claim(A).unwrap();
+        r.replace(Some(&A), 3, vec![(A, Level::Admin), (B, Level::Member)])
+            .unwrap();
+        let stale = Err(RosterError::Stale { held: 3 });
+        // Not a new device, not a missing one, not an older version.
+        let more = vec![(A, Level::Admin), (B, Level::Admin), (C, Level::Member)];
+        assert_eq!(r.replace(Some(&A), 3, more), stale);
+        assert_eq!(r.replace(Some(&A), 3, vec![(A, Level::Admin)]), stale);
+        assert_eq!(
+            r.replace(Some(&A), 2, vec![(A, Level::Admin), (B, Level::Admin)]),
+            stale
+        );
+        r.replace(Some(&A), 3, vec![(A, Level::Admin), (B, Level::Admin)])
+            .unwrap();
+        assert_eq!(r.level(&B), Some(Level::Admin));
+        // Lowering needs a higher version, so the old list cannot come back.
+        assert_eq!(
+            r.replace(Some(&A), 3, vec![(A, Level::Admin), (B, Level::Member)]),
+            stale
+        );
     }
 
     #[test]

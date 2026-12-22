@@ -55,7 +55,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "hub",
-        "serve sealed files to your other devices: hub [--lan] [--plain] [--owner KEY] [--dir D] [--max-bytes N] [--every SECONDS]",
+        "serve sealed files to your other devices: hub [--lan] [--plain] [--expect NUMBER] [--owner KEY] [--dir D] [--max-bytes N] [--every SECONDS]",
         "",
     ),
     (
@@ -265,6 +265,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--allow-bearer" => a.hub_opts.allow_bearer = true,
             "--plain" => a.hub_opts.plain = true,
             "--owner" => a.hub_opts.owner = Some(value()?),
+            "--expect" => a.hub_opts.expect = Some(value()?),
             "--allow-host" => a.hub_opts.allow_hosts.push(value()?),
             "--max-bytes" => {
                 a.hub_opts.max_bytes = Some(value()?.parse().map_err(|_| {
@@ -634,6 +635,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 );
             }
             println!("Restore last tested: {}", when(r.last_restore_ms, r.now_ms));
+            println!(
+                "Number of this device, for a new hub: {}",
+                hub::hub_number(&p.channel_public())
+            );
             let word = match r.health.level {
                 kibiina_backup::Level::Green => "GREEN: safe",
                 kibiina_backup::Level::Amber => "AMBER: fine today, not yet proven or spread out",
@@ -970,6 +975,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 println!(
                     "This device's key on the hub (for `kibiina hub --owner`): {}",
                     kibiina_core::hex::encode(&p.channel_public())
+                );
+                println!(
+                    "Or type the short number on a new hub: kibiina hub --expect {}",
+                    hub::hub_number(&p.channel_public())
                 );
             }
             println!("Run `kibiina sync` to send and fetch.");
