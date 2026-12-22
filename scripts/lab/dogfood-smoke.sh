@@ -31,7 +31,7 @@ a sync --folder "$T/shared" >/dev/null
 
 say "device B joins"
 REQ="$(b request --label "old laptop")"
-INV="$(a invite "$(printf '%s' "$REQ" | tail -1)" --role writer | tail -1)"
+INV="$(a invite "$(printf '%s' "$REQ" | tail -1)" --role writer --yes | tail -1)"
 b join "$(printf '%s' "$INV" | tail -1)" --folder "$T/shared" >/dev/null
 
 say "A keeps a folder, including a file bigger than one piece"

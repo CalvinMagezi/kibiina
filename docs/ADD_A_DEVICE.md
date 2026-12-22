@@ -29,9 +29,9 @@ kibiina setup        # choose 2
 ```
 
 It asks for a name for this device and which shared folder to use, then writes
-`~/kibiina-request-<name>.txt` and prints a short device number. Send that
-file to the device that is already in (chat, e-mail, USB disk). Keep the number:
-you will check it in the next step.
+`~/kibiina-request-<name>.txt` and prints a **check number** of sixteen digits.
+Send that file to the device that is already in (chat, e-mail, USB disk). Keep
+the number on the screen: you will read it out in the next step.
 
 **3. On a device already in the circle, let it in.**
 
@@ -39,9 +39,9 @@ you will check it in the next step.
 kibiina setup        # choose 1, "Let another device in"
 ```
 
-Give it the request file. It shows the name and the device number. Check the
-number against the one on the new device (read it out, or look at the screen).
-Only say yes if they match. It writes `~/kibiina-invite-<number>.txt` and syncs.
+Give it the request file. It shows the name and the check number. Ask the person
+with the new device to read theirs to you, on a call or face to face, not in the
+chat the file came in. Only say yes if every digit matches. It writes `~/kibiina-invite-<number>.txt` and syncs.
 Send that file back to the new device.
 
 **4. On the new device, finish.**
@@ -92,12 +92,14 @@ kibiina join @invite.txt --folder <the shared folder> && kibiina sync
 
 - The **request** holds the new device's public keys and the name it gave itself.
   It is not secret. It is not proof of who sent it: that is why you compare
-  the device number.
+  the check number. `kibiina invite` shows it and asks. A script that has
+  already compared it adds `--yes`.
 - The **invite** holds the circle's keys, sealed so that only the new device can
   open them. Send it to the person who asked, not to a group. Both files are
   written readable by you alone.
-- If the numbers do not match, or you let in the wrong one: `kibiina remove
-  <number>` on an admin device takes it out and changes the keys.
+- If the numbers do not match, say no: nothing changes. If you let in the wrong
+  one, `kibiina remove <device number>` on an admin device takes it out and
+  changes the keys.
 
 ## When something goes wrong
 

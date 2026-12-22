@@ -49,7 +49,7 @@ case "$LINK" in khub://*) ;; *) fail "the link line is not a hub line: $LINK" ;;
 say "two devices, one circle, through the hub"
 "$K" init notes --home "$T/a" --hub "$LINK" > /dev/null
 REQ="$("$K" request --home "$T/b" --label phone | tail -n 1)"
-INV="$("$K" invite "$REQ" --home "$T/a" | tail -n 1)"
+INV="$("$K" invite "$REQ" --yes --home "$T/a" | tail -n 1)"
 "$K" link "$LINK" --home "$T/b" > /dev/null
 "$K" join "$INV" --home "$T/b" > /dev/null
 "$K" sync --home "$T/a" > /dev/null
