@@ -39,6 +39,8 @@ bash scripts/install-signature-test.sh
 
 echo "== conformance vectors, second reader"
 python3 -I conformance/check_vectors.py
+# Again with no third-party packages (-S), as on a laptop that lacks `cryptography`.
+python3 -I -S conformance/check_vectors.py >/dev/null
 
 if command -v node >/dev/null 2>&1; then
   echo "== probe script syntax"

@@ -56,7 +56,7 @@ pub fn run(home: &Path, label: &str) -> Result<Findings, String> {
     let mut f = Findings::default();
     println!(
         "kibiina {}  (home: {})",
-        env!("CARGO_PKG_VERSION"),
+        crate::VERSION,
         home.display()
     );
     println!();

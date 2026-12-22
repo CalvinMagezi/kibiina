@@ -90,9 +90,13 @@ jobs:
 
   # The private denylist is a repository secret, which fork pull requests never
   # receive (nor does Dependabot). Everywhere else a missing secret fails the job.
+  # Once the secret lives in an environment only `main` may use, set the repository variable
+  # DENYLIST_FROM_MAIN to "true": this job then steps aside for .github/workflows/denylist.yml
+  # (docs/RELEASING.md, "Moving the denylist secret").
   personal-data-denylist:
     name: Personal-data scan (private denylist)
     if: >-
+      vars.DENYLIST_FROM_MAIN != 'true' &&
       github.actor != 'dependabot[bot]' &&
       (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -102,11 +106,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # A pull request is judged by the base branch's scanner, so it cannot weaken its own check.
+      # The scanner that reads the secret always comes from main (or the pull request's base), so a
+      # branch cannot print the denylist by editing the scanner. It can still edit this workflow:
+      # only moving the secret closes that (G-139).
       - name: Take the scanner from the base branch
-        if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.base_ref }}
+          BASE: ${{ github.base_ref || github.event.repository.default_branch }}
         run: |
           mkdir -p "$RUNNER_TEMP/trusted"
           git show "origin/$BASE:scripts/personal-data-scan.sh" > "$RUNNER_TEMP/trusted/scan.sh"
@@ -238,6 +243,23 @@ jobs:
         env:
           KIBIINA_TARGET: x86_64-unknown-linux-musl
 
+  # The lab scripts and the command on a Mac, so a BSD difference shows here and not in front of
+  # a device (G-193). It also means the command is built for macOS before a release tag is.
+  lab-kit-macos:
+    name: Lab kit on macOS
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - run: cargo build -p kibiina-cli --locked
+      - run: sh scripts/lab/lab-kit-test.sh target/debug/kibiina
+
   # The browser scenarios. Needs the wasm tools and Chromium, so it is the slowest job.
   web:
     name: Browser scenarios
@@ -289,7 +311,7 @@ jobs:
   all-green:
     # Named by event, so the push run (the branch's own scanner) cannot satisfy the required check.
     name: ${{ github.event_name == 'pull_request' && 'All required checks' || 'All checks (push)' }}
-    needs: [ids, personal-data, personal-data-denylist, secrets, supply-chain, workflow-lint, gates, packaging, web, fuzz]
+    needs: [ids, personal-data, personal-data-denylist, secrets, supply-chain, workflow-lint, gates, packaging, lab-kit-macos, web, fuzz]
     if: always()
     runs-on: ubuntu-latest
     steps:
