@@ -41,6 +41,6 @@ self.addEventListener('fetch', function (event) {
   // Timing requests from the page must reach the network, not the cache.
   if (url.search.indexOf('probe=') !== -1) return;
   event.respondWith(
-    caches.match(req).then(function (hit) { return hit || fetch(req); })
+    caches.match(req, { ignoreVary: true }).then(function (hit) { return hit || fetch(req); })
   );
 });

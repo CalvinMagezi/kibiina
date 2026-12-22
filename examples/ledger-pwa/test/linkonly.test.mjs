@@ -180,3 +180,22 @@ test("a device can be given a name before it joins, and the circle shows it", as
   await a.context.close();
   await context.close();
 });
+
+test("the app still opens after its host is gone", async () => {
+  const origin = `http://127.0.0.1:${PORT + 1}`;
+  const host = spawn("node", [join(root, "tools", "blind-server.mjs"), "--dir", join(dir, "gone"), "--port", String(PORT + 1), "--site", join(root, "examples", "ledger-pwa", "dist")], {
+    env: { ...process.env, KIBIINA_STORE_TOKEN: TOKEN },
+    stdio: "ignore",
+  });
+  for (let i = 0; i < 50; i++) await fetch(`${origin}/`).then(() => (i = 50), () => new Promise((r) => setTimeout(r, 100)));
+  const d = await open("alone", `${origin}/`);
+  await startCircle(d);
+  await d.page.evaluate(() => navigator.serviceWorker.ready);
+  // A stopped host, not the browser's offline switch: the switch hid a cache miss (G-286).
+  const stopped = new Promise((r) => host.once("exit", r));
+  host.kill();
+  await stopped;
+  await d.page.reload();
+  await d.page.waitForSelector("#add", { timeout: 15000 });
+  await d.context.close();
+});

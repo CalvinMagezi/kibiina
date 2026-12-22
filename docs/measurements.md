@@ -136,3 +136,19 @@ Bytes: `cargo test -p kibiina-net --test secure`.
 
 Not measured: the time a hello takes on a phone (G-145).
 
+
+## Lab round 1, 2026-12-22, build `0ce5877`
+
+One home Wi-Fi, the hub on an Intel Mac, an Apple chip Mac and a Galaxy Note 10
+(Termux, on USB power). The Note is an older flagship, so none of this answers
+for a cheap phone (G-027, G-036, G-037 stay open).
+
+| What | Measured |
+|------|----------|
+| First sync of the Note after joining | 17.1 KB |
+| Sync with nothing new | 3.2 to 5.8 KB |
+| `keep` of 40 MiB on the Apple chip Mac | 3.2 s, then 33 s and 42.6 MB to send |
+| `sync` and `fetch` of those files | 15 s on the hub device, 27 s on the Note |
+| `restore --hub` of 20 entries on the Note | 1 s |
+| `list` and `check` of 29 entries on the Note | under 0.1 s each |
+| Give-up with the Wi-Fi off | 91 s |

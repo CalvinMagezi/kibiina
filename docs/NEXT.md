@@ -15,6 +15,22 @@ grows? If an item does neither this quarter, it waits.
 - The browser build (WebAssembly, TypeScript library, ledger testbed) passes eighteen scenarios in desktop Chromium, run by hand with `./scripts/web-test.sh`.
 - Not done: any run on Safari or an iPad, any run on a real phone, the farm's chosen store, the dogfood week, the cold-start run of the recovery card (S53).
 
+## Sprints from lab round 1 (2026-12-22)
+
+Found on an Apple chip Mac, an Intel Mac and a Galaxy Note 10 on `0ce5877`
+(`lab-results/2026-12-22-run-notes.md`). Work them in this order. Each gap row in
+`docs/GAPS.md` has what was seen. The same devices are tested again when they land.
+
+- [ ] **Sprint 1, Android** (G-270). No hard links in the folder store or the hub. Done when the device check, the dogfood test and the app smoke test pass in Termux, and a phone can be the hub.
+- [ ] **Sprint 2, restore through a hub** (G-288). A restored device can sync and fetch at once, also when no admin device is left, and its refused tries do not shut out the address.
+- [ ] **Sprint 3, the long-running loop** (G-271). `hub --every` and `sync --every` send records written by other commands.
+- [ ] **Sprint 4, doctor** (G-291). A device in a hub circle is not told to set a shared folder.
+- [ ] **Sprint 5, poor links** (G-283, G-289). Say something while waiting, and report what `fetch` used.
+- [ ] **Sprint 6, small things** (G-287, G-290, G-292). Closed output, names of restored devices, the words reminder on other devices.
+
+After that: the Galaxy A32, a real `sweep --yes` on pieces over 7 days old, and
+the 14 day hub soak on a frozen build.
+
 ## 1. Needs a person and a device (a cloud session cannot do these)
 
 - [ ] **Safari and the iPad** (G-043, G-046, G-005, G-041). Run `apps/hosting-probe` and the ledger scenarios on the farm iPad. Include camera photos (HEIC, large files), the service worker, Web Locks and storage eviction. This is the biggest unknown left, so it goes first.
