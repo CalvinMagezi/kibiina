@@ -12,7 +12,7 @@
 //!   the person asks for the network.
 //! * A quota (`max_bytes`), a size cap per object, a cap on connections,
 //!   timeouts on every read, and a wait before a wrong proof or a failed hello
-//!   is turned away. No address is ever shut out (ADR-0041).
+//!   is turned away. No address is ever shut out (ADR-0047).
 //! * It never deletes, never overwrites, and never follows a link out of its
 //!   folder.
 
@@ -176,7 +176,7 @@ impl Shared {
     /// `fail_delay` and then turned away. Nothing is remembered against its
     /// address: many people share one behind a tunnel, a VPN or a phone
     /// company, and one stranger must not close the door on them (G-138,
-    /// G-143, ADR-0041).
+    /// G-143, ADR-0047).
     fn turn_away(&self, ip: IpAddr) {
         if once_a_minute(&self.wrong, ip) {
             self.log(&format!(

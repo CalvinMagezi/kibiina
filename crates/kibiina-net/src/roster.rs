@@ -15,7 +15,7 @@
 //!
 //! * **A roster has a version, and only a higher one replaces it.** The version
 //!   is the number of control entries the sender holds, which only grows. An old
-//!   roster, sent again, is refused. The one exception (ADR-0041): at the same
+//!   roster, sent again, is refused. The one exception (ADR-0047): at the same
 //!   version, with the same devices, an admin may raise a level. That is how a
 //!   list made by an older command gets the recovery member as an admin.
 //! * **A roster must keep at least one admin**, so a mistake cannot lock every

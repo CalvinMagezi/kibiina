@@ -143,7 +143,7 @@ pub fn hub_roster(data: &[u8]) {
                         sender_was_admin,
                         "a device that was no admin replaced the roster"
                     );
-                    // The one exception (ADR-0041): at the same version, the
+                    // The one exception (ADR-0047): at the same version, the
                     // same devices with no level lowered.
                     let raised_only = version == held
                         && before.len() == r.len()

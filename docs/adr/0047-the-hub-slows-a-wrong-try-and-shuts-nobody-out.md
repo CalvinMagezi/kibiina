@@ -1,4 +1,4 @@
-# ADR-0041: The hub slows a wrong try and shuts nobody out, takes a short owner number, and lets an admin raise a level
+# ADR-0047: The hub slows a wrong try and shuts nobody out, takes a short owner number, and lets an admin raise a level
 
 Status: proposed 2026-12-22. Amends ADR-0021 point 6 (the lock-out), ADR-0023 points 4 and 5, and ADR-0038 point 4. Changes no file format and no spec. Closes G-138, G-143 and G-298, and narrows G-142.
 

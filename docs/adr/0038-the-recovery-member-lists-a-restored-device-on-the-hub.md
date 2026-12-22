@@ -1,6 +1,6 @@
 # ADR-0038: The recovery member lists a restored device on the hub, and an unlisted device no longer counts as a failed try
 
-Status: proposed 2026-12-22. Amends ADR-0023 points 4 and 5 and its consequence on the lock-out. Changes no file format and no spec. Closes G-288. Amended by ADR-0041 (no caller is counted or shut out any more, and an admin's next sync cures an older hub's list).
+Status: proposed 2026-12-22. Amends ADR-0023 points 4 and 5 and its consequence on the lock-out. Changes no file format and no spec. Closes G-288. Amended by ADR-0047 (no caller is counted or shut out any more, and an admin's next sync cures an older hub's list).
 
 ## Context
 

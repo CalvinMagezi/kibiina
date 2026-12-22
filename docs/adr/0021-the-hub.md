@@ -1,6 +1,6 @@
 # ADR-0021: The hub: a blind store over HTTP, in the command, with proofs and no TLS stack
 
-Status: proposed 2026-12-05. Built behind no flag because it changes no file format and no spec. The maintainer can reject it and nothing else moves. Amended by ADR-0041 (no address is shut out after wrong proofs; each wrong try is slowed).
+Status: proposed 2026-12-05. Built behind no flag because it changes no file format and no spec. The maintainer can reject it and nothing else moves. Amended by ADR-0047 (no address is shut out after wrong proofs; each wrong try is slowed).
 
 ## Context
 
