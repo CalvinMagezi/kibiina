@@ -417,6 +417,15 @@ fn sync_once(p: &mut Profile, home: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// What the roads of a profile were made from. When it changes the loop makes
+/// them again.
+fn road_settings(p: &Profile) -> (Option<String>, Option<PathBuf>) {
+    (
+        p.hub().map(str::to_string),
+        p.folder().map(Path::to_path_buf),
+    )
+}
+
 fn sync_roads(p: &mut Profile, roads: &[hub::Road]) -> Result<(), String> {
     let many = roads.len() > 1;
     let mut worked = 0;
@@ -880,9 +889,28 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             // round (a disk unplugged, a hub out of reach) must not stop it,
             // so errors are said and the loop goes on. The roads are made once,
             // so a hub connection and its listing cache last across rounds.
-            let roads = hub::roads(&p, &home)?;
+            let mut roads = hub::roads(&p, &home)?;
+            let mut made_for = road_settings(&p);
             println!("Syncing every {secs} seconds. Press Ctrl-C to stop.");
             loop {
+                // Other commands run on this home while the loop sleeps: an `add`,
+                // an `invite`, a `link`. Look at what they saved before each round
+                // (G-271). Without this a record written meanwhile was never sent.
+                if let Err(m) = p.catch_up() {
+                    eprintln!("kibiina: could not read what other commands saved: {m}");
+                }
+                if road_settings(&p) != made_for {
+                    match hub::roads(&p, &home) {
+                        Ok(r) => {
+                            roads = r;
+                            made_for = road_settings(&p);
+                            println!("The hub or folder changed. Using the new one.");
+                        }
+                        Err(m) => {
+                            eprintln!("kibiina: the new hub or folder is not usable yet: {m}")
+                        }
+                    }
+                }
                 match sync_roads(&mut p, &roads) {
                     Ok(()) => {
                         if let Some(m) = hub::push_roster(&p, &home) {
@@ -904,6 +932,12 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 stats: None,
             }];
             hub::serve(&home, &a.hub_opts, a.every, |roster| {
+                // The hub's own folder is fixed, but the circle is not: records,
+                // invites and removals made by other commands land in the same
+                // database (G-271).
+                if let Err(m) = p.catch_up() {
+                    eprintln!("kibiina: could not read what other commands saved: {m}");
+                }
                 if let Err(m) = sync_roads(&mut p, &own) {
                     eprintln!("kibiina: this round failed, trying again later: {m}");
                 }
