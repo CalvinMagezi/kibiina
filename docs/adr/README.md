@@ -39,5 +39,9 @@ says it supersedes the old one.
 | 0037 | Retiring old versions of kept files from a store you own | accepted |
 | 0038 | The recovery member lists a restored device on the hub | proposed |
 | 0039 | A bad or locked entry blocks nothing, and every key is named and can be found | proposed, amends 0030 and 0031 |
+| 0042 | A wrong clock must not decide which version is the latest | proposed |
+| 0043 | Change the hub's secret after a removal, and keep the lattice KEM for later | proposed, would amend 0023 |
+| 0044 | A sleeping next key, so a lost or stolen publisher key is not the end | proposed, would amend 0033 |
+| 0045 | Give each device a share of the hub, and never turn records away for pictures | proposed |
 
 Format: Context, Decision, Consequences, and what would make us revisit.
