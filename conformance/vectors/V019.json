@@ -1,6 +1,6 @@
 {
   "id": "V019",
-  "purpose": "Flipped bit in the ciphertext, id and signature recomputed: opening fails",
+  "purpose": "Flipped bit in the ciphertext, id and signature recomputed: kept, never opened",
   "note": "Keys and secrets in this file are throwaway test values.",
   "format_version": 1,
   "inputs": {
@@ -14,8 +14,8 @@
     }
   },
   "expected": {
-    "accepted": "false",
-    "error": "OpenFailed",
+    "accepted": "true",
+    "opened": "false",
     "check": 7
   }
 }

@@ -96,10 +96,10 @@ pub fn seal_blob(
     bytes: &[u8],
 ) -> Result<(BlobRef, SealedChunks), Error> {
     if bytes.is_empty() {
-        return Err(Error::BadEncoding("an empty file is not a record"));
+        return Err(Error::Refused("an empty file is not a record"));
     }
     if bytes.len() > MAX_BLOB_BYTES {
-        return Err(Error::BadEncoding(
+        return Err(Error::Refused(
             "that file is too big: make the photo smaller",
         ));
     }
@@ -139,10 +139,10 @@ pub fn open_blob(
     sealed: &[Vec<u8>],
 ) -> Result<Vec<u8>, Error> {
     if sealed.len() != blob.chunks.len() || blob.chunks.is_empty() {
-        return Err(Error::BadEncoding("the picture is missing pieces"));
+        return Err(Error::Refused("the picture is missing pieces"));
     }
     if blob.size as usize > MAX_BLOB_BYTES {
-        return Err(Error::BadEncoding("that file is too big"));
+        return Err(Error::Refused("that file is too big"));
     }
     let key = chunk_key(hasher, epoch_key, &blob.content);
     let count = blob.chunks.len() as u32;

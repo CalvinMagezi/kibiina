@@ -38,5 +38,6 @@ says it supersedes the old one.
 | 0036 | A file bigger than one blob is kept as parts and a manifest | accepted |
 | 0037 | Retiring old versions of kept files from a store you own | accepted |
 | 0038 | The recovery member lists a restored device on the hub | proposed |
+| 0039 | A bad or locked entry blocks nothing, and every key is named and can be found | proposed, amends 0030 and 0031 |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

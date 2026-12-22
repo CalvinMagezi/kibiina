@@ -36,6 +36,18 @@ A segment holds one author's entries from `first_seq` to `last_seq`, inclusive.
 - A writer cuts a run at about 32 KB (`TARGET_SEGMENT_BYTES`), or 500 entries, or an epoch change, whichever comes first. A segment is one request to send and one to fetch, and neither can resume part way, so on a link that drops every few tens of kilobytes it must be short enough to finish between two drops. A reader accepts any size up to its limit. Nothing in the format changes.
 - Inside a segment the circle id and author appear once. Each entry drops `seq` and `prev`: both follow from order and the name, and are checked again when the entry is ingested, because the id, and so the signature, depends on them. Only the first entry carries its `prev`. A `control_head` equal to the previous entry's is written as the integer 0. The genesis, whose header carries zeros for its circle, is restored from the entry's kind and seq. Measured: about 136 bytes added per entry with a 100-byte payload (budget 140, `docs/measurements.md`).
 
+## Keys left for a member
+
+```
+<tag>/<name>.ptr
+```
+
+- `tag` is 32 hex characters: the first 16 bytes of `H("circle/v0/key-drop", circle_id, member_agreement_public)`, the public key with its suite byte.
+- `name` is 16 hex characters: the first 8 bytes of `H("circle/v0/key-drop", check...)` over the checks of the keys inside, sorted. The same keys find the name taken.
+- The body is the box of the recovery pointer (06): the circle id and the keys, sealed to the member.
+
+A member lists its directory only when it has reason to: entries it fetched wait for ones before them, or it misses a key. It reads at most 64 files of at most 64 KiB and takes at most 128 keys. Files that do not open or name another circle are skipped. Anyone who can write to the store can leave a file there, so the keys are hints (02, rule 11). An admin offers a file again once a day, in case the store lost it. A bundle carries the files too.
+
 ## Segment envelope
 
 A header names its author, kind, clock and chain. Those are authenticated but

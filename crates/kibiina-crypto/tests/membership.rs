@@ -178,6 +178,7 @@ impl Fixture {
             label: "device".into(),
             allowed_kinds: kinds.iter().map(|k| k.to_string()).collect(),
             sealed_keys: vec![(Epoch(0), seal_to(who, 0, &self.owner.entropy))],
+            checks: Vec::new(),
         };
         let e = self.owner.control(self.circle, &c, 0, Some(self.head));
         self.head = e.id;
@@ -230,6 +231,7 @@ fn control_payloads_round_trip_and_reject_the_wrong_shape() {
             label: "phone".into(),
             allowed_kinds: vec!["farm.note".into()],
             sealed_keys: vec![(Epoch(1), vec![7; 80])],
+            checks: Vec::new(),
         },
         Control::Remove {
             device: owner.id(),
@@ -250,6 +252,7 @@ fn control_payloads_round_trip_and_reject_the_wrong_shape() {
         Control::Rotate {
             new_epoch: Epoch(2),
             sealed_keys: vec![(owner.id(), vec![1; 80])],
+            check: None,
         },
         Control::StoreConfig {
             sealed: vec![1, 2, 3],
@@ -365,6 +368,7 @@ fn remove(f: &mut Fixture, who: &Dev, pin: u64) -> (Entry, Entry) {
     let rotate = Control::Rotate {
         new_epoch: Epoch(1),
         sealed_keys: vec![(f.owner.id(), seal_to(&f.owner, 1, &f.owner.entropy))],
+        check: None,
     };
     let rot = f.ctl(rotate);
     (rm, rot)

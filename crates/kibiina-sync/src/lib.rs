@@ -21,7 +21,8 @@ pub use folder::{Keys, SyncReport, compact, ingest_batch, pull, pull_delta, push
 pub use meter::{Meter, MeteredStore};
 pub use place::{Links, STALE_CLAIM, place_new};
 pub use pointer::{
-    Pointer, find_pointer, pointer_name, publish_pointer, publish_tombstone, recovery_tag,
+    Pointer, drop_name, drop_tag, find_key_drops, find_pointer, pointer_name, publish_key_drop,
+    publish_pointer, publish_tombstone, recovery_tag,
 };
 pub use segment::{
     Segment, SegmentName, author_tag, circle_tag, decode_segment, encode_segment, parse_segment,

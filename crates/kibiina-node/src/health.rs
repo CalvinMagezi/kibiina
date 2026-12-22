@@ -1,9 +1,12 @@
 //! How safe the circle is, from what this device knows: who the copies are,
 //! where they live, when each was last seen, and when a restore last worked.
 
-use kibiina_backup::{Health, Replica, Waiting, evaluate_for};
+use std::collections::BTreeMap;
+
+use kibiina_backup::{Health, Level, Replica, Waiting, evaluate_for};
 use kibiina_core::entry::EntryClass;
 use kibiina_core::error::Error;
+use kibiina_core::hlc::is_clock_suspect;
 use kibiina_core::ids::DeviceId;
 use kibiina_core::role::Role;
 
@@ -94,7 +97,7 @@ impl Profile {
                 .copied()
                 .collect();
             let [t] = hits[..] else {
-                return Err(Error::BadEncoding("no single member starts with that"));
+                return Err(Error::Refused("no single member starts with that"));
             };
             t
         };
@@ -149,6 +152,61 @@ impl Profile {
             self.write_entry(EntryClass::Data, HEARTBEAT_KIND, b"")?;
         }
         Ok(())
+    }
+
+    /// What a person should know that the count of copies does not say: keys
+    /// this device is owed (G-254), records that can never be opened (G-019),
+    /// and records dated far ahead of this device's clock (G-136).
+    fn warnings(&self, now: u64) -> Result<Vec<String>, Error> {
+        let c = self.need_circle()?;
+        let st = c.state();
+        let me = self.device_id();
+        let name = |d: &DeviceId| {
+            st.members
+                .get(d)
+                .map_or_else(|| "an unknown device".to_string(), |m| m.label.clone())
+        };
+        let mut out = Vec::new();
+        let owed = self.owed_keys();
+        if owed {
+            let told = st.gaps().iter().any(|(d, _)| *d == me);
+            out.push(if told {
+                "some records are still closed to this device: an admin needs to sync".to_string()
+            } else {
+                "a key sent to this device does not work: another admin needs to sync".to_string()
+            });
+        }
+        let mut damaged: BTreeMap<DeviceId, usize> = BTreeMap::new();
+        let mut ahead: BTreeMap<DeviceId, usize> = BTreeMap::new();
+        for a in c.log().authors() {
+            for e in c.log().chain(a) {
+                let h = &e.header;
+                // Every key of its epoch is here and none opens it.
+                if c.log().pending().contains(&e.id)
+                    && c.log().has_key(h.epoch)
+                    && !st.lacks(&me, h.epoch)
+                    && !owed
+                {
+                    *damaged.entry(*a).or_default() += 1;
+                }
+                if is_clock_suspect(now, h.hlc) {
+                    *ahead.entry(*a).or_default() += 1;
+                }
+            }
+        }
+        for (a, n) in damaged {
+            out.push(format!(
+                "{n} record(s) from {} cannot be opened: they were damaged when written",
+                name(&a)
+            ));
+        }
+        for (a, n) in ahead {
+            out.push(format!(
+                "{n} record(s) from {} are dated more than a day ahead: check the date and time on that device, and on this one",
+                name(&a)
+            ));
+        }
+        Ok(out)
     }
 
     /// The health of the circle as this device sees it.
@@ -222,6 +280,12 @@ impl Profile {
             })
             .collect();
         storage.sort_by(|a, b| b.bytes.cmp(&a.bytes).then(a.device.cmp(&b.device)));
+        for why in self.warnings(now)? {
+            if health.level == Level::Green {
+                health.level = Level::Amber;
+            }
+            health.reasons.push(why);
+        }
         for s in storage.iter().filter(|s| s.refused > 0) {
             health.reasons.push(format!(
                 "this device stopped keeping entries from {}: {} turned away after the limit",

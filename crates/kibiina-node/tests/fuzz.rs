@@ -102,6 +102,7 @@ fn no_parser_panics_on_random_or_damaged_input() {
             label: "phone".into(),
             allowed_kinds: vec!["farm.old".into()],
             sealed_keys: vec![(kibiina_core::ids::Epoch(0), vec![7; 8])],
+            checks: Vec::new(),
         },
         Control::Remove {
             device: d(5),
@@ -122,6 +123,7 @@ fn no_parser_panics_on_random_or_damaged_input() {
         Control::Rotate {
             new_epoch: kibiina_core::ids::Epoch(1),
             sealed_keys: vec![(d(4), vec![1; 8])],
+            check: None,
         },
         Control::StoreConfig {
             sealed: vec![1, 2, 3],

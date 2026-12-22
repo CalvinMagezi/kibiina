@@ -189,6 +189,7 @@ fn world(admins: usize, writers: usize, seed: u64) -> World {
             label: "device".into(),
             allowed_kinds: vec![],
             sealed_keys: vec![(Epoch(0), sealed(&agreement, &devs[0].entropy))],
+            checks: Vec::new(),
         };
         let e = devs[0].control(circle, &add, 0, Some(head));
         head = e.id;
@@ -237,6 +238,7 @@ impl World {
                 .iter()
                 .map(|(d, a)| (*d, sealed(a, &self.admins[who].entropy)))
                 .collect(),
+            check: None,
         };
         let rot_e = self.admins[who].control(self.circle, &rot, epoch, Some(rm_e.id));
         vec![rm_e, rot_e]
@@ -262,6 +264,7 @@ impl World {
                 .iter()
                 .map(|(d, a)| (*d, sealed(a, &self.admins[who].entropy)))
                 .collect(),
+            check: None,
         };
         Some(self.admins[who].control(self.circle, &rot, epoch, newest_control(view)))
     }
@@ -367,6 +370,7 @@ fn member_admitted_during_a_key_change() -> (World, Circle, Dev) {
         label: "z".into(),
         allowed_kinds: vec![],
         sealed_keys: vec![(Epoch(0), sealed(&z.agreement, &w.admins[0].entropy))],
+        checks: Vec::new(),
     };
     let add_e = w.admins[0].control(w.circle, &add, 0, newest_control(&owner));
     let mut both = replica(w.circle);
@@ -392,6 +396,7 @@ fn a_member_admitted_while_a_key_change_was_in_flight_is_handed_the_missing_key(
     let carry = Control::Carry {
         device: z.id(),
         sealed_keys: vec![(Epoch(1), sealed(&z.agreement, &w.admins[1].entropy))],
+        checks: Vec::new(),
     };
     let carry_e = w.admins[1].control(w.circle, &carry, 0, newest_control(&both));
     deliver(&mut both, std::slice::from_ref(&carry_e));
@@ -413,6 +418,7 @@ fn carry_entry(
     let ctl = Control::Carry {
         device,
         sealed_keys: keys,
+        checks: Vec::new(),
     };
     dev.control(circle, &ctl, 0, head)
 }
@@ -477,6 +483,7 @@ fn a_carry_to_a_member_removed_at_the_same_time_leaves_it_exposed_until_a_rotati
     let carry = Control::Carry {
         device: z.id(),
         sealed_keys: vec![(Epoch(1), sealed(&z.agreement, &w.admins[1].entropy))],
+        checks: Vec::new(),
     };
     let carry_e = w.admins[1].control(w.circle, &carry, 0, newest_control(&both));
     let remove = Control::Remove {
@@ -513,6 +520,7 @@ fn a_rotation_is_not_lost_when_its_clock_sorts_before_the_rotation_it_follows() 
             .iter()
             .map(|(d, a)| (*d, sealed(a, &w.admins[who].entropy)))
             .collect(),
+        check: None,
     };
     w.admins[1].wall = 5_000;
     let r1 = rot(1, &mut w, 1);
@@ -550,6 +558,7 @@ fn a_rotation_that_really_skips_an_epoch_is_still_refused_when_the_ones_between_
             .iter()
             .map(|(d, a)| (*d, sealed(a, &w.admins[1].entropy)))
             .collect(),
+        check: None,
     };
     let e = w.admins[1].control(w.circle, &skip, 0, newest_control(&c));
     deliver(&mut c, std::slice::from_ref(&e));
@@ -589,6 +598,7 @@ fn a_rotation_to_epoch_zero_or_two_epochs_ahead_or_from_a_writer_is_invalid() {
                 w.admins[0].id(),
                 sealed(&w.admins[0].agreement.clone(), &w.admins[0].entropy),
             )],
+            check: None,
         };
         w.admins[who].control(w.circle, &c, 0, head)
     };
@@ -609,6 +619,7 @@ fn a_rotation_to_epoch_zero_or_two_epochs_ahead_or_from_a_writer_is_invalid() {
         label: "w".into(),
         allowed_kinds: vec![],
         sealed_keys: vec![],
+        checks: Vec::new(),
     };
     let add_e = w.admins[0].control(w.circle, &add, 0, newest_control(&c));
     deliver(&mut c, std::slice::from_ref(&add_e));
@@ -618,6 +629,7 @@ fn a_rotation_to_epoch_zero_or_two_epochs_ahead_or_from_a_writer_is_invalid() {
             writer.id(),
             sealed(&writer.agreement.clone(), &writer.entropy),
         )],
+        check: None,
     };
     let bad = writer.control(w.circle, &c1, 0, newest_control(&c));
     deliver(&mut c, std::slice::from_ref(&bad));
@@ -639,6 +651,7 @@ fn at_most_eight_rotations_count_for_one_epoch() {
                 w.admins[0].id(),
                 sealed(&w.admins[0].agreement.clone(), &w.admins[0].entropy),
             )],
+            check: None,
         };
         made.push(w.admins[0].control(w.circle, &rot, 0, head));
     }

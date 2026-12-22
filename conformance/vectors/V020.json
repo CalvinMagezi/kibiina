@@ -1,6 +1,6 @@
 {
   "id": "V020",
-  "purpose": "Header changed but ciphertext kept: the header is the associated data, opening fails",
+  "purpose": "Header changed but ciphertext kept: the header is the associated data, so it is kept and never opened",
   "note": "Keys and secrets in this file are throwaway test values.",
   "format_version": 1,
   "inputs": {
@@ -14,8 +14,8 @@
     }
   },
   "expected": {
-    "accepted": "false",
-    "error": "OpenFailed",
+    "accepted": "true",
+    "opened": "false",
     "check": 7
   }
 }

@@ -597,9 +597,7 @@ impl Profile {
     }
 
     pub(crate) fn need_circle(&self) -> Result<&Circle, Error> {
-        self.circle.as_ref().ok_or(Error::BadEncoding(
-            "this device is not in a circle yet: run init or join first",
-        ))
+        self.circle.as_ref().ok_or(Error::NotInCircle)
     }
 
     /// Keep a key for an epoch. True if this device did not hold it yet. An epoch
@@ -643,7 +641,7 @@ impl Profile {
                     .min()
             })
             .or_else(|| self.keys.get(&epoch));
-        chosen.copied().ok_or(Error::BadEncoding(
+        chosen.copied().ok_or(Error::MissingKey(
             "this device does not hold the current key",
         ))
     }
@@ -684,9 +682,7 @@ impl Profile {
     }
 
     pub(crate) fn circle_mut(&mut self) -> Result<&mut Circle, Error> {
-        self.circle.as_mut().ok_or(Error::BadEncoding(
-            "this device is not in a circle yet: run init or join first",
-        ))
+        self.circle.as_mut().ok_or(Error::NotInCircle)
     }
 
     /// Write one entry as this device and keep it.
@@ -809,11 +805,8 @@ impl Profile {
         let req = JoinRequest::from_code(&suite.hasher, request_code)?;
         let c = self.need_circle()?;
         let (circle, tag) = (c.id(), c.state().tag.clone().unwrap_or_default());
-        let sealed: Vec<(Epoch, Vec<u8>)> = self
-            .keys
-            .iter()
-            .map(|(e, k)| Ok((*e, seal_to(&req.agreement, k)?)))
-            .collect::<Result<_, Error>>()?;
+        let held: Vec<(Epoch, [u8; 32])> = self.keys.iter().map(|(e, k)| (*e, *k)).collect();
+        let (sealed, checks) = self.seal_keys(&req.agreement, &held)?;
         let add = Control::Add {
             device: req.device,
             agreement: req.agreement.clone(),
@@ -821,14 +814,15 @@ impl Profile {
             label: req.label.clone(),
             allowed_kinds: kinds.to_vec(),
             sealed_keys: sealed.clone(),
+            checks,
         };
         let e = self.write_entry(EntryClass::Control, add.kind(), &add.encode())?;
         match self.need_circle()?.status(&e.id) {
             Some(Status::Valid) => {}
             Some(Status::Invalid(why)) => {
-                return Err(Error::BadEncoding(why));
+                return Err(Error::Refused(why));
             }
-            _ => return Err(Error::BadEncoding("this device may not add members")),
+            _ => return Err(Error::Refused("this device may not add members")),
         }
         Ok(Invite {
             circle,
@@ -841,19 +835,16 @@ impl Profile {
     /// As a new device: take an invite, open the keys, remember the circle.
     pub fn join(&mut self, invite_code: &str, folder: Option<&Path>) -> Result<Invite, Error> {
         if self.circle.is_some() {
-            return Err(Error::BadEncoding("this device is already in a circle"));
+            return Err(Error::AlreadyInCircle);
         }
         let suite = Suite::default();
         let inv = Invite::from_code(&suite.hasher, invite_code)?;
         let mut opened = Vec::new();
         for (epoch, sealed) in &inv.sealed_keys {
-            let key =
-                suite
-                    .boxes
-                    .open_sealed(&self.device.secret, sealed)
-                    .ok_or(Error::BadEncoding(
-                        "this invite was made for another device",
-                    ))?;
+            let key = suite
+                .boxes
+                .open_sealed(&self.device.secret, sealed)
+                .ok_or(Error::Refused("this invite was made for another device"))?;
             let key: [u8; 32] = key
                 .try_into()
                 .map_err(|_| Error::BadEncoding("key length"))?;
@@ -875,10 +866,7 @@ impl Profile {
 
     /// Pull what others wrote, push what we wrote. Safe to repeat and to cut.
     pub fn sync(&mut self) -> Result<SyncReport, Error> {
-        let folder = self
-            .folder
-            .clone()
-            .ok_or(Error::BadEncoding("no shared folder is set: use --folder"))?;
+        let folder = self.folder.clone().ok_or(Error::NoFolder)?;
         let store = DirBlindStore::new(folder);
         self.sync_with(&store)
     }
@@ -892,10 +880,16 @@ impl Profile {
         // A long directory is listed whole only now and then; in between each
         // author's directory is asked for what comes after what we hold (G-151).
         let delta = self.use_delta_listing()?;
+        // Keys left for this device by an admin, used to find folders (G-250).
+        let mut hints = Keys::new();
+        let mut looked = false;
         // A key change learned from one pull opens the next epoch's directory,
         // so pull again until nothing new is learned.
         for _ in 0..8 {
-            let keys = self.keys.clone();
+            let mut keys = self.keys.clone();
+            for (e, k) in &hints {
+                keys.insert(*e, *k);
+            }
             let mut seen: BTreeSet<String> = self.store.seen_all()?.into_iter().collect();
             let before = seen.clone();
             let c = self.circle_mut()?;
@@ -914,10 +908,18 @@ impl Profile {
             self.persist_new()?;
             self.store.seen_add(&new_seen)?;
             report.absorb(pulled.map_err(|e| Error::Storage(e.to_string()))?);
-            if !self.refresh_keys()? {
+            let mut more = self.refresh_keys()?;
+            more |= self.confirm_keys(&hints)?;
+            if !looked && self.wants_drop(report.held) {
+                looked = true;
+                hints = self.read_drops(store)?;
+                more |= !hints.is_empty();
+            }
+            if !more {
                 break;
             }
         }
+        self.store.kv_set("held", &report.held.to_be_bytes())?;
         // A member admitted while another admin changed the key lacks the keys of
         // the gap: hand them over first, so that a rotation below can be sealed
         // under a key everyone holds (ADR-0031).
@@ -999,6 +1001,7 @@ impl Profile {
                 self.store.kv_set("pointer_published", w.as_bytes())?;
             }
         }
+        self.leave_keys(store, false)?;
         self.store.kv_set("last_sync", &now_ms().to_be_bytes())?;
         Ok(report)
     }
@@ -1062,6 +1065,8 @@ impl Profile {
             kibiina_sync::push(c, &a, &mem, &self.keys, &suite.crypto(), &OsEntropy)
                 .map_err(|e| Error::Storage(e.to_string()))?;
         }
+        // A member that is owed a key finds it in the file too (ADR-0039).
+        self.leave_keys(&mem, true)?;
         let files: Files = mem
             .names()
             .into_iter()
@@ -1080,18 +1085,45 @@ impl Profile {
                 .map_err(|_| Error::BadEncoding("the bundle has a bad file name"))?;
         }
         let suite = Suite::default();
-        let keys = self.keys.clone();
-        let c = self.circle_mut()?;
-        let report = kibiina_sync::pull(
-            c,
-            &mem,
-            &keys,
-            &suite.crypto(),
-            now_ms(),
-            &mut BTreeSet::new(),
-        )
-        .map_err(|e| Error::Storage(e.to_string()))?;
-        self.persist_new()?;
+        let mut report = SyncReport::default();
+        let mut hints = Keys::new();
+        let mut looked = false;
+        for _ in 0..8 {
+            let mut keys = self.keys.clone();
+            for (e, k) in &hints {
+                keys.insert(*e, *k);
+            }
+            let c = self.circle_mut()?;
+            let pulled = kibiina_sync::pull(
+                c,
+                &mem,
+                &keys,
+                &suite.crypto(),
+                now_ms(),
+                &mut BTreeSet::new(),
+            )
+            .map_err(|e| Error::Storage(e.to_string()))?;
+            self.persist_new()?;
+            let mut more = self.refresh_keys()?;
+            more |= self.confirm_keys(&hints)?;
+            // A later round meets again what an earlier one stored: only the
+            // first round's duplicates are news.
+            let duplicates = if report.stored > 0 {
+                report.duplicates
+            } else {
+                pulled.duplicates
+            };
+            report.absorb(pulled);
+            report.duplicates = duplicates;
+            if !looked && self.wants_drop(report.held) {
+                looked = true;
+                hints = self.read_drops(&mem)?;
+                more |= !hints.is_empty();
+            }
+            if !more {
+                break;
+            }
+        }
         Ok(report)
     }
 

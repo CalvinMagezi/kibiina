@@ -189,8 +189,11 @@ fn s13_an_entry_from_another_circle_is_refused_and_cannot_be_moved() {
     );
     moved.signature = signer.sign(&signing_message(&moved.id));
     let r = mine.deliver_raw(1, &encode_entry(&moved));
-    assert_eq!(r.rejected.get("OpenFailed"), Some(&1));
-    assert_eq!(mine.devices[1].log.len(), 0);
+    // The author signed it, so it is kept in their chain, and its payload is
+    // never opened or shown (ADR-0039).
+    assert!(r.rejected.is_empty(), "{:?}", r.rejected);
+    assert_eq!(mine.devices[1].log.len(), 1);
+    assert_eq!(mine.devices[1].log.payload(&moved.id), None);
 }
 
 #[test]
