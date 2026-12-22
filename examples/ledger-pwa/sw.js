@@ -39,7 +39,7 @@ self.addEventListener("fetch", (event) => {
   if (url.searchParams.has("fresh")) return;
   event.respondWith(
     (async () => {
-      const cached = await caches.match(req, { ignoreSearch: true });
+      const cached = await caches.match(req, { ignoreSearch: true, ignoreVary: true });
       if (cached) return cached;
       try {
         return await fetch(req);
