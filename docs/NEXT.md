@@ -26,7 +26,7 @@ Found on an Apple chip Mac, an Intel Mac and a Galaxy Note 10 on `0ce5877`
 - [x] **Sprint 3, the long-running loop** (G-271, fixed in code, device run open: G-304). `hub --every` and `sync --every` send records written by other commands, and no sequence number is used twice after a quiet day.
 - [x] **Sprint 4, doctor** (G-291). A device in a hub circle is not told to set a shared folder.
 - [x] **Sprint 5, poor links** (G-283, G-289, fixed in code, device run open: G-311). Each wait is said, a slow call says `still working`, and `fetch` reports what it used.
-- [ ] **Sprint 6, small things** (G-287, G-290, G-292). Closed output, names of restored devices, the words reminder on other devices.
+- [x] **Sprint 6, small things** (G-287, G-290, G-292, fixed in code, device run open: G-314). A closed pipe ends quietly, restored devices are named from their id, and only an admin device is asked to test the words.
 
 After that: the Galaxy A32, a real `sweep --yes` on pieces over 7 days old, and
 the 14 day hub soak on a frozen build.

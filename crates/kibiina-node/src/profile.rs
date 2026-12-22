@@ -568,6 +568,11 @@ impl Profile {
         Ok(())
     }
 
+    /// The name this device has now (before joining, the one it will join with).
+    pub fn label(&self) -> &str {
+        &self.label
+    }
+
     /// Change this device's name, but only while it is in no circle. Once it has
     /// joined, its name is part of the circle's history and does not change here.
     /// Returns whether the name was changed.

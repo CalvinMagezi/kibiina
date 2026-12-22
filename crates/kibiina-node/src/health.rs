@@ -1,7 +1,7 @@
 //! How safe the circle is, from what this device knows: who the copies are,
 //! where they live, when each was last seen, and when a restore last worked.
 
-use kibiina_backup::{Health, Replica, Waiting, evaluate_with};
+use kibiina_backup::{Health, Replica, Waiting, evaluate_for};
 use kibiina_core::entry::EntryClass;
 use kibiina_core::error::Error;
 use kibiina_core::ids::DeviceId;
@@ -49,6 +49,9 @@ pub struct Report {
     pub health: Health,
     pub rows: Vec<StatusRow>,
     pub last_restore_ms: Option<u64>,
+    /// Whether this device is one that should test the eight words: an admin.
+    /// Others are not asked, since the words are not theirs to hold (G-292).
+    pub tests_restore: bool,
     pub now_ms: u64,
     /// Biggest first.
     pub storage: Vec<StorageRow>,
@@ -196,7 +199,12 @@ impl Profile {
                 read_only,
             });
         }
-        let mut health = evaluate_with(now, &replicas, last_restore, &self.waiting);
+        let tests_restore = c
+            .state()
+            .members
+            .get(&me)
+            .is_some_and(|m| !m.is_removed() && m.current_role() == Role::Admin);
+        let mut health = evaluate_for(now, &replicas, last_restore, &self.waiting, tests_restore);
         let mut storage: Vec<StorageRow> = c
             .storage_report()
             .into_iter()
@@ -224,6 +232,7 @@ impl Profile {
             health,
             rows,
             last_restore_ms: last_restore,
+            tests_restore,
             now_ms: now,
             storage,
             opened: self.opened,

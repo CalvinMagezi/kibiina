@@ -508,7 +508,17 @@ pub fn hub_url(data: &[u8]) {
         (&bare.host, bare.port, &bare.token),
         (&u.host, u.port, &None)
     );
-    assert!(!u.without_token().contains('@'));
+    // A secure address (`khub://<hub key>@host`) keeps an `@` after the hub's
+    // public key, which is not a secret. What must never appear is a `:token`
+    // in front of it. The plain form has no `@` at all (G-317).
+    let shown = u.without_token();
+    match shown.split_once('@') {
+        None => assert!(shown.starts_with("http://"), "{shown}"),
+        Some((front, _)) => {
+            let key = front.strip_prefix("khub://").expect("only khub has an @");
+            assert!(!key.contains(':'), "a token is in the shown form: {shown}");
+        }
+    }
     if let Some(t) = &u.token {
         let full =
             HubUrl::parse(&u.with_token(t)).expect("a printed address with token reads back");

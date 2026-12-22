@@ -1027,3 +1027,118 @@ fn a_record_added_while_sync_every_runs_reaches_the_other_device() {
     }
     assert!(seen, "the record written by a second command never arrived");
 }
+
+/// G-287. A reader that stops early (`kibiina help | head -1`) is not an error
+/// in this program. It ends quietly, with no panic text, and exits the way a
+/// command killed by a closed pipe does (141).
+#[test]
+fn a_closed_pipe_ends_quietly() {
+    use std::process::Stdio;
+    let base = scratch("pipe");
+    let home = base.join("a").to_string_lossy().into_owned();
+    kibiina(&["init", "farm", "--home", &home]);
+    for args in [vec!["help"], vec!["status", "--home", &home]] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+            .args(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the kibiina binary runs");
+        // The reader goes away before the first line is written.
+        drop(child.stdout.take());
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !err.contains("panicked") && !err.contains("Broken pipe") && err.is_empty(),
+            "{args:?} was not quiet: {err}"
+        );
+        assert_eq!(out.status.code(), Some(141), "{args:?}");
+    }
+}
+
+/// G-290. Two devices that joined by `restore` must not both be listed as
+/// `this device`. A restored device with no name given is named from its own id.
+#[test]
+fn restored_devices_can_be_told_apart() {
+    let base = scratch("restored-names");
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home, one, two, folder) = (p("a"), p("one"), p("two"), p("shared"));
+    let (code, out, err) = kibiina(&["init", "farm", "--home", &home, "--folder", &folder]);
+    assert_eq!(code, Some(0), "{err}");
+    let words: Vec<String> = out
+        .lines()
+        .filter_map(|l| {
+            let (n, w) = l.trim().split_once(". ")?;
+            (n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) && !w.contains(' '))
+                .then(|| w.to_string())
+        })
+        .collect();
+    assert_eq!(words.len(), 8, "{out}");
+    let phrase = words.join(" ");
+    assert_eq!(kibiina(&["sync", "--home", &home]).0, Some(0));
+    for h in [&one, &two] {
+        let (code, _, err) = kibiina_in(&["restore", "--home", h, "--folder", &folder], &phrase);
+        assert_eq!(code, Some(0), "{err}");
+        assert_eq!(kibiina(&["sync", "--home", h]).0, Some(0));
+    }
+    assert_eq!(kibiina(&["sync", "--home", &home]).0, Some(0));
+    let (_, members, _) = kibiina(&["members", "--home", &home]);
+    assert!(
+        !members.contains("this device"),
+        "no device should be named this device: {members}"
+    );
+    let names: Vec<&str> = members.lines().filter(|l| l.contains("restored")).collect();
+    assert_eq!(names.len(), 2, "{members}");
+    assert_ne!(names[0], names[1], "{members}");
+    // A name given on the command line still wins.
+    let three = p("three");
+    let (code, _, err) = kibiina_in(
+        &[
+            "restore",
+            "--home",
+            &three,
+            "--folder",
+            &folder,
+            "--label",
+            "farm laptop",
+        ],
+        &phrase,
+    );
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(kibiina(&["sync", "--home", &three]).0, Some(0));
+    assert_eq!(kibiina(&["sync", "--home", &home]).0, Some(0));
+    let (_, members, _) = kibiina(&["members", "--home", &home]);
+    assert!(members.contains("farm laptop"), "{members}");
+}
+
+/// G-292. The eight words are kept by whoever looks after the circle, so only
+/// an admin device is asked to test them. A writer's `doctor`, `status` and
+/// `sync` do not ask it, and its health does not stay amber for that.
+#[test]
+fn a_writer_is_not_asked_to_test_the_words() {
+    let base = scratch("writer-words");
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home_a, home_b, folder) = (p("a"), p("b"), p("shared"));
+    let (code, _, err) = kibiina(&["init", "farm", "--home", &home_a, "--folder", &folder]);
+    assert_eq!(code, Some(0), "{err}");
+    let (_, out, _) = kibiina(&["request", "--home", &home_b, "--label", "farm phone"]);
+    let request = out.lines().last().unwrap().to_string();
+    let (_, out, _) = kibiina(&["invite", &request, "--role", "writer", "--home", &home_a]);
+    let invite = out.lines().last().unwrap().to_string();
+    assert_eq!(
+        kibiina(&["join", &invite, "--home", &home_b, "--folder", &folder]).0,
+        Some(0)
+    );
+    let (_, out, _) = kibiina(&["sync", "--home", &home_b]);
+    assert!(!out.contains("restore-test"), "sync asks a writer: {out}");
+    let (_, out, _) = kibiina(&["doctor", "--home", &home_b]);
+    assert!(!out.contains("never been tested"), "{out}");
+    assert!(!out.contains("restore-test"), "{out}");
+    assert!(out.contains("looks after the circle"), "{out}");
+    let (_, out, _) = kibiina(&["status", "--home", &home_b]);
+    assert!(!out.contains("restore-test"), "{out}");
+    assert!(!out.contains("restore has never"), "{out}");
+    // The admin device is still asked.
+    let (_, out, _) = kibiina(&["doctor", "--home", &home_a]);
+    assert!(out.contains("never been tested"), "{out}");
+}
