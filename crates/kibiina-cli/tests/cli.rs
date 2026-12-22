@@ -648,6 +648,33 @@ fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
         b"herd list"
     );
     assert!(out.contains("of data from the hub at"), "{out}");
+    // G-310: the size was said before it was read, on stderr. A script is not
+    // asked anything.
+    assert!(
+        err.contains("to read from the hub, for 1 file") && !err.contains("Go on?"),
+        "{err}"
+    );
+    // G-157: the running total is there to see.
+    let (_, status, _) = kibiina(&["status", "--home", &home_b]);
+    assert!(status.contains("Data used with a hub: about"), "{status}");
+    // G-305: asked, doctor says the hub answers. Not asked, it says how to ask.
+    let (_, doc, _) = kibiina(&["doctor", "--home", &home_a]);
+    assert!(
+        doc.contains("doctor --hub") && !doc.contains("ok    the hub at"),
+        "{doc}"
+    );
+    let (_, doc, _) = kibiina(&["doctor", "--hub", "--home", &home_a]);
+    assert!(
+        doc.contains("ok    the hub at") && doc.contains("answers"),
+        "{doc}"
+    );
+    assert!(!doc.contains(&token), "{doc}");
+    let (code, _, err) = kibiina(&["doctor", "--hub", &link, "--home", &home_a]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("takes no address"), "{err}");
+    let (code, _, err) = kibiina(&["sync", "--home", &home_a, "--hub"]);
+    assert_eq!(code, Some(1));
+    assert!(err.contains("--hub needs a value"), "{err}");
 
     // The words restore a blank device from the hub alone, through the
     // recovery member's key (a blank device is not on the hub's list), and the restore test passes.
@@ -679,6 +706,16 @@ fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
     let (code, _, err) = kibiina(&["sync", "--home", &home_a]);
     assert_eq!(code, Some(1));
     assert!(err.contains("cannot reach the hub"), "{err}");
+    // G-319: the long error is printed once, then one short line.
+    assert_eq!(err.matches("Gave up after").count(), 1, "{err}");
+    assert!(err.contains("nothing was synced"), "{err}");
+    // G-305: a stopped hub no longer looks fine to a person who asks.
+    let (code, doc, _) = kibiina(&["doctor", "--hub", "--home", &home_a]);
+    assert_eq!(code, Some(1));
+    assert!(
+        doc.contains("FIX") && doc.contains("did not answer"),
+        "{doc}"
+    );
     let (_, list, _) = kibiina(&["list", "--home", &home_a]);
     assert!(list.contains("bought feed"), "{list}");
     let _ = std::fs::remove_dir_all(&base);

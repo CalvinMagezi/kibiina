@@ -320,7 +320,7 @@ impl Profile {
                 Vec::new()
             } else {
                 match self
-                    .keep_pieces(blob, store)
+                    .keep_pieces(blob, store.as_slice())
                     .map_err(|e| Refusal::Damaged(format!("{e:?}")))?
                 {
                     Some(p) => self
