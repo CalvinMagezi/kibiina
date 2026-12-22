@@ -54,7 +54,7 @@ if grep -rl "one.txt" "$T/shared" >/dev/null 2>&1; then
 fi
 
 say "a hub round: sync --every keeps going until it is stopped"
-b sync --every 5 > "$T/hub.log" 2>&1 &
+"$K" sync --every 5 --home "$T/b" > "$T/hub.log" 2>&1 &
 HUB=$!
 sleep 8
 kill "$HUB" 2>/dev/null || true
