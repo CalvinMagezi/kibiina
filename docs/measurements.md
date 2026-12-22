@@ -152,3 +152,12 @@ for a cheap phone (G-027, G-036, G-037 stay open).
 | `restore --hub` of 20 entries on the Note | 1 s |
 | `list` and `check` of 29 entries on the Note | under 0.1 s each |
 | Give-up with the Wi-Fi off | 91 s |
+
+## Lab round 2, 2026-12-22, build `37a549c`
+
+| What | Value |
+|---|---|
+| Phone as hub: 20 MB `sync` from the Apple chip Mac | 15 s, about 20.2 MB of data |
+| `lab-run.sh` on the Note 10 | 68 s in all (500 record device check 41 s) |
+| `lab-run.sh` on the Intel Mac and the Apple chip Mac | 37 s and 15 s |
+| `sync` on the Note with Wi-Fi off, until it gives up | 91 s |
