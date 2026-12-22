@@ -89,6 +89,20 @@ pub fn evaluate_with(
     last_restore_test_ms: Option<u64>,
     waiting: &Waiting,
 ) -> Health {
+    evaluate_for(now_ms, replicas, last_restore_test_ms, waiting, true)
+}
+
+/// [`evaluate_with`], judged for one device. The eight words are kept by
+/// whoever looks after the circle, so on any other device (`tests_restore`
+/// false) an untested or old restore is not that device's to fix and does not
+/// colour its health (G-292). The circle's other checks are the same everywhere.
+pub fn evaluate_for(
+    now_ms: u64,
+    replicas: &[Replica],
+    last_restore_test_ms: Option<u64>,
+    waiting: &Waiting,
+    tests_restore: bool,
+) -> Health {
     let fresh: Vec<&Replica> = replicas
         .iter()
         .filter(|r| {
@@ -127,6 +141,7 @@ pub fn evaluate_with(
         );
     }
     match last_restore_test_ms {
+        _ if !tests_restore => {}
         None => raise(Level::Amber, "restore has never been tested".to_string()),
         Some(t) => {
             let age_days = now_ms.saturating_sub(t) / MS_PER_DAY;
@@ -264,6 +279,25 @@ mod tests {
             (h.level, h.fresh_copies, h.read_only_copies),
             (Level::Green, 3, 1)
         );
+    }
+
+    #[test]
+    fn a_device_that_does_not_hold_the_words_is_not_judged_on_them() {
+        let r = [
+            rep("a", "farm", Some(0)),
+            rep("b", "home", Some(0)),
+            rep("c", "offsite", Some(0)),
+        ];
+        let w = Waiting::default();
+        let admin = evaluate_for(NOW, &r, None, &w, true);
+        assert_eq!(admin.level, Level::Amber);
+        assert!(admin.reasons.iter().any(|x| x.contains("restore")));
+        let writer = evaluate_for(NOW, &r, None, &w, false);
+        assert_eq!(writer.level, Level::Green);
+        assert!(writer.reasons.is_empty(), "{:?}", writer.reasons);
+        // The other checks still apply to it.
+        let thin = evaluate_for(NOW, &r[..1], None, &w, false);
+        assert_eq!(thin.level, Level::Red);
     }
 
     #[test]

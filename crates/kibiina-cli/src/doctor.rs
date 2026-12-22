@@ -173,6 +173,11 @@ pub fn run(home: &Path, label: &str) -> Result<Findings, String> {
         ok(&format!("{other_devices} other device(s) in the circle"));
     }
     match r.last_restore_ms {
+        // The words are kept by whoever looks after the circle (G-292). A
+        // writer is not asked to test them, and has no way to.
+        _ if !r.tests_restore => ok(
+            "the eight words are kept by whoever looks after the circle, so they are not tested here",
+        ),
         None => fix(
             &mut f,
             "the eight words have never been tested",

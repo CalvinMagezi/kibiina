@@ -683,7 +683,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 );
             }
             let mut steps: Vec<&str> = Vec::new();
-            if r.last_restore_ms.is_none() {
+            if r.last_restore_ms.is_none() && r.tests_restore {
                 steps.push("Prove the eight words work: kibiina restore-test");
             }
             if r.health.fresh_copies < 3 || r.health.locations < 2 {
@@ -692,6 +692,12 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             friendly::next(&steps);
         }
         "restore" => {
+            // Two devices restored with no name would both read `this device`
+            // to everyone else. Name it from its own id, which is unique (G-290).
+            if a.label == DEFAULT_LABEL && p.label() == DEFAULT_LABEL {
+                let name = format!("restored-{}", &p.device_id().to_hex()[..4]);
+                p.rename_before_joining(&name).map_err(e)?;
+            }
             let (r, hub_note) = hub::restore(&mut p, &home, &read_words()?)?;
             println!("Got it back: {} entries.", r.entries);
             if let Some(m) = hub_note {
@@ -879,7 +885,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let Some(secs) = a.every else {
                 sync_once(&mut p, &home)?;
                 if let Ok(r) = p.status() {
-                    if r.last_restore_ms.is_none() {
+                    if r.last_restore_ms.is_none() && r.tests_restore {
                         friendly::next(&[
                             "Prove your backup works: kibiina restore-test   (it asks for the eight words)",
                         ]);
@@ -1181,7 +1187,29 @@ fn hoist_leading_options(args: Vec<String>) -> Vec<String> {
     out
 }
 
+/// A reader that goes away early (`kibiina help | head -1`) is not a fault in
+/// this program, so it ends quietly the way other commands do: no panic text,
+/// and exit 141 (128 and SIGPIPE) for a script that wants to know (G-287).
+/// The standard print macros panic on a closed pipe, and the workspace forbids
+/// the unsafe call that would restore the default signal action.
+fn end_quietly_on_closed_pipe() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let msg = info
+            .payload()
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| info.payload().downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        if msg.starts_with("failed printing to std") && msg.contains("Broken pipe") {
+            std::process::exit(141);
+        }
+        before(info);
+    }));
+}
+
 fn main() -> ExitCode {
+    end_quietly_on_closed_pipe();
     let args = hoist_leading_options(std::env::args().skip(1).collect());
     let Some(cmd) = args.first().map(String::as_str) else {
         help();
