@@ -1075,15 +1075,26 @@ fn a_closed_pipe_ends_quietly() {
     let home = base.join("a").to_string_lossy().into_owned();
     kibiina(&["init", "farm", "--home", &home]);
     for args in [vec!["help"], vec!["status", "--home", &home]] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
-            .args(&args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+        // A pipe whose reader is already gone when the command starts. Closing
+        // it after the start was a race: on a busy machine `help` had written
+        // everything first and ended 0. The write end is the input of a process
+        // that has finished.
+        let mut reader = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+            .arg("--version")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
             .spawn()
             .expect("the kibiina binary runs");
-        // The reader goes away before the first line is written.
-        drop(child.stdout.take());
-        let out = child.wait_with_output().unwrap();
+        let closed = reader.stdin.take().unwrap();
+        reader.wait().unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+            .args(&args)
+            .stdout(closed)
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the kibiina binary runs")
+            .wait_with_output()
+            .unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
             !err.contains("panicked") && !err.contains("Broken pipe") && err.is_empty(),
