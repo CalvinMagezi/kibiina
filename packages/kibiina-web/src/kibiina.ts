@@ -88,6 +88,14 @@ export class Kibiina {
     return this.writer;
   }
 
+  /**
+   * Are the keys on this device locked (ADR-0041)? False on an address that is
+   * not secure, where the browser has no WebCrypto.
+   */
+  get secretsLocked(): boolean {
+    return this.db.locks;
+  }
+
   get hasCircle(): boolean {
     return this.engine.hasCircle();
   }
@@ -543,5 +551,27 @@ export class Kibiina {
   /** For tests and diagnostics: the number of forks this device has seen (a copied key). */
   forkCount(): number {
     return this.engine.forkCount();
+  }
+}
+
+/**
+ * Keep a secret of the app's (a store token) in this device's database, locked
+ * the same way as the keys. Null forgets it. `name` is the same as in `open`.
+ */
+export async function keepSecret(name: string, slot: string, value: string | null): Promise<void> {
+  const db = await Db.open(name);
+  try {
+    await db.keep(slot, value);
+  } finally {
+    db.close();
+  }
+}
+
+export async function readSecret(name: string, slot: string): Promise<string | null> {
+  const db = await Db.open(name);
+  try {
+    return await db.kept(slot);
+  } finally {
+    db.close();
   }
 }
