@@ -3,7 +3,8 @@
 Written 2026-12-01 by the planning chat, for the next coding session. Read
 `CLAUDE.md` first, then this file, then the brief for your milestone. This file
 says where things stand, what a cloud session can and cannot do, and what is
-waiting on the maintainer.
+waiting on the maintainer. `docs/NEXT.md` is newer (2026-12-23) and wins where
+the two differ.
 
 ## Where things stand
 
@@ -15,7 +16,8 @@ waiting on the maintainer.
 - **Written since:** ADR-0006 (crypto crates), ADR-0011 (open source), ADR-0012 (membership by seq). ADR-0003
   is decided for M1 by default because the spike was not run (G-015).
 - **Built and tested:** M1 to M4 and the browser build of M5: the log core, membership by seq, sealed segments, folder sync, SQLite, bundles, join codes, recovery by eight words with a restore test, health, removal, checkpoints, photos of records, restore turns and replacing lost words (ADR-0017). The crates are listed in `CLAUDE.md`. The browser scenarios pass in desktop Chromium (`./scripts/web-test.sh`).
-- **Not built or not tried:** Safari and the iPad, the farm's chosen store, the dogfood week, S53. The list in order is `docs/NEXT.md`.
+- **Since then:** the hub (ADR-0021, ADR-0023), kept files, app delivery and post-quantum key delivery (ADR-0019). The command line ran on two Macs and a Galaxy Note 10. The gap log was checked against the code on 2026-12-23; what is left is summed up in `docs/NEXT.md`.
+- **Not built or not tried:** Safari and the iPad, the Galaxy A32, the farm's chosen store, the dogfood week, S53. The list in order is `docs/NEXT.md`.
 - **Plan:** `docs/BUILD_PLAN.md`. Critical path M0, M1, M2, M3, M5, then the farm
   pilot. M4 (tested restore) must land before anyone is told their data is safe.
 - **The picture:** `docs/map/implementation-map.html` is a single page with the
