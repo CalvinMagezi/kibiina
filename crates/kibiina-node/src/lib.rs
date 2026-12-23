@@ -17,6 +17,7 @@ pub mod keep;
 pub mod keep_big;
 #[cfg(feature = "native")]
 pub mod keep_history;
+mod keep_links;
 #[cfg(feature = "native")]
 pub mod keep_space;
 #[cfg(feature = "native")]
@@ -59,12 +60,12 @@ pub mod fuzzing {
     }
 
     pub fn keep_decode(kind: &str, payload: &[u8]) -> Result<(String, Option<BlobRef>), Error> {
-        crate::keep::decode(kind, payload)
+        crate::keep::decode(kind, payload).map(|d| (d.path, d.file))
     }
 
     /// The record of a file bigger than one blob (ADR-0036).
     pub fn keep_big_decode(payload: &[u8]) -> Result<(String, crate::keep_big::BigRef), Error> {
-        crate::keep_big::decode(payload)
+        crate::keep_big::decode(payload).map(|d| (d.path, d.big))
     }
 
     /// The manifest of a big file, checked for shape against its total.

@@ -8,14 +8,15 @@
 //! ```
 //!
 //! A version made from several (a save that settles two) has a line for each.
-//! `keep.over` speaks only for its own author's versions, so no writer can say
-//! what another writer's version was made from. Neither record changes which
-//! version is the newest. That stays replay order (ADR-0042 is only proposed).
-//! A build that does not know these kinds skips them.
+//! A `keep/2` record says itself what it was made from and what it replaces
+//! (`keep_links`, ADR-0042), so `keep.over` is no longer written. It is still
+//! read, for the `keep/1` records it speaks of. It speaks only for its own
+//! author's versions, so no writer can say what another writer's version was
+//! made from. A build that does not know these kinds skips them.
 //!
 //! Two versions made from the same one, apart, are two devices changing a file.
 //! Each folder says so once. A save made after being told settles it: the new
-//! version is noted as made from both.
+//! version is made from both.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -51,7 +52,8 @@ pub struct Version {
     pub wall_ms: u64,
     /// Bytes in the file. `None` for the record that removed it.
     pub size: Option<u64>,
-    /// This is what `fetch` writes.
+    /// This is what `fetch` writes. A wrong date can make it not the first
+    /// by date.
     pub current: bool,
     /// When a sweep said it removed this version's pieces.
     pub retired_ms: Option<u64>,
@@ -78,8 +80,8 @@ impl Rival {
     }
 }
 
-/// What notes say each version was made from. An empty list is "from
-/// nothing", a version with no entry here has no note.
+/// Each version to versions before it. In `KeepLog::parents`, an empty list is
+/// "from nothing" and a version with no entry says nothing of where it is from.
 pub(crate) type Parents = BTreeMap<VersionId, Vec<VersionId>>;
 
 fn bad() -> Error {
@@ -142,6 +144,8 @@ fn records(lines: &[String]) -> impl Iterator<Item = Vec<u8>> + '_ {
     })
 }
 
+/// A `keep.over` record, as builds before `keep/2` wrote it.
+#[cfg(test)]
 pub(crate) fn over_records(made: &[(u64, Vec<VersionId>)]) -> Vec<Vec<u8>> {
     let mut lines = Vec::new();
     for (new, from) in made {
@@ -186,19 +190,20 @@ pub fn record(kind: &str, payload: &[u8]) -> Option<Record> {
         KIND_RETIRED => decode_retired(payload)
             .ok()
             .map(|g| Record::Retired(g.len())),
-        crate::keep_big::KIND_BIG => {
-            crate::keep_big::decode(payload)
-                .ok()
-                .map(|(path, big)| Record::Saved {
-                    path,
-                    size: big.total,
-                })
-        }
+        crate::keep_big::KIND_BIG => crate::keep_big::decode(payload)
+            .ok()
+            .map(|d| Record::Saved {
+                path: d.path,
+                size: d.big.total,
+            }),
         crate::keep::KIND_FILE | crate::keep::KIND_GONE => crate::keep::decode(kind, payload)
             .ok()
-            .map(|(path, file)| match file {
-                Some(f) => Record::Saved { path, size: f.size },
-                None => Record::Removed { path },
+            .map(|d| match d.file {
+                Some(f) => Record::Saved {
+                    path: d.path,
+                    size: f.size,
+                },
+                None => Record::Removed { path: d.path },
             }),
         _ => None,
     }
@@ -357,7 +362,8 @@ impl Profile {
     /// Every version of one kept file, oldest first in replay order.
     pub fn keep_versions(&self, path: &str) -> Result<Vec<Version>, Error> {
         let log = self.keep_log()?;
-        let mut out: Vec<Version> = log
+        let current = crate::keep_links::current(&log).get(path).map(|k| k.id);
+        let out: Vec<Version> = log
             .entries
             .iter()
             .filter(|(k, _)| k.path == path)
@@ -366,13 +372,10 @@ impl Profile {
                 author: k.author,
                 wall_ms: *ms,
                 size: k.size(),
-                current: false,
+                current: current == Some(k.id),
                 retired_ms: log.retired.get(&(k.author, k.seq)).map(|(ms, _)| *ms),
             })
             .collect();
-        if let Some(last) = out.last_mut() {
-            last.current = true;
-        }
         Ok(out)
     }
 
@@ -465,6 +468,7 @@ mod tests {
             path: "a".into(),
             author: DeviceId([author; 32]),
             seq,
+            id: kibiina_core::ids::EntryId([content; 32]),
             file: Some(file),
             big: None,
         };

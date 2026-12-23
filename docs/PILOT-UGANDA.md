@@ -276,7 +276,7 @@ build. All but the last are already scenarios or gaps.
    install and offline test from Chrome with the page added to the home screen
    (G-120, S41, S44).
 4. A phone with the wrong date, because cheap phones lose it. A far future date
-   wins every "latest" rule for good (G-136).
+   won every "latest" rule for good (G-136). Kept files no longer follow the date (ADR-0042). App records must name what they correct.
 5. **S49 with real people** for join (10 minutes, 4 of 5) on Android, using a file
    or QR and not a typed code. A request code is about 2,400 characters (G-072).
 6. **S53 in Luganda.** Someone who was not at setup restores from the card.
@@ -384,7 +384,7 @@ goes back to the notebook within a week.
 | Lost, broken or stolen phone | Unsent records on it are gone. An unlocked thief reads everything it holds and can write as that device until removed (`THREAT_MODEL.md`) | Sync daily. Screen lock on the phone. Admin removes the device. The restore drill twice. Unsent records and photos show as a health risk (ADR-0022) |
 | Power | A flat phone at the gate means paper. The Ensibuuko groups named it | Power bank. Paper stays for four weeks. A morning charge is a task on the picture card |
 | Shared phones | Kibiina names the device, not the person. Two recorders on one phone look like one author (G-212) | Prefer one phone per recorder. If shared, a person field in the record and a rule that each shift names who is recording |
-| Wrong date | A phone that loses its date can win every "latest" rule for good (G-136) | Set date and time to automatic. Check in the weekly visit |
+| Wrong date | A phone that loses its date can win any app rule that trusts dates (G-136, fixed for kept files by ADR-0042) | Set date and time to automatic. Check in the weekly visit |
 | Storage eviction | The browser may drop data for an app not opened for days (S41) | Install it to the home screen, ask the browser to keep it, sync daily, and check on the first open after a gap |
 | No signal for days | Totals do not reach the leader | Offline is the design. Carry a file by hand. Measure freshness (4.3) |
 | Scam on the words | Someone asks the family for the words | Section 7. Words go to the leader's family only, never typed into a chat |
