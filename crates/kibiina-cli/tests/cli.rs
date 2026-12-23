@@ -94,6 +94,9 @@ fn two_devices_converge_through_the_command_line() {
     std::fs::write(&invite_file, format!("{invite}\n")).unwrap();
     let at_file = format!("@{invite_file}");
     assert!(kibiina(&["join", &at_file, "--home", &home_b, "--folder", &folder]).0 == Some(0));
+    // A device that joined can write at once, before it has ever synced.
+    let (code, _, err) = kibiina(&["add", "farm.note", "written offline", "--home", &home_b]);
+    assert_eq!(code, Some(0), "{err}");
 
     assert_eq!(kibiina(&["sync", "--home", &home_a]).0, Some(0));
     assert_eq!(kibiina(&["sync", "--home", &home_b]).0, Some(0));
@@ -122,6 +125,10 @@ fn two_devices_converge_through_the_command_line() {
         list.contains("bought feed") && list.contains("12 litres"),
         "{list}"
     );
+    // A reader is told, and nothing is saved as if it counted (G-504).
+    let (code, out, err) = kibiina(&["add", "farm.note", "from a reader", "--home", &home_c]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(err.contains("would never count"), "{err}");
 
     // Plain words for a mistake.
     let (code, _, err) = kibiina(&["join", "kib1-inv-nonsense", "--home", &p("d")]);

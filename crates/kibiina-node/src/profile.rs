@@ -17,8 +17,6 @@ use kibiina_core::circle::Circle;
 use kibiina_core::crypto::{Entropy, KeyAgreement, Signer};
 use kibiina_core::entry::{Entry, EntryClass, Header};
 use kibiina_core::error::Error;
-#[cfg(feature = "native")]
-use kibiina_core::hex;
 use kibiina_core::hlc::HlcClock;
 use kibiina_core::ids::{CircleId, DeviceId, EntryId, Epoch};
 use kibiina_core::membership::{Control, Status};
@@ -164,27 +162,6 @@ fn make_private(dir: &Path, made: bool, db: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// Write a secret file that only the owner can read.
-#[cfg(feature = "native")]
-fn write_secret(path: &Path, text: &str) -> Result<(), Error> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(io)?;
-        f.write_all(text.as_bytes()).map_err(io)?;
-        f.sync_all().map_err(io)
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(path, text).map_err(io)
-    }
-}
-
 /// What `init` made, for the person to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Created {
@@ -247,28 +224,22 @@ pub struct Profile {
 
 impl Profile {
     /// Open a profile folder, making it and a new device key on first use.
+    /// A key sealed by an app does not open here: see [`Profile::open_with`].
     #[cfg(feature = "native")]
     pub fn open(dir: &Path, label: &str) -> Result<Self, Error> {
+        Self::open_with(dir, label, None)
+    }
+
+    /// Like [`Profile::open`], with the key an app keeps in the system's key
+    /// store (ADR-0051). With it, a new device key is written sealed and a
+    /// plain one is sealed in place. Without it, a sealed key is refused.
+    #[cfg(feature = "native")]
+    pub fn open_with(dir: &Path, label: &str, wrap: Option<&[u8; 32]>) -> Result<Self, Error> {
         let made = !dir.exists();
         fs::create_dir_all(dir).map_err(io)?;
-        let key_path = dir.join("device.key");
         let db_path = dir.join("state.db");
         make_private(dir, made, &db_path)?;
-        let (seed, secret) = if key_path.exists() {
-            let text = fs::read_to_string(&key_path).map_err(io)?;
-            let (a, b) = text
-                .trim()
-                .split_once(' ')
-                .ok_or(Error::BadEncoding("device.key is damaged"))?;
-            (hex::decode_array::<32>(a)?, hex::decode_array::<32>(b)?)
-        } else {
-            let (seed, secret) = (random32(), random32());
-            write_secret(
-                &key_path,
-                &format!("{} {}\n", hex::encode(&seed), hex::encode(&secret)),
-            )?;
-            (seed, secret)
-        };
+        let (seed, secret) = crate::keyseal::load_or_make(dir, wrap)?;
         let store = SqliteStore::open(&db_path)?;
         // SQLite may have made the -wal and -shm files just now.
         make_private(dir, false, &db_path)?;

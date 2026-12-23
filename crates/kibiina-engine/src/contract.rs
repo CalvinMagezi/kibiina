@@ -342,7 +342,7 @@ pub const COMMANDS: &[Command] = commands! {
                         secret(opt("link", Type::Str)), opt("path", Type::Str), opt("device_name", Type::Str),
                         opt("take_over", Type::Bool)]
         -> &[req("records", Type::Uint), opt("newest_ms", Type::Uint)], ["progress"],
-        "Get the records back on a blank device from the eight words.";
+        "Get the records back on a blank device from the eight words. A carried file is rewritten to hold this device: keep that one.";
 
     "records.list" => [opt("before", Type::Str), opt("limit", Type::Uint), secret(opt("query", Type::Str)),
                        opt("author_id", Type::Str)]

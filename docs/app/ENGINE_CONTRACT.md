@@ -286,7 +286,7 @@ Long code road: join with the invite that came back.
 
 ### `restore.start`
 
-Get the records back on a blank device from the eight words.
+Get the records back on a blank device from the eight words. A carried file is rewritten to hold this device: keep that one.
 
 - Sends: `words*` (list of strings), `source` (`keeper`, `folder`, `file`), `link?*` (string), `path?` (string), `device_name?` (string), `take_over?` (true or false)
 - Gets: `records` (number), `newest_ms?` (number)
