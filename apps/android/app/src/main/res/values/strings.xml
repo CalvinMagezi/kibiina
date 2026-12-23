@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kibiina</string>
+    <string name="engine_works">This test build works on this phone.\n\n%1$s</string>
+    <string name="engine_broken">This test build does not work on this phone. Please tell the person who gave it to you.\n\n%1$s</string>
+</resources>
