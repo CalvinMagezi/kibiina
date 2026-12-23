@@ -21,6 +21,7 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
@@ -82,6 +83,11 @@ class Page(private val activity: Activity) {
 
     /** The scrolling part, so that where a person was is kept across a redraw. */
     var scroll: ScrollView? = null
+
+    /** The state this page shows, for a screen reader to hear when it changes. */
+    var spoken: String? = null
+        private set
+    private var root: View? = null
         private set
 
     internal fun into(box: LinearLayout, build: () -> Unit) {
@@ -145,8 +151,8 @@ class Page(private val activity: Activity) {
     /** A state: its shape, then one sentence. */
     fun state(sign: Sign, sentence: String) {
         content.addView(icon(sign, 48), LinearLayout.LayoutParams(dp(48), dp(48)).apply { topMargin = dp(16) })
-        val view = text(sentence, 20f, bold = true)
-        view.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        text(sentence, 20f, bold = true)
+        spoken = sentence
     }
 
     /** A large choice with a short line under it. */
@@ -157,7 +163,7 @@ class Page(private val activity: Activity) {
     /** One of several; the chosen one is marked with a shape and a word for screen readers. */
     fun radio(title: String, about: String, selected: Boolean, enabled: Boolean = true, tap: () -> Unit) {
         val mark = if (selected) "●  " else "○  "
-        row(listOf(mark + title to 20f), about, null, selected, enabled, tap)
+        row(listOf(mark + title to 20f), about, null, selected, enabled, tap, said = title)
     }
 
     /** A thing in a list: its name, a line about it, and a shape when it needs a look. */
@@ -189,6 +195,7 @@ class Page(private val activity: Activity) {
         selected: Boolean,
         enabled: Boolean,
         tap: () -> Unit,
+        said: String? = null,
     ) {
         val row = LinearLayout(activity)
         row.orientation = LinearLayout.HORIZONTAL
@@ -200,12 +207,19 @@ class Page(private val activity: Activity) {
             row.addView(icon(sign, 24), LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(12) })
         }
         val words = column()
-        for ((title, sp) in titles) words.addView(label(title, sp, true, R.color.kb_text))
+        for ((title, sp) in titles) {
+            val view = label(title, sp, true, R.color.kb_text)
+            // Without the mark, which a screen reader would read as "black circle".
+            view.contentDescription = said
+            words.addView(view)
+        }
         if (about.isNotEmpty()) words.addView(label(about, 16f, false, R.color.kb_text_muted))
         row.addView(words, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row.isClickable = enabled
         row.isFocusable = enabled
         row.isSelected = selected
+        // A screen reader says "disabled", not only that it looks faint.
+        row.isEnabled = enabled
         row.alpha = if (enabled) 1f else 0.5f
         if (enabled) row.setOnClickListener { tap() }
         content.addView(row, spaced())
@@ -278,14 +292,20 @@ class Page(private val activity: Activity) {
         next: Boolean = false,
         changed: (String) -> Unit = {},
     ): EditText {
-        if (name.isNotEmpty()) content.addView(label(name, 16f, false, R.color.kb_text_muted), spaced())
         val field = EditText(activity)
+        // Tied to its label, so a screen reader reads the name and then what was typed. A
+        // description on the field itself would be read instead of the typing (G-684).
+        field.id = View.generateViewId()
+        if (name.isNotEmpty()) {
+            val title = label(name, 16f, false, R.color.kb_text_muted)
+            title.labelFor = field.id
+            content.addView(title, spaced())
+        }
         field.textSize = 18f
         field.setTextColor(colour(R.color.kb_text))
         field.background = fieldShape()
         field.setPadding(dp(16), dp(12), dp(16), dp(12))
         field.minHeight = dp(56)
-        field.contentDescription = name.ifEmpty { null }
         var type = InputType.TYPE_CLASS_TEXT
         if (secret) type = type or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
         if (lines > 1) {
@@ -300,10 +320,10 @@ class Page(private val activity: Activity) {
             field.imeOptions = (if (next) EditorInfo.IME_ACTION_NEXT else EditorInfo.IME_ACTION_DONE) or
                 EditorInfo.IME_FLAG_NO_EXTRACT_UI
         }
-        if (secret) {
-            field.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            field.imeOptions = field.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-        }
+        // What is typed here is a person's records, names or words: no autofill service sees
+        // it and the keyboard is asked not to learn it (G-682).
+        field.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
+        field.imeOptions = field.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         if (most > 0) field.filters = arrayOf(InputFilter.LengthFilter(most))
         field.setText(typed.text)
         field.setSelection(field.text.length.coerceAtMost(if (typed.cursor < 0) field.text.length else typed.cursor))
@@ -445,6 +465,48 @@ class Page(private val activity: Activity) {
         content.addView(view, spaced())
     }
 
+    /**
+     * Where a screen reader is, so that drawing the screen again does not throw it back to the
+     * top: the path to the view and what it reads.
+     */
+    fun readerAt(): Pair<List<Int>, String>? {
+        fun find(view: View, path: List<Int>): Pair<List<Int>, String>? {
+            if (view.isAccessibilityFocused) return path to reads(view)
+            if (view !is ViewGroup) return null
+            for (i in 0 until view.childCount) find(view.getChildAt(i), path + i)?.let { return it }
+            return null
+        }
+        return root?.let { find(it, emptyList()) }
+    }
+
+    /** Put the screen reader back on the same thing, or on the same place. */
+    fun putReaderAt(where: Pair<List<Int>, String>) {
+        val (path, said) = where
+        val top = root ?: return
+        var there: View? = top
+        for (i in path) there = (there as? ViewGroup)?.getChildAt(i)
+        fun search(view: View): View? {
+            if (said.isNotEmpty() && reads(view) == said) return view
+            if (view !is ViewGroup) return null
+            for (i in 0 until view.childCount) search(view.getChildAt(i))?.let { return it }
+            return null
+        }
+        val target = there?.takeIf { reads(it) == said } ?: search(top) ?: there ?: return
+        target.post { target.performAccessibilityAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null) }
+    }
+
+    private fun reads(view: View): String =
+        (view.contentDescription ?: (view as? TextView)?.text)?.toString().orEmpty()
+
+    /** Read [sentence] aloud once, when the state of the screen changed. */
+    fun announce(sentence: String) {
+        val top = root ?: return
+        top.post {
+            @Suppress("DEPRECATION")
+            top.announceForAccessibility(sentence)
+        }
+    }
+
     fun tabs(all: List<Tab>) {
         tabs = all
     }
@@ -467,6 +529,7 @@ class Page(private val activity: Activity) {
             insets
         }
         activity.setContentView(root)
+        this.root = root
         root.requestApplyInsets()
         focus?.let { (field, _) ->
             field.requestFocus()
