@@ -41,7 +41,10 @@ browser build). To run the tests on a phone or an old laptop, see
 | Workflow lint | unsafe or unpinned workflow steps | runs in CI (actionlint, zizmor) |
 | Gates | format, clippy, every test, doc tests, docs lint, test vectors | `./scripts/check.sh` |
 | Install road | the command packs, installs, refuses a damaged copy and passes the device check | `./scripts/packaging-test.sh` |
-| Browser scenarios (not required yet) | the WebAssembly build in Chromium | `./scripts/web-test.sh` |
+| Browser scenarios | the WebAssembly build in Chromium | `./scripts/web-test.sh` |
+
+In CI, a push to a branch runs only the scans and the number check. Open a pull
+request to get the builds, tests and lints. They also run on `main` and on tags.
 
 Changing a shell script? Run `shellcheck` on it. Changing the installer or the
 release workflow? Read `docs/RELEASING.md` first.

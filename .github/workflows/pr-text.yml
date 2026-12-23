@@ -1,0 +1,39 @@
+name: pr text
+# Scans the text of a pull request (branch name, title, body), which becomes the merge message.
+# Kept apart from `check` and small: it can run again on every edit of that text without starting
+# the builds and tests over. It runs the base branch's scanner and never checks out the pull
+# request, so a pull request cannot weaken its own check.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-text-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: PR text scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.base.sha }}
+      - name: Scan the pull request text
+        env:
+          PR_TEXT: ${{ github.head_ref }} ${{ github.event.pull_request.title }} ${{ github.event.pull_request.body }}
+          PERSONAL_DENYLIST: ${{ secrets.PERSONAL_DENYLIST }}
+          # Forks and Dependabot never receive the secret. Once it lives in an environment only
+          # main may use (DENYLIST_FROM_MAIN), denylist.yml does that half.
+          NEEDS_DENYLIST: ${{ vars.DENYLIST_FROM_MAIN != 'true' && github.actor != 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          if [ "$NEEDS_DENYLIST" = true ] && [ -z "$PERSONAL_DENYLIST" ]; then
+            echo "the PERSONAL_DENYLIST secret is not set"; exit 1
+          fi
+          printf '%s\n' "$PR_TEXT" > "$RUNNER_TEMP/pr-text"
+          bash scripts/personal-data-scan.sh --text "$RUNNER_TEMP/pr-text"

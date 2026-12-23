@@ -10,7 +10,7 @@ name: denylist
 # blocks it by default on public repositories since December 2026.)
 on:
   workflow_run: # zizmor: ignore[dangerous-triggers]
-    workflows: [check]
+    workflows: [check, pr text]
     types: [requested]
 
 permissions: {}
