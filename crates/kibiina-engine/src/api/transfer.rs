@@ -11,6 +11,7 @@ use kibiina_sync::BlindStore;
 use super::files::free_bytes;
 use super::{Cx, flag, size, sync, text};
 use crate::contract::Failure;
+use crate::doctor;
 use crate::fail;
 use crate::home::{self, write_carried};
 use crate::json::Json;
@@ -204,16 +205,27 @@ pub(crate) fn doctor(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure>
         let report = prof.status().map_err(|e| fail::of(&e))?;
         out.push(check(
             "words_tested",
-            !state.words_unchecked && (!report.tests_restore || report.last_restore_ms.is_some()),
+            !state.words_unchecked && !matches!(doctor::words(&report), doctor::Words::NeverTested),
             "test_words",
         ));
-        out.push(check("other_devices", report.rows.len() > 1, "add_device"));
+        out.push(check(
+            "other_devices",
+            doctor::other_devices(&report) > 0,
+            "add_device",
+        ));
         let roads = road::roads(prof, &home);
-        let gone = prof.folder().is_some_and(|f| !f.is_dir());
+        let bad_folder = matches!(
+            doctor::folder(prof),
+            doctor::Folder::Gone(_) | doctor::Folder::Unreadable(_)
+        );
         out.push(check(
             "road",
-            !roads.is_empty() && !gone,
-            if gone { "check_folder" } else { "link_keeper" },
+            !roads.is_empty() && !bad_folder,
+            if bad_folder {
+                "check_folder"
+            } else {
+                "link_keeper"
+            },
         ));
         if flag(p, "keeper") == Some(true) {
             cx.progress("connect");
