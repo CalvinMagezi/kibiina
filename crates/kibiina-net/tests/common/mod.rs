@@ -44,6 +44,8 @@ impl Drop for Tmp {
 
 pub fn quiet(mut cfg: HubConfig) -> HubConfig {
     cfg.log = Arc::new(|_| {});
+    // Tests turn callers away hundreds of times. The real wait is tested by itself.
+    cfg.fail_delay = Duration::from_millis(5);
     cfg
 }
 
@@ -316,6 +318,7 @@ impl Secure {
             psk: self.psk,
             roster: self.roster.clone(),
             claim_open,
+            expect: None,
         }
     }
 

@@ -696,8 +696,6 @@ fn devices_with_no_shared_folder_keep_one_circle_through_a_hub() {
     let (_, list, _) = kibiina(&["list", "--home", &blank]);
     assert!(list.contains("bought feed"), "{list}");
 
-    // Strangers last: a few wrong hellos shut their address out for a minute,
-    // and every device here is on 127.0.0.1.
     // A stranger with the wrong secret gets no answer, and is told in plain
     // words that the link or the list is wrong. The link itself is saved.
     let wrong = link.replace(&token, &"00".repeat(32));
@@ -838,6 +836,112 @@ fn restore_with_only_the_hub_left_then_sync_and_fetch_work_at_once() {
         list.contains("bought feed") && list.contains("after the restore"),
         "{list}"
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// G-142 and G-298. A hub told which device to expect goes to that device and
+/// no other. And a hub whose list was made by an older command, with the
+/// recovery member as a plain member, is put right by the admin's next `sync`,
+/// with nothing changed in the circle.
+#[test]
+fn a_hub_takes_the_expected_owner_and_an_old_list_is_put_right() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    struct Stop(std::process::Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    // Start a hub and read its link line.
+    fn start(args: &[&str]) -> (Stop, String, String) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let child = Stop(child);
+        let (mut link, mut said) = (String::new(), String::new());
+        while let Some(Ok(l)) = lines.next() {
+            said.push_str(&l);
+            said.push('\n');
+            if let Some(rest) = l.trim().strip_prefix("kibiina link ") {
+                link = rest.to_string();
+            }
+            if l.contains("holds a secret") {
+                break;
+            }
+        }
+        assert!(link.starts_with("khub://"), "{said}");
+        // Keep reading so the hub never blocks on a full pipe.
+        std::thread::spawn(move || lines.for_each(drop));
+        (child, link, said)
+    }
+
+    let base = scratch("expect");
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (hub_home, home_a) = (p("hubhome"), p("a"));
+    let (code, _, err) = kibiina(&["init", "farm", "--home", &home_a]);
+    assert_eq!(code, Some(0), "{err}");
+    let (_, status, _) = kibiina(&["status", "--home", &home_a]);
+    let number = status
+        .lines()
+        .find_map(|l| l.strip_prefix("Number of this device, for a new hub: "))
+        .expect("status shows the number")
+        .trim()
+        .to_string();
+
+    // A free port, kept across the restart so the linked device finds the hub.
+    let listen = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let args = [
+        "hub", "--home", &hub_home, "--listen", &listen, "--expect", &number,
+    ];
+    let (hub, link, said) = start(&args);
+    assert!(said.contains("Only the device with the number"), "{said}");
+    // Somebody else who was sent the line gets there first.
+    let (_, out, _) = kibiina(&["link", &link, "--home", &p("other")]);
+    assert!(out.contains("secure hello"), "{out}");
+    let (code, out, err) = kibiina(&["link", &link, "--home", &home_a]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Reached the hub"), "{out}");
+    assert!(out.contains(&number), "{out}");
+    let (code, out, err) = kibiina(&["sync", "--home", &home_a]);
+    assert_eq!(code, Some(0), "{out} {err}");
+
+    // Make the list what an older command sent: the recovery member a plain
+    // member, and the mark in its old two-part form.
+    drop(hub);
+    let roster_path = base.join("hubhome/hub.roster");
+    let roster = std::fs::read_to_string(&roster_path).unwrap();
+    let mine = number.replace('-', "");
+    let old: Vec<String> = roster
+        .lines()
+        .map(|l| match l.strip_suffix(" admin") {
+            Some(key) if !key.starts_with(&mine) => format!("{key} member"),
+            _ => l.to_string(),
+        })
+        .collect();
+    let old = old.join("\n") + "\n";
+    assert_ne!(old, roster, "{roster}");
+    std::fs::write(&roster_path, &old).unwrap();
+    let mark_path = base.join("a/hub-roster.sent");
+    let mark = std::fs::read_to_string(&mark_path).unwrap();
+    let two: Vec<&str> = mark.split(' ').take(2).collect();
+    std::fs::write(&mark_path, two.join(" ")).unwrap();
+
+    let (_hub, _, said) = start(&args);
+    assert!(said.contains("already has an owner"), "{said}");
+    let (code, out, err) = kibiina(&["sync", "--home", &home_a]);
+    assert_eq!(code, Some(0), "{out} {err}");
+    assert_eq!(std::fs::read_to_string(&roster_path).unwrap(), roster);
     let _ = std::fs::remove_dir_all(&base);
 }
 
