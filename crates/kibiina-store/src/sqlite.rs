@@ -437,4 +437,29 @@ mod tests {
         s.seen_add(&["a".into(), "b".into(), "a".into()]).unwrap();
         assert_eq!(s.seen_all().unwrap().len(), 2);
     }
+
+    /// The engine writes from two threads, each with its own connection, and
+    /// the command line may run beside it. Writers wait their turn.
+    #[test]
+    fn two_writers_on_one_file_wait_for_each_other() {
+        let dir = std::env::temp_dir().join(format!("kibiina-store-two-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.db");
+        drop(SqliteStore::open(&path).unwrap());
+        let writers: Vec<_> = (1..=4u8)
+            .map(|author| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let mut s = SqliteStore::open(&path).unwrap();
+                    for seq in 1..=60 {
+                        s.append(entry(author, seq, seq as u8)).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for w in writers {
+            w.join().unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
