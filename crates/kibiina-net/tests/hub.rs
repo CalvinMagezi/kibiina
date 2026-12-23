@@ -309,12 +309,14 @@ fn web_pages_and_rebinding_get_nothing() {
     assert_eq!(r.code, 200);
 }
 
+/// G-138, G-143. A tunnel, a VPN or one carrier address is shared by many
+/// people. A stranger's wrong tries must not close the door on the rest.
 #[test]
-fn repeated_wrong_tokens_shut_an_address_out() {
-    let t = Tmp::new("lockout");
+fn wrong_tokens_do_not_shut_out_the_right_one_on_the_same_address() {
+    let t = Tmp::new("no-lockout");
     let h = hub(t.path("store"));
     let a = h.addr();
-    for _ in 0..10 {
+    for _ in 0..11 {
         let r = signed_with(
             a,
             "wrong-token-0123456789",
@@ -326,10 +328,8 @@ fn repeated_wrong_tokens_shut_an_address_out() {
         );
         assert_eq!(r.code, 401);
     }
-    // Even the right token waits out the minute.
     let r = signed(a, "GET", "/?status", &Covered::default(), &[], b"");
-    assert_eq!(r.code, 429);
-    assert_eq!(r.header("retry-after"), Some("60"));
+    assert_eq!(r.code, 200);
 }
 
 #[test]
@@ -680,6 +680,27 @@ fn two_writers_cannot_both_win_one_name_without_hard_links() {
         let c = client(addr);
         assert_eq!(c.get(&n).unwrap().unwrap(), winners[0].1);
     }
+}
+
+/// The plain road's wait, and the caps that bound how fast anyone can try: one
+/// address holds at most `max_per_address` connections, waiting ones included.
+#[test]
+fn a_wrong_token_is_answered_only_after_the_wait() {
+    let t = Tmp::new("wrong-waits");
+    let wait = std::time::Duration::from_millis(400);
+    let h = hub_with(t.path("store"), |c| c.fail_delay = wait);
+    let start = std::time::Instant::now();
+    let r = signed_with(
+        h.addr(),
+        "wrong-token-0123456789",
+        "GET",
+        "/?status",
+        &Covered::default(),
+        &[],
+        b"",
+    );
+    assert_eq!(r.code, 401);
+    assert!(start.elapsed() >= wait, "{:?}", start.elapsed());
 }
 
 /// G-309: a link that is down ends in an error when the time is up, even with

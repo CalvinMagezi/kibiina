@@ -37,7 +37,16 @@ kibiina sync
 
 **Who may use the hub.** The road is encrypted, and the hub talks only to
 devices the circle lists. The first device to link becomes the hub's owner, so
-link your own device first (or start the hub with `--owner <key>`, using the 64 hex digits `kibiina link` prints for the owner's device). From then on
+say which device that is. Run `kibiina status` on it, read the line "Number of
+this device, for a new hub", and start the hub with it:
+
+```sh
+kibiina hub --lan --expect 1a2b-3c4d-5e6f-7081
+```
+
+Nobody else who was sent the line can take the hub first. (`--owner <key>`
+does the same with all 64 hex digits.) With neither, link your own device
+before you send the line to anyone. From then on
 an admin device tells the hub who the circle has: every `kibiina sync`,
 `kibiina invite` and `kibiina remove` on an admin device sends the list when it
 changed. A new device can use the hub as soon as its admin has run `invite`. A
@@ -51,13 +60,12 @@ read the circle, the restore tells the hub about its own new key, so `kibiina
 sync` and `kibiina fetch` work on that device at once, even when every other
 device is lost. A hub whose list was made before ADR-0038 cannot take that
 (G-298): the restore says so, and the way out is for an admin device to run
-`kibiina sync` after any change, or, with every other device lost, for the
-person who runs the hub to move its `hub.roster` file aside and start it again,
-then run `kibiina sync` on the restored device first (an empty hub belongs to
-the first device that gets through, so do it at once and do not share the line
-until then). A device the hub does not list gets no answer and does not count
-as a failed try, so it cannot shut out the listed ones; the hub's log names the
-key once a minute.
+`kibiina sync` once (update the hub first, then the admin device), or, with
+every other device lost, for the person who runs the hub to move its
+`hub.roster` file aside and start it again with `--expect` and the number of the
+restored device (`kibiina status` shows it), then run `kibiina sync` on it. A
+device the hub does not list gets no answer after a short wait, and shuts
+nobody out. The hub's log names the key once a minute.
 
 A restore that stops part way can be run again on the same device. If it says
 another device is restoring and you know that one was switched off, add
@@ -88,8 +96,8 @@ machine can use. It is not encrypted. `--lan` without `--plain` never serves it.
 | A stranger on the Wi-Fi | The road is an encrypted channel, and the hub answers only a device whose key is on its list. A device that is not on it gets no reply at all. There is no open mode |
 | Someone watching the Wi-Fi | Sees that a device talks to the hub and how many bytes. Names, sizes and times are inside the channel. A recorded road stays closed to a future quantum computer unless the link secret leaks (ADR-0023) |
 | A lost phone | Remove it from the circle. The hub's list drops it, an open connection is cut and a new one gets silence |
-| A stranger who gets the link line | The line alone is not enough: the device must also have a key on the hub's list |
-| Guessing | 256 random bits for the secret and for the hub's key, kept in `hub.channel`, which only its owner can read. Ten failed tries from one address shut it out for a minute |
+| A stranger who gets the link line | The line alone is not enough: the device must also have a key on the hub's list. On a hub with no owner yet, `--expect` keeps them from claiming it |
+| Guessing | 256 random bits for the secret and for the hub's key, kept in `hub.channel`, which only its owner can read. A wrong try is held for 2 seconds before it is turned away, and it keeps its connection slot while it waits. No address is ever shut out, so a stranger on a shared address cannot close the door on the circle (ADR-0047) |
 | The old road's key read off the Wi-Fi | On the old road the key never travels. Each request carries an HMAC of its own method, name, size and digest (`src/auth.rs`). A watcher cannot make a new request or change one |
 | A web page in a browser reaching the hub | A request with an `Origin` is refused, and on loopback the `Host` must name this machine |
 | Filling the disk | A limit on bytes held (`--max-bytes`, default 1 GiB, answer 507), a cap of 16 MiB on one object, a cap on connections, and half-sent uploads are dropped after an hour |
@@ -160,7 +168,7 @@ frame cannot be replayed at all.
 - Linux, Mac, Termux: `kibiina hub --lan --every 60` in a terminal, or under the system's service manager. The key can come from `KIBIINA_HUB_TOKEN` so no file is needed.
 - `--dir` chooses where the sealed files live (default `<home>/hub-store`). `--max-bytes` sets the limit, 0 for none.
 - To rotate the secrets (a link line leaked), delete `<home>/hub.channel`, restart, and link every device again. A lost device does not need this: remove it from the circle.
-- The hub's list of devices is `<home>/hub.roster`. Delete it and start with `--owner <key>` to reset who owns the hub (G-141). The old road's key is `<home>/hub.token`.
+- The hub's list of devices is `<home>/hub.roster`. Delete it and start with `--expect <number>` (or `--owner <key>`) to reset who owns the hub (G-141). The old road's key is `<home>/hub.token`.
 - Battery saving on Android can stop a phone hub. That is exactly what Lab 0 L0-5 measures (G-081).
 
 ## What this is the base for
