@@ -26,6 +26,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
+use kibiina_crypto::hybrid;
 use kibiina_crypto::mac::{Sha256Stream, sha256};
 use kibiina_sync::{Links, newest_per_dir, place_new, validate_name};
 
@@ -34,8 +35,11 @@ use crate::http::{
     Head, HeadError, MORE_HEADER, hex, read_body, read_head, skip_body, write_message,
 };
 use crate::roster::{self, Level, Roster, RosterError};
+use crate::secrets::{Secrets, SecretsError};
 use crate::wire::{self, Tap, Wire};
 
+/// A sealed link secret is about 1.2 KB.
+const MAX_SEALED_SECRET: u64 = 2048;
 /// The fewest bytes of a device's channel key that can name the hub's owner
 /// (`SecureConfig::expect`). 64 bits: too many to make a key that fits.
 pub const MIN_EXPECT: usize = 8;
@@ -55,8 +59,10 @@ const SKIP_LIMIT: u64 = 64 * 1024;
 pub struct SecureConfig {
     /// The hub's own agreement secret. Its public half is in the link line.
     pub hub_secret: [u8; 32],
-    /// The secret in the link line, mixed into every key.
-    pub psk: [u8; 32],
+    /// The secrets the hub answers to, the newest of them in the link line.
+    pub secrets: Arc<Secrets>,
+    /// The hub's key for receiving a new link secret (X-Wing, ADR-0043).
+    pub box_secret: [u8; 32],
     /// Who may call. The hub keeps it, and admins and the runner replace it.
     pub roster: Arc<Roster>,
     /// A hub with an empty roster belongs to the first device that gets
@@ -559,7 +565,7 @@ fn meet(sh: &Arc<Shared>, stream: TcpStream, ip: IpAddr) -> Option<(Wire, [u8; 3
     let _ = stream.set_write_timeout(Some(sh.cfg.read_timeout));
     // Kept open while a bad hello waits, so the caller learns nothing sooner.
     let held = stream.try_clone();
-    let hello = match wire::hear(Tap::new(stream, None), &sc.hub_secret, &sc.psk) {
+    let hello = match wire::hear(Tap::new(stream, None), &sc.hub_secret, &sc.secrets.all()) {
         Ok(h) => h,
         Err(_) => {
             sh.turn_away(ip);
@@ -715,6 +721,8 @@ fn one_request(
         ("PUT", "", q) if q.starts_with("roster=") => {
             roster_put(sh, r, &mut out, who, level, &cov, &q[7..])
         }
+        ("GET", "", "secret-key") => secret_key(sh, &mut out, level),
+        ("PUT", "", "secret") => secret_put(sh, r, &mut out, level, &cov),
         ("GET", name, "") => get(sh, &mut out, head, name),
         ("PUT", name, "") => put(
             sh,
@@ -810,6 +818,73 @@ fn roster_put(
             Ok(true)
         }
     }
+}
+
+/// `GET /?secret-key`: the key an admin seals a new link secret to.
+fn secret_key(sh: &Shared, out: &mut Out, level: Option<Level>) -> io::Result<bool> {
+    let (Some(Level::Admin), Some(sc)) = (level, sh.cfg.secure.as_ref()) else {
+        out.text(403, "only an admin device can change the secret", true)?;
+        return Ok(false);
+    };
+    out.send(
+        200,
+        &[("content-type", "application/octet-stream".into())],
+        &hybrid::public_from_secret(&sc.box_secret),
+        false,
+    )?;
+    Ok(true)
+}
+
+/// `PUT /?secret`: an admin gives the hub a new link secret, sealed with
+/// X-Wing to the key above. The channel alone would hand it to whoever recorded
+/// it and knows the old secret (ADR-0043).
+fn secret_put(
+    sh: &Shared,
+    r: &mut BufReader<Wire>,
+    out: &mut Out,
+    level: Option<Level>,
+    cov: &Covered,
+) -> io::Result<bool> {
+    let (Some(Level::Admin), Some(sc)) = (level, sh.cfg.secure.as_ref()) else {
+        out.text(403, "only an admin device can change the secret", true)?;
+        return Ok(false);
+    };
+    let Some(len) = cov.content_length else {
+        out.text(400, "send a Content-Length", true)?;
+        return Ok(false);
+    };
+    if len > MAX_SEALED_SECRET {
+        out.text(413, "too big", true)?;
+        return Ok(false);
+    }
+    let mut body = Vec::with_capacity(len as usize);
+    read_body(r, len, sh.cfg.read_timeout, sh.cfg.read_timeout * 4, |c| {
+        body.extend_from_slice(c);
+        Ok(())
+    })?;
+    let Some((removals, secret)) =
+        hybrid::open_sealed(&sc.box_secret, &body).and_then(|p| crate::client::parse_secret(&p))
+    else {
+        out.text(400, "that is not a secret for this hub", false)?;
+        return Ok(true);
+    };
+    match sc.secrets.add(removals, secret) {
+        Ok(new) => {
+            if new {
+                sh.log(
+                    "the hub's secret changed. Devices move to it by themselves; a new device needs the new line",
+                );
+            }
+            out.send(200, &[], b"", false)?;
+        }
+        Err(SecretsError::Stale { .. }) => {
+            out.send(409, &[], b"a newer secret is already held", false)?;
+        }
+        Err(SecretsError::Save) => {
+            out.text(403, "the hub could not save the secret", false)?;
+        }
+    }
+    Ok(true)
 }
 
 fn pct_decode(s: &str) -> Option<String> {

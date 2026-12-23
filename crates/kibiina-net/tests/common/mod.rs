@@ -296,14 +296,19 @@ fn pipe(mut from: TcpStream, mut to: TcpStream, cut: Option<usize>, seen: Arc<Mu
 pub struct Secure {
     pub hub_secret: [u8; 32],
     pub psk: [u8; 32],
+    pub secrets: Arc<kibiina_net::Secrets>,
     pub roster: Arc<kibiina_net::Roster>,
 }
+
+/// The hub's key for a new link secret, in tests.
+pub const BOX_SECRET: [u8; 32] = [43; 32];
 
 impl Secure {
     pub fn new() -> Self {
         Secure {
             hub_secret: [41; 32],
             psk: [42; 32],
+            secrets: Arc::new(kibiina_net::Secrets::in_memory([42; 32])),
             roster: Arc::new(kibiina_net::Roster::in_memory()),
         }
     }
@@ -315,7 +320,8 @@ impl Secure {
     pub fn config(&self, claim_open: bool) -> kibiina_net::SecureConfig {
         kibiina_net::SecureConfig {
             hub_secret: self.hub_secret,
-            psk: self.psk,
+            secrets: self.secrets.clone(),
+            box_secret: BOX_SECRET,
             roster: self.roster.clone(),
             claim_open,
             expect: None,
@@ -336,6 +342,7 @@ impl Secure {
             device_secret,
             hub_public: self.hub_public(),
             psk: self.psk,
+            older: Vec::new(),
         }
     }
 

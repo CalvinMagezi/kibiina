@@ -11,8 +11,9 @@ phone needs one line.
 
 Status: built and tested on one machine (G-058). Not yet run on a phone or over
 a real poor link (G-081). Other open gaps: G-083 to G-087 and G-140 to G-149.
-Decision records: `docs/adr/0021-the-hub.md` (the hub) and
-`docs/adr/0023-hub-secure-road.md` (the encrypted road and a key for each device).
+Decision records: `docs/adr/0021-the-hub.md` (the hub),
+`docs/adr/0023-hub-secure-road.md` (the encrypted road and a key for each device) and
+`docs/adr/0043-hub-secret-after-removal-before-a-lattice-kem.md` (the secret changes after a removal).
 
 ## Use it
 
@@ -80,6 +81,32 @@ device cuts it off at the next round and no list has to travel.
 
 The two week run that settles whether a hub stays up on real devices is in `docs/HUB-SOAK.md`.
 
+**The secret changes after a removal.** A removed device keeps the link line.
+So the first admin sync after a removal draws a new secret and writes it into
+the circle, sealed with the new key that the removed device never gets. Your
+other devices read it in their ordinary sync and move to it. Nobody types
+anything. A hub run as a member reads it too. A plain hub is given it by the
+admin device, sealed with X-Wing, so update the hub before the devices. That
+costs about 2.5 KB once for each removal.
+
+The hub keeps answering to the eight secrets before the newest, so a device that
+was switched off gets in once and catches up. A device that missed more than
+eight changes, or a restore from the words with a line that old, needs a new
+line: the hub prints it, and `kibiina link` takes it. A new device needs the
+newest line too.
+
+**If the line leaks** and nobody was removed, run this on the hub:
+
+```sh
+kibiina hub --lan --every 60 --new-secret    # a hub that is an admin of the circle
+kibiina hub --lan --new-secret               # a plain hub
+```
+
+The first writes a new secret into the circle and everyone follows. The second
+throws the old secrets away, so link every device again with the new line, the
+admin device first. Use the flag once. Do not put it in a service file, or every
+restart changes the line.
+
 A device can have a hub and a shared folder at once. `kibiina sync` uses both,
 which is two copies instead of one. If one cannot be reached it says so and
 carries on with the other.
@@ -94,9 +121,10 @@ machine can use. It is not encrypted. `--lan` without `--plain` never serves it.
 |------|---------------|
 | A port nobody meant to open | `kibiina hub` listens on this device only. `--lan` is the act of opening it, and it says so |
 | A stranger on the Wi-Fi | The road is an encrypted channel, and the hub answers only a device whose key is on its list. A device that is not on it gets no reply at all. There is no open mode |
-| Someone watching the Wi-Fi | Sees that a device talks to the hub and how many bytes. Names, sizes and times are inside the channel. A recorded road stays closed to a future quantum computer unless the link secret leaks (ADR-0023) |
+| Someone watching the Wi-Fi | Sees that a device talks to the hub and how many bytes. Names, sizes and times are inside the channel. A recorded road stays closed to a future quantum computer unless the link secret of that day leaks (ADR-0023, ADR-0043) |
 | A lost phone | Remove it from the circle. The hub's list drops it, an open connection is cut and a new one gets silence |
 | A stranger who gets the link line | The line alone is not enough: the device must also have a key on the hub's list. On a hub with no owner yet, `--expect` keeps them from claiming it |
+| A removed device that records the Wi-Fi, with a quantum computer one day | The secret it knows is replaced after the removal, and the new one never reaches it (ADR-0043) |
 | Guessing | 256 random bits for the secret and for the hub's key, kept in `hub.channel`, which only its owner can read. A wrong try is held for 2 seconds before it is turned away, and it keeps its connection slot while it waits. No address is ever shut out, so a stranger on a shared address cannot close the door on the circle (ADR-0047) |
 | The old road's key read off the Wi-Fi | On the old road the key never travels. Each request carries an HMAC of its own method, name, size and digest (`src/auth.rs`). A watcher cannot make a new request or change one |
 | A web page in a browser reaching the hub | A request with an `Origin` is refused, and on loopback the `Host` must name this machine |
@@ -107,7 +135,7 @@ machine can use. It is not encrypted. `--lan` without `--plain` never serves it.
 | Reading a circle | The hub keeps ciphertext under names derived from keys. A thief of the hub sees sizes, times and tags |
 
 What it does not do yet: answer a browser off this machine (G-083, G-146),
-spend bytes on a lattice key exchange (G-140), put the whole link in the invite
+spend bytes on a lattice key exchange (G-140, kept for later by ADR-0043), put the whole link in the invite
 code (G-144), or limit what one listed device may store (G-022). Across the
 internet, put it behind a tunnel or a VPN you already trust.
 
@@ -157,12 +185,20 @@ missing header is `-`. The exact rules are at the top of
 | `PUT /<name>` | with `If-None-Match: *` and `X-Kibiina-Sha256`. 201 written, 412 taken, 422 digest wrong, 507 full |
 | `PUT /<name>` in pieces | add `X-Kibiina-Total` and `X-Kibiina-Offset`. 202 with `X-Kibiina-Have` until the last piece, 409 with `X-Kibiina-Have` when the offset is not where the hub is. A zero length piece asks where the hub is |
 
-Two more calls, on the secure road only, for an admin device:
+Four more calls, on the secure road only, for an admin device:
 
 | Call | Meaning |
 |------|---------|
 | `GET /?roster` | the roster as text: `kibiina-roster 1`, `version N`, then one `<64 hex> admin` or `<64 hex> member` line for each device |
 | `PUT /?roster=<version>` | replace it. The body is the device lines. 200 taken, 409 with `X-Kibiina-Roster-Version` when the hub holds this version or a newer one, 403 when the caller is not an admin or the roster has no admin |
+| `GET /?secret-key` | the hub's X-Wing public key, 1,217 bytes, to seal a new link secret to |
+| `PUT /?secret` | the body is a suite 2 sealed box (spec 01) of the lines `kibiina-hub-secret/1`, the number of removed devices it was drawn after, and the secret in hex. 200 taken or already held, 409 when the hub holds one drawn after more removals |
+
+The hub tries a hello against each secret it holds, newest first. The record in
+the circle is a data entry of kind `kibiina.hub.secret`: the lines
+`hub-secret/1`, `secret <64 hex>` and one `removed <64 hex device id>` for each
+removed device. Only one written by an admin who is still an admin counts, and of
+those the one that names the most removed devices, then the newest.
 
 There is no delete and no overwrite of a sealed file. Replay of a request on
 the old road can only repeat something idempotent (G-084). On the secure road a
@@ -172,7 +208,8 @@ frame cannot be replayed at all.
 
 - Linux, Mac, Termux: `kibiina hub --lan --every 60` in a terminal, or under the system's service manager. The key can come from `KIBIINA_HUB_TOKEN` so no file is needed.
 - `--dir` chooses where the sealed files live (default `<home>/hub-store`). `--max-bytes` sets the limit, 0 for none.
-- To rotate the secrets (a link line leaked), delete `<home>/hub.channel`, restart, and link every device again. A lost device does not need this: remove it from the circle.
+- A link line leaked: `--new-secret` (above). A lost device does not need it: remove it from the circle. Deleting `<home>/hub.channel` also changes the hub's own key, so every device links again.
+- `<home>/hub.secrets` holds the secrets the hub answers to and `<home>/hub.box` the key new ones are sealed to. Both are readable only by their owner.
 - The hub's list of devices is `<home>/hub.roster`. Delete it and start with `--expect <number>` (or `--owner <key>`) to reset who owns the hub (G-141). The old road's key is `<home>/hub.token`.
 - Battery saving on Android can stop a phone hub. That is exactly what Lab 0 L0-5 measures (G-081).
 
