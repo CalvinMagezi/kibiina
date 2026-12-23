@@ -46,7 +46,8 @@ pub enum Ingested {
     Stored,
     /// Already held. Nothing changed.
     Duplicate,
-    /// Stored, but the epoch key is missing so the payload is still sealed (S14).
+    /// Stored, but no key held opens the payload, so it is still sealed: the key
+    /// has not arrived (S14), or the payload is damaged and never will (G-019).
     Pending,
 }
 
@@ -183,21 +184,16 @@ impl Log {
         }
         // 6. role (M2)
         membership.check(h)?;
-        // 7. open the payload under any key held for the epoch, or hold it as
-        // pending. Epoch 0 has the one key the genesis made, so a failure there
-        // is a bad entry. Any later epoch may have a second key, because admins
-        // who removed someone at the same time each wrote one (ADR-0030): a
-        // failure to open means the key may not have reached us yet. Dropping the
-        // entry would leave a hole in the author's chain that no later key could
-        // fill, and the signature already says who wrote these bytes.
-        let held = self.keys.get(&h.epoch);
-        let opened = held.and_then(|ks| {
+        // 7. open the payload under any key held for the epoch, or hold the
+        // entry as pending. This check never refuses (ADR-0039, G-019). The
+        // signature already says who wrote these bytes, so turning them away
+        // would only leave a hole in the author's chain that nothing could fill,
+        // and two replicas that hold different keys would end with different
+        // logs. A payload that never opens stays pending and is never shown.
+        let opened = self.keys.get(&h.epoch).and_then(|ks| {
             ks.iter()
                 .find_map(|k| open_payload(crypto.aead, k, &entry).ok())
         });
-        if opened.is_none() && h.epoch == Epoch(0) && held.is_some() {
-            return Err(Error::OpenFailed);
-        }
         let outcome = match opened {
             Some(payload) => {
                 self.payloads.insert(entry.id, payload);
@@ -277,6 +273,11 @@ impl Log {
 
     pub fn pending(&self) -> &BTreeSet<EntryId> {
         &self.pending
+    }
+
+    /// True if at least one key is held for the epoch.
+    pub fn has_key(&self, epoch: Epoch) -> bool {
+        self.keys.contains_key(&epoch)
     }
 
     pub fn forks(&self) -> &[ForkEvidence] {

@@ -9,6 +9,18 @@ use crate::ids::DeviceId;
 pub enum Error {
     /// Text or bytes that do not decode to the expected value.
     BadEncoding(&'static str),
+    /// This device has not started or joined a circle.
+    NotInCircle,
+    /// This device is in a circle already, and holds one at a time.
+    AlreadyInCircle,
+    /// No shared folder is set, and the command needs one.
+    NoFolder,
+    /// The recovery words were replaced by newer ones.
+    OldWords,
+    /// This device does not hold the key it would need.
+    MissingKey(&'static str),
+    /// A rule or a limit says no. The text says which, in plain words.
+    Refused(&'static str),
     /// An entry arrived out of order. The sync layer buffers and retries.
     NonContiguous {
         author: DeviceId,
@@ -50,6 +62,12 @@ impl Error {
     pub fn kind(&self) -> &'static str {
         match self {
             Error::BadEncoding(_) => "BadEncoding",
+            Error::NotInCircle => "NotInCircle",
+            Error::AlreadyInCircle => "AlreadyInCircle",
+            Error::NoFolder => "NoFolder",
+            Error::OldWords => "OldWords",
+            Error::MissingKey(_) => "MissingKey",
+            Error::Refused(_) => "Refused",
             Error::UnknownVersion(_) => "UnknownVersion",
             Error::UnknownSuite(_) => "UnknownSuite",
             Error::WrongCircle => "WrongCircle",
@@ -72,6 +90,17 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Error::BadEncoding(why) => write!(f, "bad encoding: {why}"),
+            Error::NotInCircle => write!(
+                f,
+                "this device is not in a circle yet: run init or join first"
+            ),
+            Error::AlreadyInCircle => write!(f, "this device is already in a circle"),
+            Error::NoFolder => write!(f, "no shared folder is set: use --folder"),
+            Error::OldWords => write!(
+                f,
+                "these are old recovery words: they were replaced. Use the newest card"
+            ),
+            Error::MissingKey(what) | Error::Refused(what) => write!(f, "{what}"),
             Error::NonContiguous {
                 author,
                 expected,
