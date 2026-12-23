@@ -26,7 +26,8 @@ use kibiina_core::error::Error;
 use kibiina_core::ids::DeviceId;
 use kibiina_crypto::{Ed25519Signer, Ed25519Verifier, pq_sign};
 
-use super::release::{Manifest, SignedRelease, bad, check_app_name, h};
+use crate::release::{Manifest, SignedRelease};
+use crate::{bad, check_app_name, h};
 
 const MAGIC: &str = "kibiina-app-newkey/1";
 /// Most apps one change can name.

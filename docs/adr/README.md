@@ -50,6 +50,7 @@ says it supersedes the old one.
 | 0048 | An update that fails safely | proposed |
 | 0049 | Kept files: old versions, changes made apart, and a sweep that does not trust dates | accepted |
 | 0050 | Our own Kibiina app for Android, Windows and macOS | accepted |
+| 0061 | A guard worker in the browser that only runs whole, signed releases | proposed, amends 0015 and 0034 |
 | 0065 | A carried file can bring a device back | accepted |
 | 0066 | Say when a newer build wrote something | accepted |
 | 0067 | An admin can hand the publisher's fingerprint to the circle | accepted, adds to 0033 |

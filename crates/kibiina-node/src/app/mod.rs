@@ -7,9 +7,8 @@ pub mod circle;
 #[cfg(all(feature = "fuzzing", feature = "native"))]
 pub(crate) use circle::{decode as entry_decode, decode_pin, encode as entry_encode, encode_pin};
 pub mod install;
-pub mod keys;
+mod pack;
 pub mod page;
-pub mod release;
 pub mod secrets;
 pub mod serve;
 pub mod trial;
@@ -18,11 +17,14 @@ pub use circle::{
     CirclePin, KIND_KEY_CHANGE, KIND_PIN, KIND_RELEASE, Offer, Outcome, UpdateReport,
 };
 pub use install::{Applied, Checked, Installed, Installer, Moved, Refusal, Switched};
-pub use keys::{Followed, Identity, KeyChange, ReleaseKey, SpareKey, follow};
-pub use release::{
-    Carried, FileEntry, Manifest, PackInput, SignedRelease, pack, parse_fingerprint,
-    show_fingerprint,
+pub use kibiina_release::keys::{Followed, Identity, KeyChange, ReleaseKey, SpareKey, follow};
+pub use kibiina_release::release::{
+    Carried, FileEntry, Manifest, SignedRelease, parse_fingerprint, show_fingerprint,
 };
+// The format and the rules live in their own crate, shared with the browser
+// guard (ADR-0061). The old paths still work.
+pub use kibiina_release::{keys, release};
+pub use pack::{PackInput, pack};
 pub use secrets::find_secrets;
 pub use trial::{Opening, promises_to_confirm};
 
