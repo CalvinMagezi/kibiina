@@ -59,7 +59,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "hub",
-        "serve sealed files to your other devices: hub [--lan] [--plain] [--expect NUMBER] [--owner KEY] [--dir D] [--max-bytes N] [--share-pictures N] [--share-records N] [--no-share NUMBER] [--records-room N] [--every SECONDS] [--new-secret]",
+        "serve sealed files to your other devices: hub [--lan] [--plain] [--expect NUMBER] [--owner KEY] [--dir D] [--max-bytes N] [--share-pictures N] [--share-records N] [--no-share NUMBER] [--records-room N] [--every SECONDS] [--new-secret] [--address HOST] [--hidden]",
         "",
     ),
     (
@@ -309,6 +309,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--owner" => a.hub_opts.owner = Some(value()?),
             "--expect" => a.hub_opts.expect = Some(value()?),
             "--new-secret" => a.hub_opts.new_secret = true,
+            "--address" => a.hub_opts.addresses.push(value()?),
+            "--hidden" => a.hub_opts.hidden = true,
             "--allow-host" => a.hub_opts.allow_hosts.push(value()?),
             "--max-bytes" => a.hub_opts.max_bytes = Some(bytes_arg(flag, &value()?)?),
             "--records-room" => a.hub_opts.records_room = Some(bytes_arg(flag, &value()?)?),
