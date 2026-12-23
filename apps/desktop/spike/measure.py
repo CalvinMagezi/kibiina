@@ -13,6 +13,7 @@ Memory is what the system's own task list shows a person:
 A spike that uses a second process for its window has both counted.
 """
 
+import base64
 import json
 import os
 import platform
@@ -70,6 +71,43 @@ def cpu_seconds(pid):
         return None
 
 
+def windows_extra(pid):
+    """Total working set and private bytes, beside the private working set."""
+    out = run([
+        "powershell", "-NoProfile", "-Command",
+        f"$p=Get-Process -Id {pid}; '{{0}} {{1}}' -f $p.WorkingSet64,$p.PrivateMemorySize64",
+    ]).split()
+    return [round(int(v) / 1048576, 1) for v in out] if len(out) == 2 else None
+
+
+def show(path):
+    """Put a small copy of a screenshot in the log, where a session can read it."""
+    small = path + ".small.jpg"
+    try:
+        if SYSTEM == "Darwin":
+            subprocess.run(
+                ["sips", "-Z", "700", "-s", "formatOptions", "40", path, "--out", small],
+                capture_output=True, timeout=60,
+            )
+        else:
+            script = (
+                "Add-Type -AssemblyName System.Drawing;"
+                f"$a=[System.Drawing.Image]::FromFile((Resolve-Path '{path}'));"
+                "$h=[int]($a.Height*700/$a.Width);"
+                "$b=New-Object System.Drawing.Bitmap $a,700,$h;"
+                f"$b.Save((Join-Path (Get-Location) '{small}'),[System.Drawing.Imaging.ImageFormat]::Jpeg)"
+            )
+            subprocess.run(["powershell", "-NoProfile", "-Command", script], timeout=60)
+        with open(small, "rb") as f:
+            data = base64.b64encode(f.read()).decode()
+        name = os.path.basename(path)
+        for i in range(0, len(data), 4000):
+            print(f"SHOT {name} {data[i:i + 4000]}")
+        sys.stdout.flush()
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f"no screenshot in log: {e}")
+
+
 def screenshot(path):
     try:
         if SYSTEM == "Darwin":
@@ -125,10 +163,17 @@ def one(name, binary, shots):
     until(70)
     cpu1 = cpu_seconds(proc.pid)
     r["idle_mb"] = total(memory_mb)
+    if SYSTEM == "Windows":
+        r["idle_ws_private_mb"] = windows_extra(proc.pid)
     r["idle_cpu_ms_per_min"] = None if cpu0 is None or cpu1 is None else (cpu1 - cpu0) * 1000
     until(90)
     r["open_mb"] = total(memory_mb)
-    shots and screenshot(os.path.join(shots, f"{name}.jpg"))
+    if SYSTEM == "Windows":
+        r["open_ws_private_mb"] = [windows_extra(p) for p in pids()]
+    if shots:
+        path = os.path.join(shots, f"{name}.jpg").replace(os.sep, "/")
+        screenshot(path)
+        show(path)
     until(100)
     cpu0 = cpu_seconds(proc.pid)
     until(115)
