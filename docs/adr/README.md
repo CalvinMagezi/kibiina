@@ -44,5 +44,6 @@ says it supersedes the old one.
 | 0044 | A sleeping next key, so a lost or stolen publisher key is not the end | proposed, would amend 0033 |
 | 0045 | Give each device a share of the hub, and never turn records away for pictures | proposed |
 | 0047 | The hub slows a wrong try and shuts nobody out, takes a short owner number, and lets an admin raise a level | proposed |
+| 0048 | An update that fails safely | proposed |
 
 Format: Context, Decision, Consequences, and what would make us revisit.
