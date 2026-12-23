@@ -4,6 +4,7 @@
 mod app;
 mod completions;
 mod doctor;
+mod fetch;
 mod friendly;
 mod setup;
 
@@ -11,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod hub;
+mod usage;
 
 use kibiina_core::ids::DeviceId;
 use kibiina_core::role::Role;
@@ -25,7 +27,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "doctor",
-        "check this device and say how to fix what is wrong",
+        "check this device and say how to fix what is wrong: doctor [--hub] (--hub also asks the hub if it answers)",
         "",
     ),
     (
@@ -75,7 +77,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "fetch",
-        "write the circle's files into a folder: fetch <folder>",
+        "write the circle's files into a folder: fetch <folder> [--yes] (--yes skips the question before a large read from a hub)",
         "",
     ),
     (
@@ -202,6 +204,8 @@ struct Args {
     take_over: bool,
     every: Option<u64>,
     hub: Option<String>,
+    /// `--hub` with no address after it, which only `doctor` takes.
+    hub_check: bool,
     hub_opts: hub::HubOpts,
     out: Option<PathBuf>,
     pin: Option<String>,
@@ -227,6 +231,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         take_over: false,
         every: None,
         hub: None,
+        hub_check: false,
         hub_opts: hub::HubOpts::default(),
         out: None,
         pin: None,
@@ -236,6 +241,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
     let mut i = 0;
     while i < args.len() {
         let flag = args[i].as_str();
+        let next = args.get(i + 1).map(String::as_str);
         let mut value = || {
             i += 1;
             args.get(i).cloned().ok_or(format!("{flag} needs a value"))
@@ -268,6 +274,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
                     })?);
             }
             "--yes" => a.yes = true,
+            "--hub" if next.is_none_or(|v| v.starts_with("--")) => a.hub_check = true,
             "--show" => a.show = true,
             "--take-over" => a.take_over = true,
             "--hub" => a.hub = Some(value()?),
@@ -518,11 +525,17 @@ fn sync_road(p: &mut Profile, road: &hub::Road, say_where: bool) -> Result<(), S
 /// reached is said and skipped, as long as one of them worked.
 fn sync_once(p: &mut Profile, home: &Path) -> Result<(), String> {
     let roads = hub::roads(p, home)?;
-    sync_roads(p, &roads)?;
+    if sync_roads(p, &roads)? {
+        tell_the_hub(p, home);
+    }
+    Ok(())
+}
+
+/// Tell the hub who the circle has, when this device is the one to say.
+fn tell_the_hub(p: &Profile, home: &Path) {
     if let Some(m) = hub::push_roster(p, home) {
         println!("{m}");
     }
-    Ok(())
 }
 
 /// What the roads of a profile were made from. When it changes the loop makes
@@ -534,20 +547,32 @@ fn road_settings(p: &Profile) -> (Option<String>, Option<PathBuf>) {
     )
 }
 
-fn sync_roads(p: &mut Profile, roads: &[hub::Road]) -> Result<(), String> {
+/// Sync over each road, saying what went wrong once (G-319). `Ok(false)` means
+/// a road worked but the hub never answered, so there is no point calling it
+/// again in this round.
+fn sync_roads(p: &mut Profile, roads: &[hub::Road]) -> Result<bool, String> {
     let many = roads.len() > 1;
     let mut worked = 0;
-    let mut last = String::new();
+    let mut hub_answers = true;
     for road in roads {
+        let heard = || road.stats.as_ref().map(|s| s.snapshot().received);
+        // Since this round began: a loop keeps one client across rounds.
+        let before = heard();
         match sync_road(p, road, many) {
             Ok(()) => worked += 1,
             Err(m) => {
                 eprintln!("kibiina: could not sync with {}: {m}", road.name);
-                last = m;
+                if before.is_some() && heard() == before {
+                    hub_answers = false;
+                }
             }
         }
     }
-    if worked == 0 { Err(last) } else { Ok(()) }
+    if worked == 0 {
+        Err("nothing was synced. Your records stay on this device".into())
+    } else {
+        Ok(hub_answers)
+    }
 }
 
 fn run(cmd: &str, a: &Args) -> Result<(), String> {
@@ -605,11 +630,17 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         return Ok(());
     }
+    if cmd == "doctor" && a.hub.is_some() {
+        return Err("`doctor --hub` takes no address: it asks the hub this device is linked to. To link one, use `kibiina link`".into());
+    }
+    if cmd != "doctor" && a.hub_check {
+        return Err("--hub needs a value".into());
+    }
     match cmd {
         "completions" => return completions::print(a.positional.first().map(String::as_str)),
         "setup" => return setup::run(&home_dir(a)?, a),
         "doctor" => {
-            let found = doctor::run(&home_dir(a)?, &a.label)?;
+            let found = doctor::run(&home_dir(a)?, &a.label, a.hub_check)?;
             return if found.problems == 0 {
                 Ok(())
             } else {
@@ -625,7 +656,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     }
     if cmd == "hub" && a.every.is_none() {
         // A hub that only serves needs no circle and no device key.
-        return hub::serve(&home, &a.hub_opts, None, |_| {});
+        return hub::serve(&home, &a.hub_opts, None, |_, _| {});
     }
     let mut p = Profile::open(&home, &a.label).map_err(e)?;
     // The name is fixed when a home is first opened, and any command opens it.
@@ -741,6 +772,13 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 );
             }
             println!("Restore last tested: {}", when(r.last_restore_ms, r.now_ms));
+            if let Some(t) = usage::read(&home) {
+                println!(
+                    "Data used with a hub: about {}, counted since {}",
+                    hub::human_bytes(t.bytes),
+                    when(Some(t.since_ms), r.now_ms)
+                );
+            }
             let word = match r.health.level {
                 kibiina_backup::Level::Green => "GREEN: safe",
                 kibiina_backup::Level::Amber => "AMBER: fine today, not yet proven or spread out",
@@ -1027,13 +1065,12 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                     }
                 }
                 match sync_roads(&mut p, &roads) {
-                    Ok(()) => {
-                        if let Some(m) = hub::push_roster(&p, &home) {
-                            println!("{m}");
-                        }
-                    }
+                    Ok(true) => tell_the_hub(&p, &home),
+                    Ok(false) => {}
                     Err(m) => eprintln!("kibiina: this round failed, trying again later: {m}"),
                 }
+                // Ctrl-C ends the loop between rounds, so count as we go.
+                usage::save(&home);
                 std::thread::sleep(std::time::Duration::from_secs(secs));
             }
         }
@@ -1046,7 +1083,12 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 store: Box::new(kibiina_sync::DirBlindStore::new(dir)),
                 stats: None,
             }];
-            hub::serve(&home, &a.hub_opts, a.every, |roster| {
+            hub::serve(&home, &a.hub_opts, a.every, |roster, step| {
+                if step == hub::Step::BeforeListening {
+                    // What this device already holds says who may call (G-322).
+                    hub::follow_circle(&p, roster);
+                    return;
+                }
                 // The hub's own folder is fixed, but the circle is not: records,
                 // invites and removals made by other commands land in the same
                 // database (G-271).
@@ -1186,46 +1228,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         "fetch" => {
             let root = need(0, "the folder to write into")?;
-            let roads = hub::roads(&p, &home).unwrap_or_default();
-            let road = roads.first();
-            let used_before = road.and_then(|r| r.stats.as_ref()).map(|s| s.snapshot());
-            let word = hub::Ticker::for_person(road.and_then(|r| r.stats.clone()));
-            let r = p
-                .keep_fetch(Path::new(&root), road.map(|r| r.store.as_ref()))
-                .map_err(e)?;
-            drop(word);
-            println!(
-                "Done. {} written, {} removed, {} already the same.",
-                r.written, r.removed, r.unchanged
-            );
-            // Say what it used (G-289): a person on paid data is owed this.
-            match (road, used_before) {
-                (Some(rd), Some(before)) => {
-                    let now = rd.stats.as_ref().map(|s| s.snapshot()).unwrap_or(before);
-                    let used = (now.sent - before.sent) + (now.received - before.received);
-                    if used == 0 {
-                        println!("This used no data: every piece was already on this device.");
-                    } else {
-                        println!(
-                            "This used about {} of data from {}.",
-                            hub::human_bytes(used),
-                            rd.name
-                        );
-                    }
-                }
-                (Some(rd), None) => println!("This used no mobile data: it read {}.", rd.name),
-                (None, _) => {
-                    println!("This used no data: it used only what this device already held.")
-                }
-            }
-            for path in &r.waiting {
-                println!(
-                    "  not here yet: {path} (its pieces have not arrived: sync and try again)"
-                );
-            }
-            for (path, why) in &r.skipped {
-                println!("  left alone: {path} ({why})");
-            }
+            fetch::run(&p, &home, Path::new(&root), a.yes)?;
         }
         "add" => {
             let kind = need(0, "a kind, for example farm.note")?;
@@ -1349,7 +1352,11 @@ fn main() -> ExitCode {
                     return ExitCode::from(64);
                 }
             };
-            match run(name, &parsed) {
+            let result = run(name, &parsed);
+            if let Ok(home) = home_dir(&parsed) {
+                usage::save(&home);
+            }
+            match result {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(m) => {
                     eprintln!("kibiina: {m}");

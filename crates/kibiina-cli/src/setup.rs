@@ -321,7 +321,7 @@ fn in_circle(home: &Path, name: &str, folder: Option<&Path>) -> Result<(), Strin
             call("sync", &[], &[], home)
         }
         "2" => {
-            let found = crate::doctor::run(home, "this device")?;
+            let found = crate::doctor::run(home, "this device", false)?;
             if found.problems == 0 {
                 Ok(())
             } else {
