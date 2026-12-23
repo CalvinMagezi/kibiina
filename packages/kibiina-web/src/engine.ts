@@ -66,5 +66,4 @@ export interface WasmModule {
     ): RawEngine;
   };
   verifyProof(code: string, proof: Uint8Array): string;
-  verifyRelease(manifest: Uint8Array, signature: Uint8Array, publicKey: Uint8Array): boolean;
 }

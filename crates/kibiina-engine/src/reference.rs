@@ -3,7 +3,10 @@
 
 use std::fmt::Write;
 
-use crate::contract::{ATTENTION, COMMANDS, ERRORS, EVENTS, Field, STEPS, Type};
+use crate::contract::{
+    ATTENTION, COMMANDS, DOCTOR_CHECKS, DOCTOR_FIXES, ERRORS, EVENTS, Field, SKIP_REASONS, STEPS,
+    Type,
+};
 
 /// The markers around the generated part of the page.
 pub const BEGIN: &str =
@@ -88,5 +91,12 @@ pub fn tables() -> String {
     }
     let _ = writeln!(s, "\n## Attention codes\n\n{}.", words(ATTENTION));
     let _ = writeln!(s, "\n## Progress steps\n\n{}.", words(STEPS));
+    let _ = writeln!(
+        s,
+        "\n## Why a file was left out\n\n{}.",
+        words(SKIP_REASONS)
+    );
+    let _ = writeln!(s, "\n## Doctor checks\n\n{}.", words(DOCTOR_CHECKS));
+    let _ = writeln!(s, "\n## Doctor fixes\n\n{}.", words(DOCTOR_FIXES));
     s
 }
