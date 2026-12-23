@@ -38,6 +38,7 @@ says it supersedes the old one.
 | 0036 | A file bigger than one blob is kept as parts and a manifest | accepted |
 | 0037 | Retiring old versions of kept files from a store you own | accepted |
 | 0038 | The recovery member lists a restored device on the hub | proposed |
+| 0039 | A bad or locked entry blocks nothing, and every key is named and can be found | proposed, amends 0030 and 0031 |
 | 0041 | An overtaken restore sends nothing, a restore can be run again, and a person can take over a dead one | proposed, amends 0017 |
 | 0042 | A wrong clock must not decide which version is the latest | proposed |
 | 0043 | Change the hub's secret after a removal, and keep the lattice KEM for later | proposed, would amend 0023 |

@@ -912,6 +912,7 @@ dependencies = [
  "kibiina-backup",
  "kibiina-core",
  "kibiina-crypto",
+ "kibiina-sync",
  "libcrux-ml-dsa",
  "libcrux-ml-kem",
  "libcrux-sha3",

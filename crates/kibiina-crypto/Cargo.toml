@@ -37,6 +37,7 @@ snow = { version = "=0.10.3", default-features = false, features = ["std", "defa
 getrandom = { version = "=0.2.17", features = ["js"] }
 
 [dev-dependencies]
+kibiina-sync = { path = "../kibiina-sync" }
 # So `cargo test -p kibiina-crypto` always covers the optional ML-DSA code.
 kibiina-crypto = { path = ".", features = ["mldsa"] }
 # A second implementation, to cross-check ML-DSA in tests only. Not audited; never shipped.

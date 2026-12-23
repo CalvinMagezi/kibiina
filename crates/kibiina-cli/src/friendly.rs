@@ -11,34 +11,24 @@ use std::path::{Path, PathBuf};
 /// about 2.5 KB; this leaves a wide margin and stops a wrong file being slurped.
 const MAX_CODE_BYTES: u64 = 64 * 1024;
 
-/// A library error in words a person can act on. The library reports some
-/// plain situations (no folder yet, not in a circle) as encoding errors, and
-/// the label "bad encoding" would only confuse.
+/// A library error in words a person can act on. The library names the plain
+/// situations (no folder yet, not in a circle); this adds the command to run.
 pub fn plain(e: &kibiina_core::Error) -> String {
-    let text = match e {
-        kibiina_core::Error::BadEncoding(why) => (*why).to_string(),
+    use kibiina_core::Error;
+    match e {
+        Error::NoFolder => "no shared folder is set on this device yet. Say where it is: kibiina sync --folder <the shared folder>".into(),
+        Error::NotInCircle => "this device is not in a circle yet. Run `kibiina setup` and it will ask what you want.".into(),
+        Error::AlreadyInCircle => "this device is already in a circle. To change its shared folder run `kibiina sync --folder <folder>`. To use a second circle, give it its own place with --home <folder>.".into(),
+        Error::Refused(why) if why.contains("take over its turn") => {
+            format!("{why}: kibiina restore --take-over (from 2 minutes after the other one started)")
+        }
+        Error::Refused(why) if why.contains("another device took over this restore") => {
+            format!("{why}: kibiina restore --home <a new folder>")
+        }
+        // A code or file that does not decode: the reason, without the label.
+        Error::BadEncoding(why) => (*why).to_string(),
         other => other.to_string(),
-    };
-    if text.contains("no shared folder is set") {
-        return "no shared folder is set on this device yet. Say where it is: kibiina sync --folder <the shared folder>"
-            .into();
     }
-    if text.contains("this device is not in a circle yet") {
-        return "this device is not in a circle yet. Run `kibiina setup` and it will ask what you want.".into();
-    }
-    if text.contains("take over its turn") {
-        return format!(
-            "{text}: kibiina restore --take-over (from 2 minutes after the other one started)"
-        );
-    }
-    if text.contains("another device took over this restore") {
-        return format!("{text}: kibiina restore --home <a new folder>");
-    }
-    if text.contains("this device is already in a circle") {
-        return "this device is already in a circle. To change its shared folder run `kibiina sync --folder <folder>`. To use a second circle, give it its own place with --home <folder>."
-            .into();
-    }
-    text
 }
 
 /// Say what to do next, in order. Goes to stderr.
@@ -317,9 +307,9 @@ mod tests {
 
     #[test]
     fn the_library_words_lose_their_label() {
-        let e = kibiina_core::Error::BadEncoding("the circle is full");
+        let e = kibiina_core::Error::Refused("the circle is full");
         assert_eq!(plain(&e), "the circle is full");
-        let e = kibiina_core::Error::BadEncoding("no shared folder is set: use --folder");
+        let e = kibiina_core::Error::NoFolder;
         assert!(plain(&e).contains("kibiina sync --folder"));
     }
 }

@@ -202,8 +202,9 @@ fn check_7_a_flipped_bit_in_the_ciphertext_does_not_open() {
     e.id = entry_id(&suite.hasher, &encode_header(&e.header), &e.ciphertext);
     e.signature = w.signer.sign(&signing_message(&e.id));
     let mut log = log_with_key();
-    assert_eq!(ingest(&mut log, &e), Err(Error::OpenFailed));
-    assert!(log.is_empty());
+    // Kept, so the author's chain has no hole, and never opened (ADR-0039).
+    assert_eq!(ingest(&mut log, &e), Ok(Ingested::Pending));
+    assert_eq!(log.payload(&e.id), None);
 }
 
 #[test]
@@ -215,7 +216,8 @@ fn check_7_a_changed_header_with_the_same_ciphertext_does_not_open() {
     e.id = entry_id(&suite.hasher, &encode_header(&e.header), &e.ciphertext);
     e.signature = w.signer.sign(&signing_message(&e.id));
     let mut log = log_with_key();
-    assert_eq!(ingest(&mut log, &e), Err(Error::OpenFailed));
+    assert_eq!(ingest(&mut log, &e), Ok(Ingested::Pending));
+    assert_eq!(log.payload(&e.id), None);
 }
 
 #[test]
@@ -394,5 +396,39 @@ fn learning_a_key_twice_changes_nothing() {
     assert!(
         log.add_epoch_key(&suite.aead, Epoch(1), EPOCH_KEY)
             .is_empty()
+    );
+}
+
+/// G-019. A payload that never opens is kept as unreadable, so it does not stop
+/// the author's later entries, and a device that stored it before it held the
+/// key can still open its own store afterwards.
+#[test]
+fn g019_a_payload_that_never_opens_does_not_block_the_author() {
+    let suite = Suite::default();
+    let mut w = Writer::new(1);
+    let mut bad = w.write(10, "test.event", b"x");
+    let last = bad.ciphertext.len() - 1;
+    bad.ciphertext[last] ^= 1;
+    bad.id = entry_id(&suite.hasher, &encode_header(&bad.header), &bad.ciphertext);
+    bad.signature = w.signer.sign(&signing_message(&bad.id));
+    w.prev = Some(bad.id);
+    let good = w.write(11, "test.event", b"after");
+
+    // A device that holds the key when the entries arrive.
+    let mut log = log_with_key();
+    assert_eq!(ingest(&mut log, &bad), Ok(Ingested::Pending));
+    assert_eq!(ingest(&mut log, &good), Ok(Ingested::Stored));
+    assert_eq!(log.payload(&good.id), Some(&b"after"[..]));
+    assert_eq!(log.payload(&bad.id), None);
+
+    // A device that gets the key later ends with the same log.
+    let mut late = Log::new(CIRCLE);
+    assert_eq!(ingest(&mut late, &bad), Ok(Ingested::Pending));
+    assert_eq!(ingest(&mut late, &good), Ok(Ingested::Pending));
+    late.add_epoch_key(&suite.aead, Epoch(0), EPOCH_KEY);
+    assert_eq!(late.pending().len(), 1);
+    assert_eq!(
+        late.state_hash(&suite.hasher),
+        log.state_hash(&suite.hasher)
     );
 }

@@ -22,10 +22,12 @@ The files here are format version 1. Format 0 (no suite ids) is no longer read. 
 | V016 | Signature from another key | negative: signature check |
 | V017 | Gap in seq | negative: chain check |
 | V018 | Two entries at the same seq with different ids | negative: fork |
-| V019 | Flipped bit in ciphertext | negative: open |
-| V020 | Header changed but ciphertext kept | negative: associated data |
+| V019 | Flipped bit in ciphertext | kept, never opened (ADR-0039) |
+| V020 | Header changed but ciphertext kept | kept, never opened: associated data |
 
 V012 now uses format version 2 as the unknown one. V025 to V027 came with the suite id and the hybrid wrap (ADR-0019): an unknown suite or a wrong key length is rejected (V025), a sealed box of each suite starts with its suite byte (V026), and V027 holds the X-Wing draft's own test vectors, copied unchanged. V028 is the post-quantum signature of a checkpoint (ML-DSA-65).
+
+V029 holds the forms of ADR-0039: a key check, the three payloads that name it, and the name of a key left for a member.
 
 M2 added V021 (control payloads), V022 (circle id) and V023 (one membership story with verdicts; the second reader does not implement the rules yet). Later milestones add vectors for segment names and bundles
 (M3), recovery key derivation and the recovery pointer (M4), and checkpoints

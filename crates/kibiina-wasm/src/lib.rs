@@ -413,7 +413,11 @@ impl Engine {
             store.add_file(n, bytes_of(&f));
         }
         let keys_before = self.profile.key_count();
+        let listed_before = self.profile.sync_prefixes().map_err(err)?.len();
         let r = self.profile.sync_with(&store).map_err(err)?;
+        // A directory that was not listed yet (a new key's, or the one an admin
+        // leaves keys in) needs another round.
+        let listed_more = self.profile.sync_prefixes().map_err(err)?.len() > listed_before;
         self.uploads.extend(store.take_written());
         let rejected: Vec<String> = r
             .rejected
@@ -429,7 +433,7 @@ impl Engine {
             r.held,
             self.uploads.len(),
             r.store_forks.len(),
-            self.profile.key_count() > keys_before
+            self.profile.key_count() > keys_before || listed_more
         ))
     }
 

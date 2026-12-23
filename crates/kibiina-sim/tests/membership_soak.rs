@@ -163,6 +163,7 @@ fn story(seed: u64) -> Story {
                 Epoch(0),
                 boxes.seal_to(&who.agreement, &key(0), &ent).unwrap(),
             )],
+            checks: Vec::new(),
         };
         let e = owner.write(
             &ent,
@@ -267,6 +268,7 @@ fn story(seed: u64) -> Story {
             .iter()
             .map(|d| (d.id(), sealed(d, 1)))
             .collect(),
+        check: None,
     };
     let e = owner.write(
         &ent,
