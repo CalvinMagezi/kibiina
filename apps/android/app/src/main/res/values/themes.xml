@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Colours come from apps/design/tokens.json at build time (app/build.gradle.kts). -->
+<resources>
+    <style name="Theme.Kibiina" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/kb_bg</item>
+        <item name="android:colorAccent">@color/kb_focus</item>
+        <item name="android:statusBarColor">@color/kb_bg</item>
+        <item name="android:navigationBarColor">@color/kb_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>

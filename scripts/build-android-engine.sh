@@ -3,6 +3,7 @@
 # (docs/app/PLAN.md: libkibiina.so is a program the app starts, not a JNI library).
 #
 #   ./scripts/build-android-engine.sh                 arm64 and 32-bit arm
+#   KIBIINA_ABIS=x86_64 ./scripts/build-android-engine.sh   for an emulator
 #
 # Writes <out>/<abi>/libkibiina.so (default out: target/android-jni, which the
 # Gradle build reads). Needs the Android NDK (ANDROID_NDK_HOME) and
@@ -26,7 +27,9 @@ export CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
 export RUSTFLAGS="${RUSTFLAGS:-} -C link-arg=-Wl,-z,max-page-size=16384 --remap-path-prefix=$root=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 
 # abi  rust-target  clang-prefix
+wanted="${KIBIINA_ABIS:-arm64-v8a armeabi-v7a}"
 while read -r abi target clang; do
+  case " $wanted " in *" $abi "*) ;; *) continue ;; esac
   under="$(printf '%s' "$target" | tr '-' '_')"
   upper="$(printf '%s' "$under" | tr '[:lower:]' '[:upper:]')"
   export "CC_${under}=$tools/$clang$api-clang"
@@ -44,4 +47,5 @@ while read -r abi target clang; do
 done <<'ABIS'
 arm64-v8a aarch64-linux-android aarch64-linux-android
 armeabi-v7a armv7-linux-androideabi armv7a-linux-androideabi
+x86_64 x86_64-linux-android x86_64-linux-android
 ABIS
