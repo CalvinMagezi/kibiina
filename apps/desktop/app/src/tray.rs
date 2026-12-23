@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use kibiina_desktop_core::engine::Engine;
+use kibiina_desktop_core::instance::{self, Knock};
 use kibiina_desktop_core::keys::{self, KeyStore};
 use kibiina_desktop_core::paths::Dirs;
 use kibiina_desktop_core::prefs::Prefs;
@@ -18,7 +19,7 @@ use kibiina_desktop_core::supervisor::{
 };
 use kibiina_desktop_core::update::{self, Applied, OnStart, Target};
 use kibiina_desktop_core::words::Lang;
-use kibiina_desktop_core::{autostart, instance, system};
+use kibiina_desktop_core::{autostart, system};
 use kibiina_engine::serve::Options;
 use tray_icon::menu::{Menu as TrayMenu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -75,7 +76,13 @@ fn kind() -> Option<&'static str> {
 fn listen_for_knocks(root: PathBuf, proxy: EventLoopProxy<Message>) {
     let dirs = Dirs::new(root);
     let listen = move |dirs: &Dirs, proxy: EventLoopProxy<Message>| {
-        instance::listen(dirs, move || send(&proxy, Event::OpenRequested))
+        instance::listen(dirs, move |knock| {
+            let event = match knock {
+                Knock::Open => Event::OpenRequested,
+                Knock::Exit => Event::Replaced,
+            };
+            send(&proxy, event);
+        })
     };
     if listen(&dirs, proxy.clone()).is_ok() {
         return;
@@ -110,6 +117,13 @@ pub fn run(background: bool, crashes: i64, build: u64) -> Result<(), String> {
     };
 
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // An update changes the program in place: Windows' list should follow.
+    #[cfg(windows)]
+    if build > 0
+        && let Some(places) = kibiina_desktop_core::setup::Places::from_env(|n| std::env::var_os(n))
+    {
+        kibiina_desktop_core::setup::listed::note(&places, &exe, build);
+    }
     let target = Target::of(&exe);
     let found = if build > 0 {
         update::on_start(&marker(&dirs), build)

@@ -46,6 +46,8 @@ pub enum Event {
     },
     /// The app was started again.
     OpenRequested,
+    /// An install is taking this app's place: end now.
+    Replaced,
     /// About once a minute. `woke` when the computer has been asleep.
     Tick {
         woke: bool,
@@ -277,6 +279,7 @@ impl Supervisor {
                 self.ask(&mut out, cmd, Json::Obj(Vec::new()), Asked::Other);
             }
             Event::Menu(Menu::Quit) => self.quit_wanted(&mut out),
+            Event::Replaced => self.quit(&mut out),
             Event::Menu(Menu::Update) => self.update_wanted(&mut out, now_ms),
             Event::InstallFailed { version, bad } => {
                 self.installing = false;
