@@ -152,6 +152,9 @@ pub struct UpdateReport {
 /// Signature checks one member's releases may fail before the rest of theirs
 /// are not looked at (G-238). An honest device never fails one.
 const BAD_SIGNATURES_PER_AUTHOR: usize = 4;
+/// Copies of one release from one member that are tried. An honest device
+/// writes a fresh one after a key change, so the newest are kept (G-659).
+const COPIES_PER_AUTHOR: usize = 4;
 
 /// Say each reason once, with how often, so junk cannot fill the screen.
 fn tally(reasons: &[String]) -> Vec<String> {
@@ -336,11 +339,20 @@ impl Profile {
             return Ok(report);
         };
         // The same release may be in the circle more than once, carried by
-        // different devices. One with wrong references must not block another.
+        // different devices. One with wrong references must not block another,
+        // and nor must one that points at pieces no place holds (G-658).
         let mut last = None;
+        let mut waiting: Option<(usize, UpdateReport)> = None;
         for (checked, blobs) in candidates {
             match self.app_fetch(inst, stores, &checked, &blobs, &mut report) {
                 Ok(()) => {
+                    if let Outcome::Waiting { files, .. } = report.outcome {
+                        if waiting.as_ref().is_none_or(|(n, _)| files < *n) {
+                            waiting = Some((files, report.clone()));
+                        }
+                        report.outcome = Outcome::UpToDate;
+                        continue;
+                    }
                     report.passed_over = tally(&reasons);
                     return Ok(report);
                 }
@@ -354,7 +366,15 @@ impl Profile {
                 }
             }
         }
-        Err(last.unwrap_or(Refusal::MissingFiles(0)))
+        match waiting {
+            // A place that could not be read may be why the pieces were not
+            // found: that is what the person needs to hear.
+            Some((_, mut waiting)) if !matches!(last, Some(Refusal::Road(_))) => {
+                waiting.passed_over = tally(&reasons);
+                Ok(waiting)
+            }
+            _ => Err(last.unwrap_or(Refusal::MissingFiles(0))),
+        }
     }
 
     /// The newest release in the circle that this device would take, without
@@ -394,7 +414,10 @@ impl Profile {
         let mut no_pin = false;
         let mut bad: BTreeMap<DeviceId, usize> = BTreeMap::new();
         let mut checked_before: BTreeMap<Vec<u8>, Result<Checked, Refusal>> = BTreeMap::new();
-        let mut found: BTreeMap<u64, Vec<(Checked, Vec<BlobRef>)>> = BTreeMap::new();
+        let mut found: BTreeMap<u64, Candidates> = BTreeMap::new();
+        let mut ids: BTreeMap<u64, [u8; 32]> = BTreeMap::new();
+        let mut two_releases: BTreeSet<u64> = BTreeSet::new();
+        let mut copies: BTreeMap<(DeviceId, u64), usize> = BTreeMap::new();
         for o in offers.into_iter().rev() {
             // Cheap checks before the costly ones: which app, then whose keys.
             // Both are read unchecked here and checked again with the
@@ -426,10 +449,17 @@ impl Profile {
                 .or_insert_with(|| inst.check(&o.release, pin))
                 .clone();
             match result {
-                Ok(c) => found
-                    .entry(c.opened.manifest.version)
-                    .or_default()
-                    .push((c, o.blobs)),
+                Ok(c) => {
+                    let version = c.opened.manifest.version;
+                    if *ids.entry(version).or_insert(c.opened.id) != c.opened.id {
+                        two_releases.insert(version);
+                    }
+                    let n = copies.entry((o.author, version)).or_default();
+                    *n += 1;
+                    if *n <= COPIES_PER_AUTHOR {
+                        found.entry(version).or_default().push((c, o.blobs));
+                    }
+                }
                 Err(Refusal::AlreadyCurrent | Refusal::OlderThanSeen { .. }) => {}
                 Err(Refusal::NoPin) => no_pin = true,
                 Err(other) => {
@@ -445,7 +475,7 @@ impl Profile {
             // against: say so, never "up to date".
             return Err(Refusal::NoPin);
         }
-        let Some((version, candidates)) = found.into_iter().next_back() else {
+        let Some((version, mut candidates)) = found.into_iter().next_back() else {
             return Ok(Found {
                 newest: None,
                 reasons,
@@ -453,14 +483,15 @@ impl Profile {
         };
         // Two different releases under one number: the publisher made a mistake
         // or its key is in two hands. Take neither and say so.
-        let first = candidates[0].0.opened.id;
-        if candidates.iter().any(|(c, _)| c.opened.id != first) {
+        if two_releases.contains(&version) {
             reasons.push(Refusal::SameNumberOtherRelease { version }.to_string());
             return Ok(Found {
                 newest: None,
                 reasons,
             });
         }
+        // Oldest copy first: a copy made to mislead is made after the real one.
+        candidates.reverse();
         Ok(Found {
             newest: Some((version, candidates)),
             reasons,
@@ -530,3 +561,7 @@ impl Profile {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "circle_tests.rs"]
+mod tests;

@@ -14,7 +14,7 @@ use kibiina_engine::contract;
 use kibiina_engine::json::Json;
 use kibiina_engine::serve::{Options, serve};
 use kibiina_node::Profile;
-use kibiina_node::app::{Carried, PackInput, ReleaseKey, SpareKey, pack};
+use kibiina_node::app::{Carried, KeyChange, PackInput, ReleaseKey, SpareKey, pack};
 
 struct Pipe(Receiver<Vec<u8>>, Vec<u8>);
 
@@ -363,4 +363,67 @@ fn a_file_from_any_road_is_checked_the_same_way() {
     assert_eq!(got.get("passed_on").and_then(Json::as_bool), Some(true));
     let p = Profile::open(&home, "this device").unwrap();
     assert_eq!(p.app_offers().unwrap().0.len(), 1);
+}
+
+/// What the publisher does when keys change: the spare signs and becomes the
+/// working key.
+fn moved_on(seed: u8, last_good: u64) -> (KeyChange, ReleaseKey) {
+    let spare = SpareKey::from_seed([seed + 100; 32]);
+    let next = SpareKey::from_seed([seed + 101; 32]).keys_hash();
+    let change = KeyChange::sign(
+        &spare,
+        key(seed).identity().keys_hash(),
+        next,
+        &[("kibiina-android".to_string(), last_good)],
+        &OsEntropy,
+    )
+    .unwrap();
+    let new = ReleaseKey::from_spare(&spare, next, vec![change.clone()]);
+    (change, new)
+}
+
+fn open_file(e: &mut Engine, path: &str) -> Result<Json, String> {
+    e.ask(
+        "update.open",
+        &format!(r#"{{"path":"{path}","pass_on":false}}"#),
+    )
+}
+
+#[test]
+fn a_replaced_key_is_refused_when_the_circle_knows_of_the_change() {
+    let dir = Tmp::new("replaced-circle");
+    let home = dir.0.join("home");
+    let k = key(5);
+    let pin = Some(k.identity().fingerprint());
+    let mut e = Engine::start(&home, pin, 20);
+    e.ok(
+        "circle.create",
+        r#"{"device_name":"Example phone","circle_name":"Example farm"}"#,
+    );
+    let (change, _) = moved_on(5, 25);
+    Profile::open(&home, "this device")
+        .unwrap()
+        .app_put_change(&change)
+        .unwrap();
+    // Signed with the old key, which may be in a thief's hands now.
+    let stolen = file(&dir, "stolen.kibapp", &build(&k, "kibiina-android", 40));
+    assert_eq!(open_file(&mut e, &stolen), Err("update.untrusted".into()));
+    assert_eq!(str_of(&e.state(), "state"), "none");
+}
+
+#[test]
+fn a_change_of_key_seen_once_is_remembered_before_the_first_install() {
+    let dir = Tmp::new("replaced-file");
+    let k = key(6);
+    let pin = Some(k.identity().fingerprint());
+    let mut e = Engine::start(&dir.0.join("home"), pin, 20);
+    let (_, new) = moved_on(6, 15);
+    // Not newer than what runs, so nothing is installed, but the change in it
+    // is still heard.
+    let old = file(&dir, "new-key.kibapp", &build(&new, "kibiina-android", 20));
+    assert_eq!(open_file(&mut e, &old), Err("update.old".into()));
+    let stolen = file(&dir, "stolen.kibapp", &build(&k, "kibiina-android", 40));
+    assert_eq!(open_file(&mut e, &stolen), Err("update.untrusted".into()));
+    let good = file(&dir, "good.kibapp", &build(&new, "kibiina-android", 41));
+    assert!(open_file(&mut e, &good).is_ok());
 }

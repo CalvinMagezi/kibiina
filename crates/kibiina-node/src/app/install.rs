@@ -143,6 +143,18 @@ impl Installer {
         self.state_on_disk().is_ok_and(|s| s.replaced(fingerprint))
     }
 
+    /// Keep the publisher a program was built to trust, so that a change of key
+    /// learned before the first install is remembered (G-660). A pin that is
+    /// there stays.
+    pub fn seed_pin(&self, pin: [u8; 32]) -> Result<(), Refusal> {
+        let mut s = self.state()?;
+        if s.pin.is_none() {
+            s.pin = Some(pin);
+            self.save_state(&s)?;
+        }
+        Ok(())
+    }
+
     /// Follow the publisher to a new key if these changes lead on from the
     /// pinned one (see [`State::apply_changes`]).
     pub fn apply_changes(&self, changes: &[KeyChange]) -> Result<Applied, Refusal> {

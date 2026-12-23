@@ -6,9 +6,10 @@
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use kibiina_node::app::{Carried, Installed, Installer, Refusal, follow};
-use kibiina_sync::BlindStore;
+use kibiina_sync::{BlindStore, StoreError};
 
 use super::{Cx, flag, nothing, number, sync, text, uint};
 use crate::contract::Failure;
@@ -47,6 +48,7 @@ fn us(w: &Worker) -> Result<Option<Us>, Failure> {
     let inst = Installer::open(&root, name)
         .map_err(refused)?
         .above(app.build);
+    inst.seed_pin(pin).map_err(refused)?;
     Ok(Some(Us {
         name,
         build: app.build,
@@ -173,6 +175,61 @@ pub(crate) fn status(w: &mut Worker) -> Result<Json, Failure> {
     Ok(Json::Obj(out))
 }
 
+/// What sealing and a damaged piece fetched again may add to an agreed size.
+const fn allowance(agreed: u64) -> u64 {
+    agreed.saturating_add(agreed / 8 + (256 << 10))
+}
+
+/// A place that costs data, asked only until the agreed amount is used up
+/// (G-659). The size check before is about one copy of a release; this holds
+/// whatever the circle's entries point at.
+struct Capped<'a> {
+    inner: &'a dyn BlindStore,
+    left: Option<&'a AtomicU64>,
+    spent: &'a AtomicBool,
+}
+
+impl BlindStore for Capped<'_> {
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
+        let Some(left) = self.left else {
+            return self.inner.get(name);
+        };
+        if left.load(Ordering::Relaxed) == 0 {
+            self.spent.store(true, Ordering::Relaxed);
+            return Err(StoreError::Io("the agreed data is used up".into()));
+        }
+        let got = self.inner.get(name)?;
+        let used = got.as_ref().map_or(0, |b| b.len() as u64);
+        let now = left.load(Ordering::Relaxed).saturating_sub(used);
+        left.store(now, Ordering::Relaxed);
+        Ok(got)
+    }
+
+    fn put_if_absent(&self, name: &str, bytes: &[u8]) -> Result<bool, StoreError> {
+        self.inner.put_if_absent(name, bytes)
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.inner.list(prefix)
+    }
+
+    fn list_after(&self, prefix: &str, after: &str) -> Result<Vec<String>, StoreError> {
+        self.inner.list_after(prefix, after)
+    }
+
+    fn answers_heads(&self) -> bool {
+        self.inner.answers_heads()
+    }
+
+    fn heads(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.inner.heads(prefix)
+    }
+
+    fn place(&self) -> String {
+        self.inner.place()
+    }
+}
+
 /// Fetch a release the circle carries. Nothing is fetched above the size the
 /// person agreed to.
 pub(crate) fn download(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure> {
@@ -205,7 +262,18 @@ pub(crate) fn download(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failur
             step: &step,
         })
         .collect();
-    let stores: Vec<&dyn BlindStore> = watched.iter().map(|w| w as &dyn BlindStore).collect();
+    let left = AtomicU64::new(allowance(agreed));
+    let spent = AtomicBool::new(false);
+    let capped: Vec<Capped> = watched
+        .iter()
+        .zip(&roads)
+        .map(|(w, r)| Capped {
+            inner: w,
+            left: r.stats.is_some().then_some(&left),
+            spent: &spent,
+        })
+        .collect();
+    let stores: Vec<&dyn BlindStore> = capped.iter().map(|c| c as &dyn BlindStore).collect();
     let before: u64 = roads.iter().map(road::moved).sum();
     let result = prof.app_update_over(&us.inst, &stores, Some(us.pin));
     let used = roads.iter().map(road::moved).sum::<u64>() - before;
@@ -213,8 +281,17 @@ pub(crate) fn download(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failur
         w.shared.update_state(|s| s.add_used(used));
     }
     cx.check()?;
-    let report = result.map_err(refused)?;
     use kibiina_node::app::Outcome;
+    let done = matches!(
+        &result,
+        Ok(r) if matches!(r.outcome, Outcome::Updated { .. })
+    );
+    // Stopped by the amount agreed to: ask again. Pieces that came are kept,
+    // so a second yes goes on from here.
+    if !done && spent.load(Ordering::Relaxed) {
+        return Err(Failure::with("confirm.needed", "bytes", uint(bytes)));
+    }
+    let report = result.map_err(refused)?;
     match report.outcome {
         Outcome::Updated { to, .. } => {
             changed(w);
@@ -262,7 +339,7 @@ pub(crate) fn open(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure> {
     let us = need(w)?;
     cx.progress("check");
     let bytes = read_capped(Path::new(text(p, "path")))?;
-    let carried = Carried::decode(&bytes).map_err(|_| Failure::new("update.damaged"))?;
+    let mut carried = Carried::decode(&bytes).map_err(|_| Failure::new("update.damaged"))?;
     drop(bytes);
     let opened = carried
         .release
@@ -273,8 +350,21 @@ pub(crate) fn open(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure> {
     if !is_own_release(&name) {
         return Err(Failure::new("update.untrusted"));
     }
-    // Only our publisher, following the keys it moved to itself.
-    let want = follow(us.pin, &name, &carried.changes).pin;
+    // Only our publisher, following the keys it moved to itself. A change of
+    // key this device or its circle has seen counts, not only those the file
+    // chose to bring (G-660).
+    let mut changes = if w.has_circle()? {
+        w.profile()?.app_changes().map_err(|e| fail::of(&e))?
+    } else {
+        Vec::new()
+    };
+    for c in &carried.changes {
+        if !changes.contains(c) {
+            changes.push(c.clone());
+        }
+    }
+    us.inst.apply_changes(&changes).map_err(refused)?;
+    let want = follow(us.inst.pin().unwrap_or(us.pin), &name, &changes).pin;
     if opened.identity.fingerprint() != want {
         return Err(Failure::new("update.untrusted"));
     }
@@ -305,6 +395,13 @@ pub(crate) fn open(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure> {
     }
     let mut passed_on = false;
     if pass_on {
+        // Send on only the changes that lead to the trusted key: each device
+        // may add only a few to the circle.
+        let path = follow(us.pin, &name, &changes);
+        let on_it = |k: [u8; 32]| k == path.pin || path.steps.iter().any(|s| s.0 == k);
+        carried
+            .changes
+            .retain(|c| on_it(c.from_pin()) && on_it(c.to_pin()));
         cx.check()?;
         cx.progress("write");
         w.profile()?.app_put(&carried).map_err(|e| fail::of(&e))?;
@@ -345,4 +442,37 @@ pub(crate) fn failed(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
     fs::write(us.root.join("failed"), version.to_string()).map_err(|e| fail::file(&e))?;
     changed(w);
     Ok(nothing())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kibiina_sync::MemBlindStore;
+
+    #[test]
+    fn a_road_that_costs_data_stops_at_the_amount_agreed() {
+        let store = MemBlindStore::default();
+        for name in ["a", "b", "c"] {
+            store.put_if_absent(name, &[0; 100]).unwrap();
+        }
+        let left = AtomicU64::new(150);
+        let spent = AtomicBool::new(false);
+        let paid = Capped {
+            inner: &store,
+            left: Some(&left),
+            spent: &spent,
+        };
+        assert!(paid.get("a").unwrap().is_some());
+        assert!(paid.get("b").unwrap().is_some());
+        assert!(!spent.load(Ordering::Relaxed));
+        assert!(paid.get("c").is_err());
+        assert!(spent.load(Ordering::Relaxed));
+        // A road that costs nothing is not counted.
+        let free = Capped {
+            inner: &store,
+            left: None,
+            spent: &spent,
+        };
+        assert!(free.get("c").unwrap().is_some());
+    }
 }

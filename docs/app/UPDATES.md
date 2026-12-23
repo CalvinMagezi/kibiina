@@ -55,6 +55,15 @@ KIBIINA=./kibiina ANDROID_HOME=<sdk> scripts/app-release.sh \
 The `signed` folder is a whole download site: any web host serves it, and so
 does a USB stick.
 
+## If the publisher key is lost or stolen
+
+Change to the spare key ([`APP_DELIVERY.md`](../APP_DELIVERY.md)) and ship a
+release signed by it. A device that sees the change stops taking the old key,
+from the circle or from a file.
+
+Then put the new fingerprint in `release/publisher.pin` and release again. A new
+phone that has never seen the change trusts what its build was made with.
+
 ## How a version reaches a device
 
 | Road | What happens |

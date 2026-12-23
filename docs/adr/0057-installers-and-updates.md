@@ -36,6 +36,10 @@ what lets us keep fixing the app for people we never meet.
    file, checks it, and writes the files out (`update.*` in the contract). Each
    shell only puts checked files in place. A file for another kind of device can
    be passed into the circle, so one person with data carries it for everyone.
+   What a member writes into the circle cannot block an update or spend more
+   data than agreed: every copy of a release is tried, a few from each member,
+   and a road that costs data stops at the agreed size. A change of key that the
+   device or its circle has seen counts for a file too.
 5. **Desktop: swap, watch, go back.** The running app copies the new build
    beside itself, asks it to check itself (`--self-check` starts an engine and
    answers with its number), renames the old one aside and the new one in, and
