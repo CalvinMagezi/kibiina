@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod hub;
-mod hub_secret;
-mod usage;
+use kibiina_engine::hub::secret as hub_secret;
+use kibiina_engine::hub::usage;
 
 use kibiina_core::ids::DeviceId;
 use kibiina_core::role::Role;
