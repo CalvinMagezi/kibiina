@@ -18,6 +18,17 @@ fn version_and_help_work() {
     let (code, out, _) = kibiina(&["--version"]);
     assert_eq!(code, Some(0));
     assert!(out.starts_with("kibiina "));
+    // Built from a git checkout, it names the commit, so two builds can be told apart (G-191).
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+    let head = Command::new("git")
+        .args(["-C", root, "rev-parse", "HEAD"])
+        .output();
+    if let (Ok(head), None) = (head, std::env::var_os("KIBIINA_BUILD")) {
+        if head.status.success() && std::path::Path::new(root).join(".git").exists() {
+            let head = String::from_utf8_lossy(&head.stdout);
+            assert!(out.contains(&head[..12]), "{out} does not name {head}");
+        }
+    }
     let (code, out, _) = kibiina(&["help"]);
     assert_eq!(code, Some(0));
     for cmd in [
