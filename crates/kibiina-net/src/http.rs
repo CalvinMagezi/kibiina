@@ -7,6 +7,9 @@ use std::time::{Duration, Instant};
 
 /// On a page of a listing: there are names after the last one here.
 pub const MORE_HEADER: &str = "x-kibiina-more";
+/// On a 507, which limit was met: `share` or `records-only`. Absent when the
+/// hub is simply full.
+pub const WHY_HEADER: &str = "x-kibiina-why";
 /// A request or response head is never longer than this.
 pub const MAX_HEAD: usize = 8 * 1024;
 /// A head never has more header lines than this.

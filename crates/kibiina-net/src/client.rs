@@ -26,11 +26,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kibiina_crypto::mac::sha256;
-use kibiina_sync::{BlindStore, StoreError, newest_per_dir, validate_name};
+use kibiina_sync::{BlindStore, NoRoom, StoreError, newest_per_dir, validate_name};
 
 use crate::auth::{self, Covered};
-use crate::http::{Head, HeadError, MORE_HEADER, hex, read_body, read_head, write_message};
+use crate::http::{
+    Head, HeadError, MORE_HEADER, WHY_HEADER, hex, read_body, read_head, write_message,
+};
 use crate::roster::{self, Level};
+use crate::share::Kind;
 use crate::url::HubUrl;
 use crate::wire::{self, Link, Tap, Wire};
 
@@ -50,6 +53,10 @@ pub struct Retry {
     pub io_timeout: Duration,
     /// Objects larger than this go in pieces of this size.
     pub piece: usize,
+    /// After the hub turned an upload away for want of room, how long this
+    /// client sends no more of that kind. A loop that stays on would otherwise
+    /// spend paid data on the same refusal every round (ADR-0045).
+    pub hold_off: Duration,
 }
 
 impl Default for Retry {
@@ -62,6 +69,7 @@ impl Default for Retry {
             connect_timeout: Duration::from_secs(10),
             io_timeout: Duration::from_secs(30),
             piece: 256 * 1024,
+            hold_off: Duration::from_secs(3600),
         }
     }
 }
@@ -74,6 +82,7 @@ impl Retry {
             max: Duration::from_millis(5),
             connect_timeout: Duration::from_secs(2),
             io_timeout: Duration::from_secs(5),
+            hold_off: Duration::ZERO,
             ..Self::default()
         }
     }
@@ -199,6 +208,8 @@ pub struct HttpStore {
     lists: Mutex<HashMap<String, Page>>,
     /// Set when the hub is from before paged listings and refused one.
     whole_lists: AtomicBool,
+    /// The kinds the hub had no room for, when, and why.
+    refused: Mutex<HashMap<Kind, (Instant, NoRoom)>>,
     stats: Arc<Stats>,
     /// Told a plain sentence each time a try fails and the client waits.
     notice: Option<Notice>,
@@ -223,6 +234,7 @@ impl HttpStore {
             conn: Mutex::new(None),
             lists: Mutex::new(HashMap::new()),
             whole_lists: AtomicBool::new(false),
+            refused: Mutex::new(HashMap::new()),
             stats: Arc::new(Stats::default()),
             notice: None,
         }
@@ -551,9 +563,12 @@ impl HttpStore {
                 "the hub no longer has this device on its list. If it was removed from the circle that is right. If not, ask someone who looks after the circle",
             )),
             403 => Err(io_err("the hub refused this request")),
-            507 => Err(io_err(
-                "the hub is full. Ask whoever looks after it to make room or raise its limit",
-            )),
+            // Only fixed words are ever shown, whatever the hub wrote.
+            507 => Err(StoreError::NoRoom(match r.head.header(WHY_HEADER) {
+                Some("share") => NoRoom::Share,
+                Some("records-only") => NoRoom::KeptForRecords,
+                _ => NoRoom::Full,
+            })),
             413 => Err(io_err("the hub refused a file as too big")),
             _ => Ok(r),
         }
@@ -805,6 +820,26 @@ impl BlindStore for HttpStore {
 
     fn put_if_absent(&self, name: &str, bytes: &[u8]) -> Result<bool, StoreError> {
         validate_name(name)?;
+        let kind = Kind::of(name);
+        if let Some((at, why)) = self.refused.lock().unwrap().get(&kind)
+            && at.elapsed() < self.retry.hold_off
+        {
+            return Err(StoreError::NoRoom(*why));
+        }
+        let sent = self.send_object(name, bytes);
+        if let Err(StoreError::NoRoom(why)) = &sent {
+            self.refused
+                .lock()
+                .unwrap()
+                .insert(kind, (Instant::now(), *why));
+        }
+        sent
+    }
+}
+
+impl HttpStore {
+    /// One object, whole or in pieces, until the hub has it or says why not.
+    fn send_object(&self, name: &str, bytes: &[u8]) -> Result<bool, StoreError> {
         let total = bytes.len() as u64;
         let sha = hex(&sha256(bytes));
         let target = format!("/{name}");

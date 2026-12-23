@@ -131,7 +131,7 @@ fn kept_pieces_are_waiting_until_they_are_sent() {
         "150,000 bytes in pieces of 16 KiB (a small file)"
     );
     assert!(w.bytes > 150_000 && w.oldest_ms.is_some());
-    assert_eq!(p.keep_send_chunks(&store).unwrap(), 10);
+    assert_eq!(p.keep_send_chunks(&store).unwrap().sent, 10);
     assert_eq!(p.keep_waiting(&store).unwrap(), Waiting::default());
 }
 

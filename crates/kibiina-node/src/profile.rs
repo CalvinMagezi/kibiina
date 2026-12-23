@@ -1120,8 +1120,10 @@ impl Profile {
             // sync we ever had (G-152). Each pass uploads the small ones again
             // inside a bigger one, so it is not done more often.
             let note = format!("last_compaction/{place}");
-            if self.a_day_since(&note)? {
-                self.compact_store(store)?;
+            // Joining segments only tidies. A store with no room for it, or a
+            // link that drops, is no reason to fail a sync that sent the
+            // records: it is tried again another time.
+            if self.a_day_since(&note)? && self.compact_store(store).is_ok() {
                 self.store.kv_set(&note, &now_ms().to_be_bytes())?;
             }
         }

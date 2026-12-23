@@ -17,7 +17,7 @@ pub mod segment;
 pub mod simlink;
 
 pub use blind::{
-    BlindStore, DirBlindStore, MemBlindStore, StoreError, newest_per_dir, validate_name,
+    BlindStore, DirBlindStore, MemBlindStore, NoRoom, StoreError, newest_per_dir, validate_name,
 };
 pub use folder::{Keys, SyncReport, compact, ingest_batch, pull, pull_delta, push, push_after};
 pub use meter::{Meter, MeteredStore};

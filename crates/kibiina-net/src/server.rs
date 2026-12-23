@@ -10,7 +10,9 @@
 //!   There is no open mode.
 //! * It binds to the address it is given, and the CLI gives loopback unless
 //!   the person asks for the network.
-//! * A quota (`max_bytes`), a size cap per object, a cap on connections,
+//! * A quota (`max_bytes`) with its last part kept for records, a share for
+//!   each member device (see [`crate::share`], ADR-0045), a size cap per
+//!   object, a cap on connections,
 //!   timeouts on every read, and a wait before a wrong proof or a failed hello
 //!   is turned away. No address is ever shut out (ADR-0047).
 //! * It never deletes, never overwrites, and never follows a link out of its
@@ -34,7 +36,11 @@ use crate::http::{
     Head, HeadError, MORE_HEADER, hex, read_body, read_head, skip_body, write_message,
 };
 use crate::roster::{self, Level, Roster, RosterError};
+use crate::share::{self, Kind, Ledger, Shares};
 use crate::wire::{self, Tap, Wire};
+
+mod room;
+use room::{Caller, takes_a_directory};
 
 /// The fewest bytes of a device's channel key that can name the hub's owner
 /// (`SecureConfig::expect`). 64 bits: too many to make a key that fits.
@@ -48,8 +54,10 @@ const LOG_EVERY: Duration = Duration::from_secs(60);
 /// A half-sent upload is kept this long, then dropped.
 const PART_TTL: Duration = Duration::from_secs(3600);
 /// A body this small is read and thrown away after an early answer, so the
-/// connection can carry on. A larger one closes the connection.
-const SKIP_LIMIT: u64 = 64 * 1024;
+/// connection can carry on. A larger one closes the connection. It covers one
+/// piece of an upload and one piece of a kept file: closing on a sender that is
+/// still writing can lose the answer that says why it was refused.
+const SKIP_LIMIT: u64 = 320 * 1024;
 
 /// The secure road of ADR-0023: a Noise channel, and a roster of devices.
 pub struct SecureConfig {
@@ -76,6 +84,12 @@ pub struct HubConfig {
     pub token: String,
     /// Stop taking writes past this many bytes (the answer is 507). 0 means no limit.
     pub max_bytes: u64,
+    /// The end of `max_bytes` that only records may use, so pictures cannot
+    /// stop the milk records from being backed up (ADR-0045). `None` is 128 MiB,
+    /// or an eighth of a small limit.
+    pub records_room: Option<u64>,
+    /// What each member device may store on the secure road (ADR-0045).
+    pub shares: Shares,
     /// Accept the browser's `Authorization: Bearer`. Always on for loopback.
     pub allow_bearer: bool,
     /// The secure road. With it set, a connection that opens with the secure
@@ -119,6 +133,8 @@ impl HubConfig {
             dir: dir.into(),
             token: token.into(),
             max_bytes: 1 << 30,
+            records_room: None,
+            shares: Shares::default(),
             allow_bearer: false,
             secure: None,
             allow_plain: true,
@@ -147,6 +163,9 @@ struct Shared {
     loopback: bool,
     bearer: bool,
     used: Mutex<u64>,
+    ledger: Ledger,
+    /// When each refusal for room was last written to the log.
+    refusals: Mutex<HashMap<([u8; 32], Kind), Instant>>,
     busy: Mutex<HashSet<String>>,
     connections: AtomicUsize,
     per_address: Mutex<HashMap<IpAddr, usize>>,
@@ -157,16 +176,6 @@ struct Shared {
 impl Shared {
     fn log(&self, m: &str) {
         (self.cfg.log)(m);
-    }
-
-    /// Hold `n` bytes of the quota. False when that would pass the limit.
-    fn reserve(&self, n: u64) -> bool {
-        let mut used = self.used.lock().unwrap();
-        if self.cfg.max_bytes > 0 && used.saturating_add(n) > self.cfg.max_bytes {
-            return false;
-        }
-        *used += n;
-        true
     }
 
     fn release(&self, n: u64) {
@@ -306,7 +315,13 @@ impl Hub {
         fs::create_dir_all(&cfg.dir)?;
         let listener = TcpListener::bind(addr)?;
         let loopback = listener.local_addr()?.ip().is_loopback();
+        let (ledger, warning) = Ledger::open(cfg.shares.file.clone());
+        if let Some(w) = warning {
+            (cfg.log)(w);
+        }
         let shared = Arc::new(Shared {
+            ledger,
+            refusals: Mutex::new(HashMap::new()),
             key: auth::derive_key(&cfg.token),
             bearer: cfg.allow_bearer || loopback,
             loopback,
@@ -678,6 +693,11 @@ fn one_request(
         out.text(411, "send a Content-Length", true)?;
         return Ok(false);
     }
+    let member = who.filter(|_| level == Some(Level::Member)).copied();
+    let caller = Caller {
+        device: who.copied(),
+        member,
+    };
     let (raw_path, query) = target.split_once('?').unwrap_or((target, ""));
     let Some(path) = pct_decode(&raw_path[1..]) else {
         out.text(400, "bad name", true)?;
@@ -698,11 +718,25 @@ fn one_request(
         }
         ("GET", "", "status") => {
             let used = *sh.used.lock().unwrap();
-            let body = format!(
-                "{{\"hub\":\"kibiina\",\"version\":\"{}\",\"used\":{used},\"max\":{}}}",
+            let mut body = format!(
+                "{{\"hub\":\"kibiina\",\"version\":\"{}\",\"used\":{used},\"max\":{}",
                 env!("CARGO_PKG_VERSION"),
                 sh.cfg.max_bytes
             );
+            // What this caller could still send, for a person who asks.
+            if let Some(device) = member {
+                for (field, kind) in [
+                    ("pictures_left", Kind::Pictures),
+                    ("records_left", Kind::Records),
+                ] {
+                    let limit = sh.cfg.shares.limit(&device, kind);
+                    if limit > 0 {
+                        let left = sh.ledger.left(&device, kind, limit, share::today());
+                        body.push_str(&format!(",\"{field}\":{left}"));
+                    }
+                }
+            }
+            body.push('}');
             out.send(
                 200,
                 &[("content-type", "application/json".into())],
@@ -724,6 +758,7 @@ fn one_request(
             &cov,
             name,
             verdict != Verdict::Bearer,
+            &caller,
         ),
         _ => {
             out.text(400, "unknown request", true)?;
@@ -962,6 +997,9 @@ fn sweep_parts(sh: &Shared) {
             .unwrap_or_default();
         if age > PART_TTL && fs::remove_file(it.path()).is_ok() {
             sh.release(m.len());
+            if let Some(key) = name.strip_prefix(".part-") {
+                sh.ledger.forget(key);
+            }
         }
     }
 }
@@ -1110,6 +1148,7 @@ fn early(
     Ok(keep)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn put(
     sh: &Shared,
     r: &mut BufReader<Wire>,
@@ -1118,8 +1157,9 @@ fn put(
     cov: &Covered,
     name: &str,
     proved: bool,
+    caller: &Caller,
 ) -> io::Result<bool> {
-    if validate_name(name).is_err() {
+    if validate_name(name).is_err() || takes_a_directory(name) {
         out.text(400, "bad name", true)?;
         return Ok(false);
     }
@@ -1155,12 +1195,13 @@ fn put(
         return early(r, out, 412, &[], "taken", len, sh);
     }
     if whole {
-        put_whole(sh, r, out, name, len, sha)
+        put_whole(sh, r, out, caller, name, len, sha)
     } else {
         put_piece(
             sh,
             r,
             out,
+            caller,
             name,
             len,
             total,
@@ -1183,22 +1224,27 @@ fn link_into_place(sh: &Shared, tmp: &Path, name: &str) -> io::Result<bool> {
     place_new(tmp, &target, links)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn put_whole(
     sh: &Shared,
     r: &mut BufReader<Wire>,
     out: &mut Out,
+    caller: &Caller,
     name: &str,
     len: u64,
     sha: Option<&str>,
 ) -> io::Result<bool> {
-    if !sh.reserve(len) {
-        return early(r, out, 507, &[], "the hub is full", len, sh);
+    let kind = Kind::of(name);
+    let n = sh.tmp_n.fetch_add(1, Ordering::Relaxed);
+    let held = format!("whole-{n}");
+    if let Err(why) = sh.hold_share(&held, caller, kind, len) {
+        return sh.refuse(r, out, why, caller, kind, len);
     }
-    let tmp = sh.cfg.dir.join(format!(
-        ".tmp-{}-{}",
-        std::process::id(),
-        sh.tmp_n.fetch_add(1, Ordering::Relaxed)
-    ));
+    if let Err(why) = sh.reserve(len, kind) {
+        sh.ledger.forget(&held);
+        return sh.refuse(r, out, why, caller, kind, len);
+    }
+    let tmp = sh.cfg.dir.join(format!(".tmp-{}-{n}", std::process::id()));
     let result = (|| -> io::Result<Option<[u8; 32]>> {
         let mut f = File::create(&tmp)?;
         let mut h = Sha256Stream::new();
@@ -1216,6 +1262,7 @@ fn put_whole(
             // nothing is half-written: the client sends it again.
             let _ = fs::remove_file(&tmp);
             sh.release(len);
+            sh.ledger.forget(&held);
             if full_error(&e) {
                 out.text(507, "the hub has no room", true)?;
             }
@@ -1227,6 +1274,7 @@ fn put_whole(
     {
         let _ = fs::remove_file(&tmp);
         sh.release(len);
+        sh.ledger.forget(&held);
         out.text(422, "the bytes do not match their digest", true)?;
         return Ok(false);
     }
@@ -1234,14 +1282,17 @@ fn put_whole(
     let _ = fs::remove_file(&tmp);
     match linked {
         Ok(true) => {
+            sh.share_done(&held);
             out.text(201, "written", false)?;
         }
         Ok(false) => {
             sh.release(len);
+            sh.ledger.forget(&held);
             out.text(412, "taken", false)?;
         }
         Err(e) => {
             sh.release(len);
+            sh.ledger.forget(&held);
             let code = if full_error(&e) { 507 } else { 500 };
             out.text(code, "the hub could not keep that", true)?;
             return Ok(false);
@@ -1258,6 +1309,7 @@ fn put_piece(
     sh: &Shared,
     r: &mut BufReader<Wire>,
     out: &mut Out,
+    caller: &Caller,
     name: &str,
     len: u64,
     total: u64,
@@ -1269,7 +1321,7 @@ fn put_piece(
         // The same upload is already running on another connection.
         return early(r, out, 503, &[("retry-after", "1".into())], "busy", len, sh);
     }
-    let result = piece_locked(sh, r, out, name, len, total, offset, sha, &key);
+    let result = piece_locked(sh, r, out, caller, name, len, total, offset, sha, &key);
     sh.busy.lock().unwrap().remove(&key);
     result
 }
@@ -1279,6 +1331,7 @@ fn piece_locked(
     sh: &Shared,
     r: &mut BufReader<Wire>,
     out: &mut Out,
+    caller: &Caller,
     name: &str,
     len: u64,
     total: u64,
@@ -1303,9 +1356,19 @@ fn piece_locked(
         );
     }
     let mut written = 0u64;
+    let kind = Kind::of(name);
     if len > 0 {
-        if !sh.reserve(len) {
-            return early(r, out, 507, &[], "the hub is full", len, sh);
+        // Judged on the whole object, so a person on paid data does not send
+        // most of a large file before being told there is no room for it.
+        let used = *sh.used.lock().unwrap();
+        if let Some(why) = sh.no_room(used, total - have, kind) {
+            return sh.refuse(r, out, why, caller, kind, len);
+        }
+        if let Err(why) = sh.hold_share(key, caller, kind, total) {
+            return sh.refuse(r, out, why, caller, kind, len);
+        }
+        if let Err(why) = sh.reserve(len, kind) {
+            return sh.refuse(r, out, why, caller, kind, len);
         }
         let outcome = (|| -> io::Result<()> {
             let mut f = OpenOptions::new().create(true).append(true).open(&part)?;
@@ -1350,8 +1413,10 @@ fn piece_locked(
             Ok(linked) => {
                 let _ = fs::remove_file(&part);
                 if linked {
+                    sh.share_done(key);
                     out.text(201, "written", false)?;
                 } else {
+                    sh.ledger.forget(key);
                     sh.release(total);
                     out.text(412, "taken", false)?;
                 }
@@ -1366,6 +1431,7 @@ fn piece_locked(
         },
         Ok(false) | Err(_) => {
             let _ = fs::remove_file(&part);
+            sh.ledger.forget(key);
             sh.release(total);
             out.text(422, "the bytes do not match their digest", true)?;
             Ok(false)

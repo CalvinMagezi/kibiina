@@ -302,8 +302,12 @@ fn pieces_that_have_not_arrived_wait_instead_of_failing() {
     let f = b.keep_fetch(&dst, Some(&store)).unwrap();
     assert_eq!((f.written, f.waiting.len()), (0, 1));
     // Sending the pieces fixes it, with no other change.
-    assert!(a.keep_send_chunks(&store).unwrap() > 0);
-    assert_eq!(a.keep_send_chunks(&store).unwrap(), 0, "safe to repeat");
+    assert!(a.keep_send_chunks(&store).unwrap().sent > 0);
+    assert_eq!(
+        a.keep_send_chunks(&store).unwrap().sent,
+        0,
+        "safe to repeat"
+    );
     let f = b.keep_fetch(&dst, Some(&store)).unwrap();
     assert_eq!((f.written, f.waiting.len()), (1, 0));
 }

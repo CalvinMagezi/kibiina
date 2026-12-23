@@ -88,6 +88,42 @@ carries on with the other.
 only) also serves the shared-token road of ADR-0021, which a browser on the same
 machine can use. It is not encrypted. `--lan` without `--plain` never serves it.
 
+## A share for each device
+
+One disk serves everybody, so the hub keeps one device from taking all of it
+(ADR-0045). Records are small and cannot be taken again. Pictures are large.
+They are counted apart.
+
+* **The last 128 MiB of the limit takes only records** (an eighth of the limit
+  when that is smaller). Pictures and kept files are turned away before it, for
+  every device.
+* **A device that is not an admin may store 200 MiB of pictures and kept files,
+  and 16 MiB of records, in any 30 days.** 200 MiB is about a thousand record
+  book pages. Admin devices have no share, so a new hub can be filled and a
+  restore works.
+
+A device that is turned away loses nothing. Its pictures stay on it, `kibiina
+sync` says why in plain words and still sends and fetches the records,
+`kibiina status` counts the pictures as waiting, and they go in a later round.
+The hub's log names the device once a minute. A `--every` loop waits an hour
+before it offers the hub that kind of file again, so it does not spend data on
+the same no.
+
+| Setting | Meaning |
+|---------|---------|
+| `--share-pictures <bytes>` | A device's share of pictures and kept files. 0 is no limit |
+| `--share-records <bytes>` | A device's share of records. 0 is no limit |
+| `--no-share <number>` | This device has no share, for a backup job. The number is what `kibiina status` shows on it. May be given more than once |
+| `--records-room <bytes>` | What only records may use at the end of `--max-bytes`. 0 keeps nothing |
+
+The count is `<home>/hub.shares`, by the hub's own clock and by whole days.
+Delete it to give every device a fresh share.
+
+The share is a brake, not a wall. It limits how fast a bad device fills the
+hub, not what it has already stored: nothing is ever deleted. A shared folder
+or a memory card has no share, and neither does the old road, which cannot
+tell devices apart (G-473). Removing a device from the circle is still the cure.
+
 ## Safe by default
 
 | Risk | What stops it |
@@ -100,7 +136,8 @@ machine can use. It is not encrypted. `--lan` without `--plain` never serves it.
 | Guessing | 256 random bits for the secret and for the hub's key, kept in `hub.channel`, which only its owner can read. A wrong try is held for 2 seconds before it is turned away, and it keeps its connection slot while it waits. No address is ever shut out, so a stranger on a shared address cannot close the door on the circle (ADR-0047) |
 | The old road's key read off the Wi-Fi | On the old road the key never travels. Each request carries an HMAC of its own method, name, size and digest (`src/auth.rs`). A watcher cannot make a new request or change one |
 | A web page in a browser reaching the hub | A request with an `Origin` is refused, and on loopback the `Host` must name this machine |
-| Filling the disk | A limit on bytes held (`--max-bytes`, default 1 GiB, answer 507), a cap of 16 MiB on one object, a cap on connections, and half-sent uploads are dropped after an hour |
+| Filling the disk | A limit on bytes held (`--max-bytes`, default 1 GiB, answer 507) with its end kept for records, a share for each member device, a cap of 16 MiB on one object, a cap on connections, and half-sent uploads are dropped after an hour |
+| A member blocking a name everyone needs | A file named like a directory (`blobs`, or a 16 digit tag) is refused, since nothing is ever overwritten (G-475) |
 | A slow client holding the hub | Time limits on the head and on every read, and no one address may hold more than 16 of the 64 connections (G-224). A hub that listens on loopback only has no such limit, since every connection is from this machine or its tunnel |
 | A path out of the folder | Names are checked against the same rule as every store (`a-z 0-9 . _ -`, no leading dot), links are never followed |
 | A corrupted write that nobody can ever repair | A name is written once, so every write carries its SHA-256 and a bad one is refused before the name exists |
@@ -108,8 +145,8 @@ machine can use. It is not encrypted. `--lan` without `--plain` never serves it.
 
 What it does not do yet: answer a browser off this machine (G-083, G-146),
 spend bytes on a lattice key exchange (G-140), put the whole link in the invite
-code (G-144), or limit what one listed device may store (G-022). Across the
-internet, put it behind a tunnel or a VPN you already trust.
+code (G-144). Across the internet, put it behind a tunnel or a VPN you already
+trust.
 
 ## For a poor road
 
@@ -152,10 +189,11 @@ missing header is `-`. The exact rules are at the top of
 | `..&after=<name>` | Only names that sort after this one |
 | `..&limit=<n>` | One page of at most `n` names (1000 is the most). `x-kibiina-more: 1` when names are left: ask again with `after` set to the last name. Without `limit` the answer is whole |
 | `..&heads=1` | Only the last name of each directory under the prefix, so one call says who has written something new |
-| `GET /?status` | `{"hub":"kibiina","version":..,"used":..,"max":..}` |
+| `GET /?status` | `{"hub":"kibiina","version":..,"used":..,"max":..}`. A device with a share also gets `"pictures_left"` and `"records_left"` |
 | `GET /<name>` | the bytes with `X-Kibiina-Sha256`. `Range: bytes=N-` gets a 206 |
 | `PUT /<name>` | with `If-None-Match: *` and `X-Kibiina-Sha256`. 201 written, 412 taken, 422 digest wrong, 507 full |
 | `PUT /<name>` in pieces | add `X-Kibiina-Total` and `X-Kibiina-Offset`. 202 with `X-Kibiina-Have` until the last piece, 409 with `X-Kibiina-Have` when the offset is not where the hub is. A zero length piece asks where the hub is |
+| a 507 | `X-Kibiina-Why: share` when the device's share is used up, `records-only` when the room left is kept for records, and no header when the hub is full. A piece is judged on the size of the whole object, so a large file is refused at its first piece |
 
 Two more calls, on the secure road only, for an admin device:
 

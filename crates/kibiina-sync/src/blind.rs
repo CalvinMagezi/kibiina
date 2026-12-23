@@ -13,6 +13,30 @@ pub enum StoreError {
     /// The name breaks the naming rules. Never touches the disk.
     BadName(String),
     Io(String),
+    /// The store would not take this for want of room. Trying again at once
+    /// will not help, and the sender keeps what it has.
+    NoRoom(NoRoom),
+}
+
+/// Which limit a store met (ADR-0045).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoRoom {
+    /// This device's share of the hub is used up for now.
+    Share,
+    /// The hub keeps what room is left for records, so it takes no pictures.
+    KeptForRecords,
+    /// The store is full.
+    Full,
+}
+
+impl core::fmt::Display for NoRoom {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            NoRoom::Share => "this device has used its share of the hub for now. Nothing is lost: it stays on this device and goes later. The person who looks after the hub can give it more",
+            NoRoom::KeptForRecords => "the hub keeps the room it has left for records, so it takes no more pictures or kept files. Records still get through. Ask whoever looks after it to make room or raise its limit",
+            NoRoom::Full => "the hub is full. Ask whoever looks after it to make room or raise its limit",
+        })
+    }
 }
 
 impl core::fmt::Display for StoreError {
@@ -20,6 +44,7 @@ impl core::fmt::Display for StoreError {
         match self {
             StoreError::BadName(n) => write!(f, "bad store name: {n}"),
             StoreError::Io(e) => write!(f, "store i/o error: {e}"),
+            StoreError::NoRoom(why) => why.fmt(f),
         }
     }
 }

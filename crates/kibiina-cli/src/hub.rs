@@ -9,7 +9,9 @@ use std::sync::Arc;
 
 use kibiina_core::crypto::Entropy;
 use kibiina_net::client::{Stats, StatsSnapshot};
-use kibiina_net::{HttpStore, Hub, HubConfig, HubUrl, Level, Link, Retry, Roster, SecureConfig};
+use kibiina_net::{
+    HttpStore, Hub, HubConfig, HubUrl, Level, Link, Retry, Roster, SecureConfig, Shares,
+};
 use kibiina_node::Profile;
 use kibiina_sync::{BlindStore, DirBlindStore};
 
@@ -23,6 +25,13 @@ pub struct HubOpts {
     pub listen: Option<String>,
     pub lan: bool,
     pub max_bytes: Option<u64>,
+    /// The end of `max_bytes` kept for records (ADR-0045).
+    pub records_room: Option<u64>,
+    /// What each member device may store in 30 days. 0 is no limit.
+    pub share_pictures: Option<u64>,
+    pub share_records: Option<u64>,
+    /// Numbers (`hub_number`) of devices with no share.
+    pub no_share: Vec<String>,
     pub allow_bearer: bool,
     pub allow_hosts: Vec<String>,
     /// Also serve the old shared-token road, which is not encrypted. Always on
@@ -50,8 +59,40 @@ pub fn hub_number(channel_public: &[u8; 32]) -> String {
         .join("-")
 }
 
+/// The shares the person asked for, over the usual ones.
+fn shares(home: &Path, o: &HubOpts) -> Result<Shares, String> {
+    let usual = Shares::default();
+    Ok(Shares {
+        pictures: o.share_pictures.unwrap_or(usual.pictures),
+        records: o.share_records.unwrap_or(usual.records),
+        exempt: o
+            .no_share
+            .iter()
+            .map(|n| parse_number("--no-share", n))
+            .collect::<Result<_, _>>()?,
+        file: Some(home.join("hub.shares")),
+    })
+}
+
+/// What the hub will let a member device store, in one line.
+fn shares_line(s: &Shares) -> String {
+    let mb = |n: u64| match n {
+        0 => "any amount".to_string(),
+        n => format!("up to {}", human_bytes(n)),
+    };
+    if s.pictures == 0 && s.records == 0 {
+        "No device has a share: any device on the list can fill this hub.".into()
+    } else {
+        format!(
+            "Each device that is not an admin may store {} of pictures and kept files, and {} of records, in any 30 days.",
+            mb(s.pictures),
+            mb(s.records)
+        )
+    }
+}
+
 /// The bytes of a number as typed: hex, with any dashes, colons or spaces.
-fn parse_expect(text: &str) -> Result<Vec<u8>, String> {
+fn parse_number(flag: &str, text: &str) -> Result<Vec<u8>, String> {
     let digits: String = text
         .chars()
         .filter(|c| !matches!(c, '-' | ':' | ' '))
@@ -59,7 +100,7 @@ fn parse_expect(text: &str) -> Result<Vec<u8>, String> {
         .collect();
     let bad = || {
         format!(
-            "--expect needs the number `kibiina status` shows on the owner's device: at least {EXPECT_DIGITS} of the digits 0-9 and a-f"
+            "{flag} needs the number `kibiina status` shows on that device: at least {EXPECT_DIGITS} of the digits 0-9 and a-f"
         )
     };
     if digits.len() < EXPECT_DIGITS
@@ -308,7 +349,12 @@ pub fn serve(
     // A hub that is also a member lets its own circle decide who may call.
     // A blind hub belongs to the first device through, unless told whose it is.
     let member = every.is_some();
-    let expect = o.expect.as_deref().map(parse_expect).transpose()?;
+    let expect = o
+        .expect
+        .as_deref()
+        .map(|n| parse_number("--expect", n))
+        .transpose()?;
+    let shares = shares(home, o)?;
     if expect.is_some() && (member || o.owner.is_some()) {
         return Err(
             "--expect is for a hub that waits for its owner. Do not give it with --owner or --every"
@@ -334,6 +380,9 @@ pub fn serve(
     if let Some(m) = o.max_bytes {
         cfg.max_bytes = m;
     }
+    cfg.records_room = o.records_room;
+    let share_note = shares_line(&shares);
+    cfg.shares = shares;
     cfg.allow_bearer = o.allow_bearer;
     cfg.allowed_hosts = o.allow_hosts.clone();
     cfg.secure = Some(SecureConfig {
@@ -388,6 +437,7 @@ pub fn serve(
         u.with_token(&kibiina_core::hex::encode(&psk))
     );
     println!("The road is encrypted, and only devices the circle lists can use it.");
+    println!("{share_note}");
     if member {
         println!(
             "This device is a member, so its own circle decides who may connect. Removing a device from the circle cuts it off here."
@@ -805,11 +855,18 @@ mod tests {
         let shown = hub_number(&key);
         assert_eq!(shown, "1a2b-3c4d-5e6f-7081");
         for typed in [shown.as_str(), "1A2B 3C4D 5E6F 7081", "1a2b3c4d5e6f7081"] {
-            assert_eq!(parse_expect(typed).unwrap(), key[..8], "{typed}");
+            assert_eq!(
+                parse_number("--expect", typed).unwrap(),
+                key[..8],
+                "{typed}"
+            );
         }
-        assert_eq!(parse_expect(&kibiina_core::hex::encode(&key)).unwrap(), key);
+        assert_eq!(
+            parse_number("--expect", &kibiina_core::hex::encode(&key)).unwrap(),
+            key
+        );
         for bad in ["", "1a2b-3c4d", "1a2b-3c4d-5e6f-708", "zz2b-3c4d-5e6f-7081"] {
-            assert!(parse_expect(bad).is_err(), "{bad}");
+            assert!(parse_number("--expect", bad).is_err(), "{bad}");
         }
     }
 }
