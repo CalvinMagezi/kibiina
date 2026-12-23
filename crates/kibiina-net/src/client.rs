@@ -16,6 +16,9 @@
 //!   through (G-309). A transfer that keeps moving is never cut off. A failed
 //!   round costs nothing but time.
 //! * It counts the bytes it used, so a person on paid data can be told.
+//! * On the secure road it tries where the hub last answered, then every
+//!   address in the link line, and then asks the networks it is on where the
+//!   hub went (ADR-0052). A wrong machine at an old address costs one try.
 
 use std::collections::HashMap;
 use std::io::BufReader;
@@ -30,9 +33,12 @@ use kibiina_crypto::{OsEntropy, hybrid};
 use kibiina_sync::{BlindStore, NoRoom, StoreError, newest_per_dir, validate_name};
 
 use crate::auth::{self, Covered};
+use crate::book::AddressBook;
+use crate::find::{self, Search};
 use crate::http::{
     Head, HeadError, MORE_HEADER, WHY_HEADER, hex, read_body, read_head, write_message,
 };
+use crate::lan;
 use crate::roster::{self, Level};
 use crate::share::Kind;
 use crate::url::HubUrl;
@@ -152,6 +158,14 @@ impl Fail {
     }
 }
 
+/// What one connect has tried so far.
+struct Attempts {
+    last: String,
+    /// An address answered and the hello did not work.
+    refused: Option<Fail>,
+    tried: Vec<SocketAddr>,
+}
+
 /// The tries in a row that moved nothing, and since when.
 #[derive(Default)]
 struct Stall {
@@ -194,6 +208,11 @@ struct Reply {
     body: Vec<u8>,
 }
 
+/// An address on a network close by answers in milliseconds or not at all, so
+/// when there are other places to try, do not wait the whole connect time.
+const NEAR_CONNECT: Duration = Duration::from_secs(4);
+/// One search answers every try made in this long after it.
+const SEARCH_EVERY: Duration = Duration::from_secs(10);
 /// The most a response body may hold. Segments are at most 8 MiB open.
 const MAX_REPLY: u64 = 17 << 20;
 const MAX_LIST_BYTES: u64 = 8 << 20;
@@ -222,6 +241,11 @@ pub struct HttpStore {
     notice: Option<Notice>,
     /// The secret the hub last answered to (ADR-0043).
     opened_with: Mutex<Option<[u8; 32]>>,
+    /// Where the hub has answered before (ADR-0052).
+    book: Option<AddressBook>,
+    /// How to look for a hub that moved. `None` never looks.
+    search: Option<Search>,
+    searched: Mutex<Option<(Instant, Vec<SocketAddr>)>>,
 }
 
 /// What became of a link secret offered to the hub.
@@ -280,7 +304,24 @@ impl HttpStore {
             stats: Arc::new(Stats::default()),
             notice: None,
             opened_with: Mutex::new(None),
+            book: None,
+            search: None,
+            searched: Mutex::new(None),
         }
+    }
+
+    /// Remember where the hub answers, and try those places first. Used on the
+    /// secure road only, where the hello proves who answered.
+    pub fn with_book(mut self, book: AddressBook) -> Self {
+        self.book = Some(book);
+        self
+    }
+
+    /// Look for the hub on the networks this device is on when no address it
+    /// has works. Secure road only.
+    pub fn with_search(mut self, search: Search) -> Self {
+        self.search = Some(search);
+        self
     }
 
     /// Say it, in one plain sentence, each time a try failed and the client
@@ -388,34 +429,128 @@ impl HttpStore {
     }
 
     fn connect(&self) -> Result<BufReader<Wire>, Fail> {
-        let addrs: Vec<_> = self
-            .url
-            .authority()
-            .to_socket_addrs()
-            .map_err(|e| Fail::transient(format!("cannot find {} ({e})", self.url.host)))?
-            .collect();
-        let mut last = String::from("no address");
-        for a in addrs {
-            match self.open(&a)? {
-                Ok(wire) => {
-                    let _ = wire.set_read_timeout(Some(self.retry.io_timeout));
-                    return Ok(BufReader::with_capacity(32 * 1024, wire));
-                }
-                Err(e) => last = e,
+        let mut at = Attempts {
+            last: String::from("no address"),
+            refused: None,
+            tried: Vec::new(),
+        };
+        let secure = self.link.is_some();
+        let book = self.book.as_ref().filter(|_| secure);
+        let mut seen = book.map(AddressBook::load).unwrap_or_default();
+        let searching = secure && self.search.is_some();
+        let several = searching || seen.len() > 1 || !self.url.others.is_empty();
+        // Where it answered last, before any name is looked up.
+        if let Some(a) = seen.first().copied()
+            && let Some(wire) = self.attempt(a, several, &mut at)
+        {
+            return Ok(wire);
+        }
+        let mut line = Vec::new();
+        for (host, port) in self.url.addresses() {
+            match (host, port).to_socket_addrs() {
+                Ok(a) => line.extend(a),
+                Err(e) => at.last = format!("cannot find {host} ({e})"),
             }
         }
-        Err(Fail::transient(format!(
-            "cannot reach the hub at {} ({last})",
-            self.url.authority()
-        )))
+        let several = several || line.len() > 1;
+        for a in line.iter().chain(seen.iter()).copied() {
+            if let Some(wire) = self.attempt(a, several, &mut at) {
+                return Ok(wire);
+            }
+        }
+        if searching {
+            seen.extend(line);
+            for a in self.look(&seen) {
+                if let Some(wire) = self.attempt(a, true, &mut at) {
+                    if let Some(say) = &self.notice {
+                        say(&format!("found the hub at a new address, {a}"));
+                    }
+                    return Ok(wire);
+                }
+            }
+        }
+        Err(at.refused.unwrap_or_else(|| {
+            Fail::transient(format!(
+                "cannot reach the hub at {} ({})",
+                self.url.authority(),
+                at.last
+            ))
+        }))
+    }
+
+    /// One address, once for each connect. A machine that answers there and is
+    /// not our hub (a router gave the old address away) does not end the
+    /// search.
+    fn attempt(&self, a: SocketAddr, several: bool, at: &mut Attempts) -> Option<BufReader<Wire>> {
+        if at.tried.contains(&a) {
+            return None;
+        }
+        at.tried.push(a);
+        let patience = if several && lan::is_near(a.ip()) {
+            self.retry.connect_timeout.min(NEAR_CONNECT)
+        } else {
+            self.retry.connect_timeout
+        };
+        match self.open(&a, patience) {
+            Ok(Ok(wire)) => {
+                let _ = wire.set_read_timeout(Some(self.retry.io_timeout));
+                if self.link.is_some()
+                    && let Some(book) = &self.book
+                {
+                    book.remember(a);
+                }
+                Some(BufReader::with_capacity(32 * 1024, wire))
+            }
+            Ok(Err(e)) => {
+                at.last = e;
+                None
+            }
+            Err(f) => {
+                at.refused = Some(f);
+                None
+            }
+        }
+    }
+
+    /// Ask the networks this device is on where the hub is.
+    fn look(&self, known: &[SocketAddr]) -> Vec<SocketAddr> {
+        let (Some(how), Some(link)) = (&self.search, &self.link) else {
+            return Vec::new();
+        };
+        // A hub on this machine does not move, and one only ever reached out on
+        // the internet is not on this network. A name that did not resolve may
+        // well be a local one.
+        let pointless = how.targets.is_none()
+            && !known.is_empty()
+            && known
+                .iter()
+                .all(|a| a.ip().is_loopback() || !lan::is_near(a.ip()));
+        if pointless {
+            return Vec::new();
+        }
+        let mut searched = self.searched.lock().unwrap();
+        if let Some((when, found)) = &*searched
+            && when.elapsed() < SEARCH_EVERY
+        {
+            return found.clone();
+        }
+        let mut ports: Vec<u16> = self.url.addresses().map(|(_, p)| p).collect();
+        ports.extend(known.iter().map(SocketAddr::port));
+        ports.sort_unstable();
+        ports.dedup();
+        ports.truncate(3);
+        let mut secrets = vec![link.psk];
+        secrets.extend(link.older.iter().copied());
+        let found = find::search(&link.hub_public, &secrets, &ports, how);
+        *searched = Some((Instant::now(), found.clone()));
+        found
     }
 
     /// Connect to one address. The inner error means this address could not be
     /// reached; the outer one that it answered and the hello did not work.
-    fn open(&self, a: &SocketAddr) -> Result<Result<Wire, String>, Fail> {
+    fn open(&self, a: &SocketAddr, patience: Duration) -> Result<Result<Wire, String>, Fail> {
         let dial = || -> Result<TcpStream, String> {
-            let s = TcpStream::connect_timeout(a, self.retry.connect_timeout)
-                .map_err(|e| e.to_string())?;
+            let s = TcpStream::connect_timeout(a, patience).map_err(|e| e.to_string())?;
             let _ = s.set_nodelay(true);
             let _ = s.set_write_timeout(Some(self.retry.io_timeout));
             // The hello is a few hundred bytes. A hub that has not answered it

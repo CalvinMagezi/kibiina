@@ -14,6 +14,8 @@ const ALPHABET: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 const CHECK_LABEL: &str = "circle/v0/invite-check";
 /// Domain of the number two people compare before a device is let in (spec 02).
 const JOIN_CHECK_LABEL: &str = "circle/v0/join-check";
+/// Domain of the number of an invite, compared before a device joins (spec 02).
+const INVITE_CHECK_LABEL: &str = "circle/v0/invite-number";
 /// Longest code we will read, in characters. An invite for a long-lived circle
 /// carries one sealed key per epoch, so this leaves room for hundreds.
 /// Longest sealed key in an invite: a hybrid box around a 32 byte key is 1,193 bytes.
@@ -159,6 +161,19 @@ pub(crate) fn unwrap_code(hasher: &dyn Hasher, kind: &str, code: &str) -> Result
     Ok(body.to_vec())
 }
 
+/// A hash as sixteen digits in four groups, to read aloud.
+fn sixteen_digits(h: [u8; 32]) -> String {
+    let n = u64::from_be_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]])
+        % 10_000_000_000_000_000;
+    format!(
+        "{:04} {:04} {:04} {:04}",
+        n / 1_000_000_000_000,
+        n / 100_000_000 % 10_000,
+        n / 10_000 % 10_000,
+        n % 10_000
+    )
+}
+
 /// What a new device sends to an admin: who it is, never a secret.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct JoinRequest {
@@ -183,19 +198,10 @@ impl JoinRequest {
     /// digits, so that making a second request with the same number is out of
     /// reach, and digits because they read aloud in any language.
     pub fn check_number(&self, hasher: &dyn Hasher) -> String {
-        let h = hasher.hash(
+        sixteen_digits(hasher.hash(
             JOIN_CHECK_LABEL,
             &[&self.device.0, &self.agreement, self.label.as_bytes()],
-        );
-        let n = u64::from_be_bytes([h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]])
-            % 10_000_000_000_000_000;
-        format!(
-            "{:04} {:04} {:04} {:04}",
-            n / 1_000_000_000_000,
-            n / 100_000_000 % 10_000,
-            n / 10_000 % 10_000,
-            n % 10_000
-        )
+        ))
     }
 
     pub fn from_code(hasher: &dyn Hasher, code: &str) -> Result<Self, Error> {
@@ -229,13 +235,25 @@ pub struct Invite {
 
 impl Invite {
     pub fn to_code(&self, hasher: &dyn Hasher) -> String {
+        wrap(hasher, "inv", self.body())
+    }
+
+    fn body(&self) -> Vec<u8> {
         let mut e = Enc::new();
         e.array(3).bytes(&self.circle.0).text(&self.tag);
         e.array(self.sealed_keys.len() as u64);
         for (epoch, s) in &self.sealed_keys {
             e.array(2).uint(u64::from(epoch.0)).bytes(s);
         }
-        wrap(hasher, "inv", e.finish())
+        e.finish()
+    }
+
+    /// The number the admin's software shows with an invite and the new device
+    /// shows before joining (spec 02). It covers the whole invite, so an invite
+    /// swapped on the way back, for example one into someone else's circle,
+    /// gives another number (G-326).
+    pub fn check_number(&self, hasher: &dyn Hasher) -> String {
+        sixteen_digits(hasher.hash(INVITE_CHECK_LABEL, &[&self.body()]))
     }
 
     pub fn from_code(hasher: &dyn Hasher, code: &str) -> Result<Self, Error> {
@@ -294,6 +312,31 @@ mod tests {
         }
         assert!(base32_decode("abc!").is_none());
         assert!(base32_decode("b").is_none(), "non-zero padding bits");
+    }
+
+    #[test]
+    fn a_swapped_invite_gives_another_number() {
+        let h = Sha256Hasher;
+        let ours = Invite {
+            circle: CircleId([3; 32]),
+            tag: "farm".into(),
+            sealed_keys: vec![(Epoch(0), vec![7; 80])],
+        };
+        let n = ours.check_number(&h);
+        assert_eq!(n.len(), 19);
+        // Read back from the code, the number is the same.
+        let read = Invite::from_code(&h, &ours.to_code(&h)).unwrap();
+        assert_eq!(read.check_number(&h), n);
+        let other_circle = Invite {
+            circle: CircleId([4; 32]),
+            ..ours.clone()
+        };
+        let other_key = Invite {
+            sealed_keys: vec![(Epoch(0), vec![8; 80])],
+            ..ours.clone()
+        };
+        assert_ne!(other_circle.check_number(&h), n);
+        assert_ne!(other_key.check_number(&h), n);
     }
 
     #[test]

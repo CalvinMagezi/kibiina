@@ -8,6 +8,10 @@
 //! The secret rides in the address so one pasted line is all a new device
 //! needs. It is taken out and kept apart from the address as soon as the line
 //! is read. The hub key is public and stays in the address.
+//!
+//! A hub that can be reached in more than one way has them all after the `@`,
+//! with commas, the usual one first: `@192.168.1.5:8787,hub.example:8787`
+//! (ADR-0052).
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HubUrl {
@@ -17,7 +21,12 @@ pub struct HubUrl {
     pub token: Option<String>,
     /// Set for a `khub://` address: the hub's public key.
     pub hub_public: Option<[u8; 32]>,
+    /// Other ways to the same hub, after `host` and `port`.
+    pub others: Vec<(String, u16)>,
 }
+
+/// The most addresses one line may hold.
+pub const MAX_ADDRESSES: usize = 4;
 
 pub const DEFAULT_PORT: u16 = 8787;
 
@@ -62,47 +71,37 @@ impl HubUrl {
         }) {
             return Err("the token may only hold letters, digits, - and _".into());
         }
-        let (host, port) = if let Some(v6) = hostport.strip_prefix('[') {
-            let (h, tail) = v6.split_once(']').ok_or("an unclosed [ in the address")?;
-            let port = match tail.strip_prefix(':') {
-                Some(p) => p.parse().map_err(|_| "the port is not a number")?,
-                None if tail.is_empty() => DEFAULT_PORT,
-                None => return Err("text after ] in the address".into()),
-            };
-            (h.to_string(), port)
-        } else if let Some((h, p)) = hostport.rsplit_once(':') {
-            (
-                h.to_string(),
-                p.parse().map_err(|_| "the port is not a number")?,
-            )
-        } else {
-            (hostport.to_string(), DEFAULT_PORT)
-        };
-        if host.is_empty()
-            || !host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'_'))
-        {
-            return Err("the host name has odd characters".into());
-        }
-        if port == 0 {
-            return Err("the port cannot be 0".into());
+        let mut all = hostport.split(',');
+        let (host, port) = host_port(all.next().unwrap_or(""))?;
+        let others = all.map(host_port).collect::<Result<Vec<_>, _>>()?;
+        if others.len() >= MAX_ADDRESSES {
+            return Err("that address lists too many ways to the hub".into());
         }
         Ok(HubUrl {
             host,
             port,
             token,
             hub_public,
+            others,
         })
     }
 
-    /// `host:port`, for connecting and for the `Host` header.
+    /// `host:port` of the usual way in, for the `Host` header and for messages.
     pub fn authority(&self) -> String {
-        if self.host.contains(':') {
-            format!("[{}]:{}", self.host, self.port)
-        } else {
-            format!("{}:{}", self.host, self.port)
-        }
+        join(&self.host, self.port)
+    }
+
+    /// Every way in, as host and port, the usual one first.
+    pub fn addresses(&self) -> impl Iterator<Item = (&str, u16)> {
+        std::iter::once((self.host.as_str(), self.port))
+            .chain(self.others.iter().map(|(h, p)| (h.as_str(), *p)))
+    }
+
+    fn all_authorities(&self) -> String {
+        self.addresses()
+            .map(|(h, p)| join(h, p))
+            .collect::<Vec<_>>()
+            .join(",")
     }
 
     /// The address with no token in it: safe to keep, to show and to log.
@@ -111,9 +110,9 @@ impl HubUrl {
             Some(k) => format!(
                 "khub://{}@{}",
                 kibiina_core::hex::encode(k),
-                self.authority()
+                self.all_authorities()
             ),
-            None => format!("http://{}", self.authority()),
+            None => format!("http://{}", self.all_authorities()),
         }
     }
 
@@ -130,11 +129,50 @@ impl HubUrl {
             Some(k) => format!(
                 "khub://{}:{token}@{}",
                 kibiina_core::hex::encode(k),
-                self.authority()
+                self.all_authorities()
             ),
-            None => format!("http://{token}@{}", self.authority()),
+            None => format!("http://{token}@{}", self.all_authorities()),
         }
     }
+}
+
+fn join(host: &str, port: u16) -> String {
+    if host.contains(':') {
+        format!("[{host}]:{port}")
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
+/// One `host`, `host:port` or `[v6]:port` from an address.
+fn host_port(text: &str) -> Result<(String, u16), String> {
+    let (host, port) = if let Some(v6) = text.strip_prefix('[') {
+        let (h, tail) = v6.split_once(']').ok_or("an unclosed [ in the address")?;
+        let port = match tail.strip_prefix(':') {
+            Some(p) => p.parse().map_err(|_| "the port is not a number")?,
+            None if tail.is_empty() => DEFAULT_PORT,
+            None => return Err("text after ] in the address".into()),
+        };
+        (h.to_string(), port)
+    } else if let Some((h, p)) = text.rsplit_once(':') {
+        (
+            h.to_string(),
+            p.parse().map_err(|_| "the port is not a number")?,
+        )
+    } else {
+        (text.to_string(), DEFAULT_PORT)
+    };
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b':' | b'_'))
+    {
+        return Err("the host name has odd characters".into());
+    }
+    if port == 0 {
+        return Err("the port cannot be 0".into());
+    }
+    Ok((host, port))
 }
 
 #[cfg(test)]
@@ -169,6 +207,24 @@ mod tests {
         let back = HubUrl::parse(&kept).unwrap();
         assert_eq!((back.hub_public, back.psk()), (Some([0xab; 32]), None));
         assert_eq!(u.with_token(&p), format!("khub://{k}:{p}@192.168.1.5:8787"));
+    }
+
+    #[test]
+    fn a_line_may_hold_several_ways_to_one_hub() {
+        let (k, p) = ("ab".repeat(32), "cd".repeat(32));
+        let line = format!("khub://{k}:{p}@192.168.1.5:8787,hub.example:9,[fd00::1]:8787");
+        let u = HubUrl::parse(&line).unwrap();
+        let all: Vec<_> = u.addresses().collect();
+        assert_eq!(
+            all,
+            [("192.168.1.5", 8787), ("hub.example", 9), ("fd00::1", 8787)]
+        );
+        assert_eq!(u.authority(), "192.168.1.5:8787");
+        assert_eq!(u.with_token(&p), line);
+        assert_eq!(HubUrl::parse(&u.without_token()).unwrap().others, u.others);
+        for bad in ["a,", ",a", "a,,b", "a,b,c,d,e", "a,b c", "a,x:0"] {
+            assert!(HubUrl::parse(&format!("http://{bad}")).is_err(), "{bad}");
+        }
     }
 
     #[test]
