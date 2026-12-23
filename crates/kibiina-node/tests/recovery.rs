@@ -795,3 +795,75 @@ fn g049_a_person_can_take_over_a_dead_restore_after_two_minutes() {
             .is_some()
     );
 }
+
+/// G-535, ADR-0065. With no folder and no hub left, a carried file and the words
+/// are enough.
+#[test]
+fn a_blank_device_restores_from_a_carried_file_and_the_words_alone() {
+    let mut w = world("carried");
+    let file = w.owner.export().unwrap();
+    let live_hash = w.owner.state_hash().unwrap();
+    let mut blank = Profile::open(&w.t.path("blank"), "new phone").unwrap();
+    let (report, newer) = blank
+        .restore_from_bundle(&w.words, &file)
+        .expect("the words and the file are enough");
+    assert_eq!(report.state_hash, live_hash);
+    assert_eq!(texts(&blank), vec!["first note", "12 litres"]);
+    let rows = blank.status().unwrap().rows;
+    assert!(
+        rows.iter().any(|r| r.is_me && r.last_seen_ms.is_none()),
+        "nothing left this device: {rows:?}"
+    );
+    blank.add("farm.note", "written after the restore").unwrap();
+
+    // Nothing the old file held is lost from the new one.
+    let old = kibiina_node::bundle::decode_bundle(&file).unwrap();
+    let new = kibiina_node::bundle::decode_bundle(&newer).unwrap();
+    assert!(old.iter().all(|f| new.contains(f)));
+
+    // A second device from the updated file signs after the first, not beside it.
+    let mut second = Profile::open(&w.t.path("second"), "another phone").unwrap();
+    second.restore_from_bundle(&w.words, &newer).unwrap();
+    let back = second.export().unwrap();
+    w.owner.import(&back).unwrap();
+    w.owner.import(&blank.export().unwrap()).unwrap();
+    let members = w.owner.members().unwrap();
+    for d in [blank.device_id(), second.device_id()] {
+        assert!(members.iter().any(|(id, _, _)| *id == d), "{members:?}");
+    }
+    assert_eq!(w.owner.fork_count().unwrap(), 0);
+
+    // And the restored device can use a folder later, as any member does.
+    blank.set_folder(&w.folder).unwrap();
+    blank.sync().unwrap();
+    w.manager.sync().unwrap();
+    assert!(texts(&w.manager).contains(&"written after the restore".to_string()));
+}
+
+#[test]
+fn a_carried_file_refuses_wrong_words_replaced_words_and_files_without_a_way_in() {
+    let mut w = world("carried-no");
+    let file = w.owner.export().unwrap();
+    let other = world("carried-other");
+    let mut blank = Profile::open(&w.t.path("blank"), "new phone").unwrap();
+    let e = blank.restore_from_bundle(&other.words, &file).unwrap_err();
+    assert!(e.to_string().contains("do not open this file"), "{e}");
+
+    // A file from before ADR-0065 holds segments and no pointer.
+    let segments: Vec<_> = kibiina_node::bundle::decode_bundle(&file)
+        .unwrap()
+        .into_iter()
+        .filter(|(n, _)| !n.ends_with(".ptr"))
+        .collect();
+    let old = kibiina_node::bundle::encode_bundle(&segments);
+    let e = blank.restore_from_bundle(&w.words, &old).unwrap_err();
+    assert!(e.to_string().contains("older version"), "{e}");
+
+    // Words that were replaced say so from a newer file.
+    let fresh_words = w.owner.replace_recovery().unwrap().join(" ");
+    let newer = w.owner.export().unwrap();
+    let e = blank.restore_from_bundle(&w.words, &newer).unwrap_err();
+    assert!(matches!(e, kibiina_core::Error::OldWords), "{e}");
+    // The device is still blank after all those refusals.
+    blank.restore_from_bundle(&fresh_words, &newer).unwrap();
+}

@@ -2,6 +2,7 @@
 //! arguments, calls one function and says the result in plain words.
 
 mod app;
+mod carried;
 mod completions;
 mod doctor;
 mod fetch;
@@ -133,7 +134,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "restore",
-        "get a circle back on a blank device, from the eight words: restore [--show] [--take-over]",
+        "get a circle back on a blank device, from the eight words: restore [--file <file.circle>] [--show] [--take-over]",
         "",
     ),
     (
@@ -219,6 +220,8 @@ struct Args {
     ignore_space: bool,
     show: bool,
     take_over: bool,
+    /// `restore --file`: a carried `.circle` file to come back from.
+    file: Option<PathBuf>,
     every: Option<u64>,
     /// `add --from`: a file with one record on each line.
     from: Option<PathBuf>,
@@ -249,6 +252,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         ignore_space: false,
         show: false,
         take_over: false,
+        file: None,
         every: None,
         from: None,
         hub: None,
@@ -300,6 +304,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--hub" if next.is_none_or(|v| v.starts_with("--")) => a.hub_check = true,
             "--show" => a.show = true,
             "--take-over" => a.take_over = true,
+            "--file" => a.file = Some(value()?.into()),
             "--hub" => a.hub = Some(value()?),
             "--lan" => a.hub_opts.lan = true,
             "--listen" => a.hub_opts.listen = Some(value()?),
@@ -926,6 +931,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             if a.take_over {
                 p.take_over_restore_turn();
             }
+            if let Some(file) = &a.file {
+                return carried::restore(&mut p, a, file);
+            }
             let (r, hub_note) = hub::restore(&mut p, &home, &read_words(a.show)?)?;
             println!("Got it back: {} entries.", r.entries);
             if let Some(m) = hub_note {
@@ -1318,6 +1326,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             );
         }
         "import" => {
+            if p.circle().is_none() {
+                return Err("this device is not in a circle yet. To bring one back from a file with your eight words: kibiina restore --file <file>. To join one: kibiina join".into());
+            }
             let bytes = std::fs::read(need(0, "a file name")?).map_err(|x| x.to_string())?;
             let r = p.import(&bytes).map_err(e)?;
             println!("Read. {} new, {} already held.", r.stored, r.duplicates);
