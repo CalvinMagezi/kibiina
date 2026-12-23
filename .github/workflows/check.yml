@@ -228,6 +228,9 @@ jobs:
       - run: ./scripts/check.sh
         env:
           KIBIINA_MIN_FREE_GB: "5"
+      # A hub found again over real broadcast and IPv6, between two network
+      # namespaces (ADR-0052). Under a minute, and it uses the build above.
+      - run: sudo env KIBIINA_NEED_IPV6=1 sh scripts/lan-find-test.sh target/debug/kibiina
 
   # The install road: pack the command as a static Linux build, install it from the
   # tarball, refuse a damaged copy, and run the device check from the installed copy.

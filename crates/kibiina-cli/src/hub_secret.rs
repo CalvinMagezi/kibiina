@@ -9,10 +9,10 @@
 use std::path::Path;
 
 use kibiina_core::hex;
-use kibiina_net::{HttpStore, HubUrl, Link, Retry, SecretSent, Secrets};
+use kibiina_net::{HubUrl, Link, Retry, SecretSent, Secrets};
 use kibiina_node::Profile;
 
-use crate::hub::{read_secret, write_secret};
+use crate::hub::{read_secret, secure_client, write_secret};
 
 const TOKEN: &str = "hub-link.token";
 const OLDER: &str = "hub-link.older";
@@ -161,7 +161,7 @@ pub fn send(p: &Profile, home: &Path) -> Option<String> {
         return None;
     }
     let link = link_for(home, p.channel_secret(), hub_public).ok()?;
-    let client = HttpStore::secure_with_retry(url, link, Retry::default());
+    let client = secure_client(url, link, home, Retry::default());
     crate::usage::track(client.stats());
     let said = match client.send_secret(record.removals, &record.secret) {
         Ok(SecretSent::Taken) => Some("The hub has the circle's new secret.".to_string()),

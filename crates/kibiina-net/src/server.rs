@@ -9,7 +9,9 @@
 //!   secure road, a device on the roster (see [`crate::roster`], ADR-0023).
 //!   There is no open mode.
 //! * It binds to the address it is given, and the CLI gives loopback unless
-//!   the person asks for the network.
+//!   the person asks for the network. Opened to the network on IPv4, it opens
+//!   the same port to IPv6 neighbours, and answers a device that lost its
+//!   address and holds the link secret (see [`crate::find`], ADR-0052).
 //! * A quota (`max_bytes`) with its last part kept for records, a share for
 //!   each member device (see [`crate::share`], ADR-0045), a size cap per
 //!   object, a cap on connections,
@@ -21,7 +23,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -33,7 +35,9 @@ use kibiina_crypto::mac::{Sha256Stream, sha256};
 use kibiina_sync::{Links, place_new, validate_name};
 
 use crate::auth::{self, Covered, MIN_TOKEN, Verdict};
+use crate::find::Responder;
 use crate::http::{Head, HeadError, hex, read_body, read_head, skip_body, write_message};
+use crate::lan;
 use crate::roster::{self, Level, Roster, RosterError};
 use crate::secrets::{Secrets, SecretsError};
 use crate::share::{self, Kind, Ledger, Shares};
@@ -83,6 +87,18 @@ pub struct SecureConfig {
     pub expect: Option<Vec<u8>>,
 }
 
+/// Whether a device that lost the hub's address can ask for it (ADR-0052).
+/// Only ever on the secure road: the question is proved with the link secret.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Discover {
+    /// When the hub listens beyond this device.
+    #[default]
+    Auto,
+    Off,
+    /// On this address only. For tests.
+    At(SocketAddr),
+}
+
 pub struct HubConfig {
     /// The folder that holds everything.
     pub dir: PathBuf,
@@ -104,6 +120,7 @@ pub struct HubConfig {
     /// Serve the plain road with the shared token as well. Turn it off to speak
     /// only the secure road.
     pub allow_plain: bool,
+    pub discover: Discover,
     /// Try a hard link to give an upload its name. Turn it off for a folder
     /// that refuses links (Android, Termux, some shares): the hub then goes
     /// straight to a claim and a rename. With it on, a refused link falls back
@@ -144,6 +161,7 @@ impl HubConfig {
             allow_bearer: false,
             secure: None,
             allow_plain: true,
+            discover: Discover::Auto,
             use_links: true,
             allowed_hosts: Vec::new(),
             max_connections: 64,
@@ -250,6 +268,11 @@ fn once_a_minute<K: std::hash::Hash + Eq>(seen: &Mutex<HashMap<K, Instant>>, key
 
 pub struct Hub {
     listener: TcpListener,
+    /// IPv6 beside an IPv4 hub that is open to the network. Takes neighbours
+    /// only.
+    beside: Option<TcpListener>,
+    /// Where asks for this hub arrive.
+    finders: Vec<UdpSocket>,
     shared: Arc<Shared>,
 }
 
@@ -257,13 +280,21 @@ pub struct Hub {
 /// other work too.
 pub struct HubHandle {
     addr: SocketAddr,
+    find: Option<SocketAddr>,
+    beside: bool,
     shared: Arc<Shared>,
-    thread: Option<JoinHandle<()>>,
+    threads: Vec<JoinHandle<()>>,
+    responder: Option<Responder>,
 }
 
 impl HubHandle {
     pub fn addr(&self) -> SocketAddr {
         self.addr
+    }
+
+    /// Where the hub answers a device that looks for it, if it does.
+    pub fn find_addr(&self) -> Option<SocketAddr> {
+        self.find
     }
 
     /// Bytes held now, for tests.
@@ -282,9 +313,14 @@ impl HubHandle {
 
     fn shut(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
-        // Wake the accept call.
+        self.responder = None;
+        // Wake the accept calls.
         let _ = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1));
-        if let Some(t) = self.thread.take() {
+        if self.beside {
+            let v6 = SocketAddr::new(std::net::Ipv6Addr::LOCALHOST.into(), self.addr.port());
+            let _ = TcpStream::connect_timeout(&v6, Duration::from_secs(1));
+        }
+        for t in self.threads.drain(..) {
             let _ = t.join();
         }
     }
@@ -344,7 +380,19 @@ impl Hub {
         sweep_parts(&shared);
         let total = size_of(&shared.cfg.dir);
         *shared.used.lock().unwrap() = total;
-        Ok(Hub { listener, shared })
+        let port = listener.local_addr()?.port();
+        // Only the secure road goes to IPv6 by itself: a router that lets the
+        // internet in over IPv6 must not find the shared-token road there.
+        let beside = (addr.is_ipv4() && addr.ip().is_unspecified() && !shared.cfg.allow_plain)
+            .then(|| lan::listen_v6_only(port).ok())
+            .flatten();
+        let finders = shared.finders(port);
+        Ok(Hub {
+            listener,
+            beside,
+            finders,
+            shared,
+        })
     }
 
     pub fn local_addr(&self) -> SocketAddr {
@@ -355,24 +403,76 @@ impl Hub {
 
     /// Serve until the process ends.
     pub fn serve(self) {
-        accept_loop(&self.listener, &self.shared);
+        let port = self.local_addr().port();
+        let _responder = self.shared.respond(self.finders, port);
+        if let Some(l) = self.beside {
+            let sh = self.shared.clone();
+            let _ = std::thread::Builder::new()
+                .name("kibiina-hub-v6".into())
+                .spawn(move || accept_loop(&l, &sh, true));
+        }
+        accept_loop(&self.listener, &self.shared, false);
     }
 
     /// Serve in a background thread.
     pub fn spawn(self) -> HubHandle {
         let addr = self.local_addr();
-        let shared = self.shared.clone();
-        let listener = self.listener;
-        let s2 = shared.clone();
-        let thread = std::thread::Builder::new()
-            .name("kibiina-hub".into())
-            .spawn(move || accept_loop(&listener, &s2))
-            .expect("a thread can be started");
+        let find = self.finders.first().and_then(|s| s.local_addr().ok());
+        let responder = self.shared.respond(self.finders, addr.port());
+        let beside = self.beside.is_some();
+        let threads = [(Some(self.listener), false), (self.beside, true)]
+            .into_iter()
+            .filter_map(|(l, near_only)| l.map(|l| (l, near_only)))
+            .map(|(l, near_only)| {
+                let sh = self.shared.clone();
+                std::thread::Builder::new()
+                    .name("kibiina-hub".into())
+                    .spawn(move || accept_loop(&l, &sh, near_only))
+                    .expect("a thread can be started")
+            })
+            .collect();
         HubHandle {
             addr,
-            shared,
-            thread: Some(thread),
+            find,
+            beside,
+            shared: self.shared,
+            threads,
+            responder,
         }
+    }
+}
+
+impl Shared {
+    /// The sockets asks for this hub arrive on. A hub that cannot open them
+    /// still serves every device that knows where it is.
+    fn finders(&self, port: u16) -> Vec<UdpSocket> {
+        if self.cfg.secure.is_none() {
+            return Vec::new();
+        }
+        let sockets = match self.cfg.discover {
+            Discover::Off => return Vec::new(),
+            Discover::Auto if self.loopback => return Vec::new(),
+            Discover::Auto => Responder::sockets(port),
+            Discover::At(a) => UdpSocket::bind(a).map(|s| vec![s]),
+        };
+        sockets.unwrap_or_else(|e| {
+            self.log(&format!(
+                "cannot answer devices that look for this hub ({e}). A device whose address for it is old needs the new line"
+            ));
+            Vec::new()
+        })
+    }
+
+    fn respond(&self, sockets: Vec<UdpSocket>, port: u16) -> Option<Responder> {
+        let sc = self.cfg.secure.as_ref()?;
+        (!sockets.is_empty()).then(|| {
+            Responder::start(
+                sockets,
+                kibiina_crypto::channel::public_of(&sc.hub_secret),
+                sc.secrets.clone(),
+                port,
+            )
+        })
     }
 }
 
@@ -425,12 +525,16 @@ fn take_slot(sh: &Arc<Shared>, stream: &TcpStream) -> Option<Slot> {
     Some(Slot { sh: sh.clone(), ip })
 }
 
-fn accept_loop(listener: &TcpListener, sh: &Arc<Shared>) {
+fn accept_loop(listener: &TcpListener, sh: &Arc<Shared>, near_only: bool) {
     for conn in listener.incoming() {
         if sh.stop.load(Ordering::SeqCst) {
             return;
         }
         let Ok(mut stream) = conn else { continue };
+        // The person asked for their own network, not for the internet.
+        if near_only && !stream.peer_addr().is_ok_and(|a| lan::is_near(a.ip())) {
+            continue;
+        }
         let _ = stream.set_nodelay(true);
         let Some(slot) = take_slot(sh, &stream) else {
             let _ = write_message(

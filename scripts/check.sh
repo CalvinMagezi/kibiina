@@ -50,6 +50,9 @@ echo "== app rules (dependency list, the apps never hold up the command)"
 python3 -I scripts/lint-app-test.py
 python3 -I scripts/lint-app.py
 
+echo "== app words and screen specs"
+python3 -I apps/strings/check.py
+
 echo "== installer checks the release signature"
 bash scripts/install-signature-test.sh
 

@@ -3,14 +3,15 @@
 //! stores a sync should use. See `docs/HUB.md`.
 
 use std::io::Write;
-use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use kibiina_core::crypto::Entropy;
 use kibiina_net::client::{Stats, StatsSnapshot};
 use kibiina_net::{
-    HttpStore, Hub, HubConfig, HubUrl, Level, Retry, Roster, Secrets, SecureConfig, Shares,
+    AddressBook, Discover, HttpStore, Hub, HubConfig, HubUrl, Level, Link, Retry, Roster, Search,
+    Secrets, SecureConfig, Shares,
 };
 
 use crate::hub_secret;
@@ -19,6 +20,8 @@ use kibiina_sync::{BlindStore, DirBlindStore};
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8787";
 pub const LAN_LISTEN: &str = "0.0.0.0:8787";
+/// Where the hub has answered before (ADR-0052). On this device only.
+const SEEN: &str = "hub.seen";
 
 /// What the person asked of `kibiina hub`.
 #[derive(Default, Clone)]
@@ -48,6 +51,11 @@ pub struct HubOpts {
     /// Throw away the secrets in the link line and draw a new one, for a line
     /// that leaked (ADR-0043).
     pub new_secret: bool,
+    /// Other ways to reach this hub, to put in the link line: a name, a VPN
+    /// address, a second network (ADR-0052).
+    pub addresses: Vec<String>,
+    /// Do not answer devices that look for this hub on the network.
+    pub hidden: bool,
 }
 
 /// The fewest hex digits `--expect` takes.
@@ -225,14 +233,29 @@ fn forget_secrets(home: &Path, hub_secret: &[u8; 32], secrets: &Secrets) -> Resu
     secrets.reset(psk).map_err(|e| e.to_string())
 }
 
-/// The address other devices on this network can reach us at, found without
-/// sending anything: a UDP socket "connected" to a far address only asks the
-/// system which interface it would use.
-fn lan_ip() -> Option<IpAddr> {
-    let s = UdpSocket::bind("0.0.0.0:0").ok()?;
-    s.connect("192.0.2.1:9").ok()?;
-    let ip = s.local_addr().ok()?.ip();
-    (!ip.is_unspecified() && !ip.is_loopback()).then_some(ip)
+/// The `--address` values as the link line lists them. With no port, the hub's
+/// own.
+fn extra_addresses(given: &[String], port: u16) -> Result<Vec<(String, u16)>, String> {
+    given
+        .iter()
+        .map(|a| {
+            let bad = || format!("--address needs a name or address, maybe with :port, not {a:?}");
+            let v6_bare = a.parse::<std::net::Ipv6Addr>().is_ok();
+            let has_port = !v6_bare
+                && a.rsplit_once(':')
+                    .is_some_and(|(h, _)| !a.starts_with('[') || h.ends_with(']'));
+            let text = match (v6_bare, has_port) {
+                (true, _) => format!("http://[{a}]:{port}"),
+                (false, true) => format!("http://{a}"),
+                (false, false) => format!("http://{a}:{port}"),
+            };
+            let u = HubUrl::parse(&text).map_err(|_| bad())?;
+            if u.token.is_some() || !u.others.is_empty() {
+                return Err(bad());
+            }
+            Ok((u.host, u.port))
+        })
+        .collect()
 }
 
 fn cfg_plain(o: &HubOpts, bound: &SocketAddr) -> bool {
@@ -388,6 +411,14 @@ pub fn serve(
         .map(|n| parse_number("--expect", n))
         .transpose()?;
     let shares = shares(home, o)?;
+    // Checked before anything starts.
+    extra_addresses(&o.addresses, kibiina_net::url::DEFAULT_PORT)?;
+    if o.addresses.len() >= kibiina_net::url::MAX_ADDRESSES {
+        return Err(format!(
+            "--address may be given {} times at most",
+            kibiina_net::url::MAX_ADDRESSES - 1
+        ));
+    }
     if expect.is_some() && (member || o.owner.is_some()) {
         return Err(
             "--expect is for a hub that waits for its owner. Do not give it with --owner or --every"
@@ -430,6 +461,9 @@ pub fn serve(
     // does show names, sizes and times. Off the network it is only for the
     // browser testbed on this machine.
     cfg.allow_plain = o.plain || addr.ip().is_loopback();
+    if o.hidden {
+        cfg.discover = Discover::Off;
+    }
     let hub = Hub::bind(addr, cfg).map_err(|e| match e.kind() {
         std::io::ErrorKind::AddrInUse => format!(
             "{listen} is already in use. Is a hub already running? Choose another with --listen"
@@ -454,13 +488,14 @@ pub fn serve(
         dir.display()
     );
     println!("Listening on {bound}.");
+    let answers = handle.find_addr().is_some();
     let shown = if bound.ip().is_loopback() {
         println!(
             "Only this device can reach it. To let your other devices in, stop it and run `kibiina hub --lan`."
         );
         bound
     } else {
-        match lan_ip() {
+        match kibiina_net::lan::best_address() {
             Some(ip) => SocketAddr::new(ip, bound.port()),
             None => bound,
         }
@@ -470,12 +505,18 @@ pub fn serve(
         port: shown.port(),
         token: None,
         hub_public: Some(kibiina_crypto::channel::public_of(&hub_secret)),
+        others: extra_addresses(&o.addresses, bound.port())?,
     };
     let mut shown_secret = secrets.newest();
     let line = |secret: &[u8; 32]| u.with_token(&kibiina_core::hex::encode(secret));
     println!("On each other device, run:");
     println!("  kibiina link {}", line(&shown_secret));
     println!("The road is encrypted, and only devices the circle lists can use it.");
+    if answers {
+        println!(
+            "If this hub's address changes, a device on the same network finds it again by itself."
+        );
+    }
     println!("{share_note}");
     if member {
         println!(
@@ -540,6 +581,10 @@ pub fn link(p: &mut Profile, home: &Path, address: &str) -> Result<HubUrl, Strin
         std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
         let same_hub = p.hub() == Some(address.as_str());
         hub_secret::pasted(p, home, t, same_hub)?;
+        // A new line is the newest word on where the hub is.
+        if !same_hub {
+            AddressBook::forget(&home.join(SEEN));
+        }
     } else if hub_secret::newest(home).is_none() {
         return Err("that address has no secret in it. Use the whole line the hub printed".into());
     }
@@ -582,6 +627,15 @@ pub fn ask(addr: &str, home: &Path, device_secret: &[u8; 32]) -> Result<(), Stri
         .map_err(|e| e.to_string())
 }
 
+/// The secure road, with what this device knows about where the hub is, and
+/// the means to find it again (ADR-0052).
+pub(crate) fn secure_client(url: HubUrl, link: Link, home: &Path, retry: Retry) -> HttpStore {
+    let book = AddressBook::new(home.join(SEEN), link.hub_public);
+    HttpStore::secure_with_retry(url, link, retry)
+        .with_book(book)
+        .with_search(Search::default())
+}
+
 fn client(
     addr: &str,
     home: &Path,
@@ -592,7 +646,7 @@ fn client(
     let c = match url.hub_public {
         Some(hub_public) => {
             let link = hub_secret::link_for(home, *device_secret, hub_public)?;
-            HttpStore::secure_with_retry(url, link, retry)
+            secure_client(url, link, home, retry)
         }
         None => {
             let token = hub_secret::newest(home)
@@ -703,7 +757,8 @@ fn send_roster(p: &Profile, home: &Path, secret: &[u8; 32], restoring: bool) -> 
     if read_secret(&mark).as_deref() == Some(tag.as_str()) {
         return None;
     }
-    let client = HttpStore::secure(url, hub_secret::link_for(home, *secret, hub_public).ok()?);
+    let link = hub_secret::link_for(home, *secret, hub_public).ok()?;
+    let client = secure_client(url, link, home, Retry::default());
     crate::usage::track(client.stats());
     match client.send_roster(r.version, &devices) {
         Ok(true) => {
@@ -888,6 +943,32 @@ mod tests {
         assert_eq!(rx.recv_timeout(wait).unwrap(), Step::BeforeListening);
         assert_eq!(rx.recv_timeout(wait).unwrap(), Step::Round);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extra_addresses_take_the_hubs_port_unless_given_one() {
+        let got = extra_addresses(
+            &[
+                "hub.example".into(),
+                "192.168.2.1:9".into(),
+                "fd00::1".into(),
+                "[fd00::2]".into(),
+                "[fd00::3]:9".into(),
+            ],
+            8787,
+        )
+        .unwrap();
+        let want = [
+            ("hub.example", 8787),
+            ("192.168.2.1", 9),
+            ("fd00::1", 8787),
+            ("fd00::2", 8787),
+            ("fd00::3", 9),
+        ];
+        assert_eq!(got, want.map(|(h, p)| (h.to_string(), p)));
+        for bad in ["", "a b", "a,b", "key@host", "host:0", "http://host"] {
+            assert!(extra_addresses(&[bad.into()], 8787).is_err(), "{bad}");
+        }
     }
 
     /// A folder road has no counter, so there is nothing to say about data.
