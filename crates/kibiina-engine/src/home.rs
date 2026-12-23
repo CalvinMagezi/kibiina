@@ -7,6 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use kibiina_sync::{place, private};
+
 use crate::json::Json;
 use crate::schedule::Choices;
 
@@ -22,7 +24,7 @@ pub struct HomeLock {
 
 /// Take the home, or fail because another engine holds it.
 pub fn lock(home: &Path) -> io::Result<HomeLock> {
-    make_private_dir(home)?;
+    private::make_dir(home)?;
     let mut o = OpenOptions::new();
     o.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -42,20 +44,6 @@ pub fn lock(home: &Path) -> io::Result<HomeLock> {
     Ok(HomeLock { _file: file })
 }
 
-fn make_private_dir(dir: &Path) -> io::Result<()> {
-    if dir.exists() {
-        return Ok(());
-    }
-    let mut b = fs::DirBuilder::new();
-    b.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        b.mode(0o700);
-    }
-    b.create(dir)
-}
-
 /// What the engine remembers between runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
@@ -68,6 +56,17 @@ pub struct State {
     pub folders: Vec<String>,
     /// New words were shown and nobody has said they wrote them down.
     pub words_unchecked: bool,
+    /// This device keeps for the circle, and starts again when the engine does.
+    pub keeper: Option<KeeperChoice>,
+}
+
+/// What the person chose when they turned the keeper on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeeperChoice {
+    /// Others on the same network can reach it.
+    pub lan: bool,
+    /// The most it stores. 0 is the hub's own default.
+    pub limit_bytes: u64,
 }
 
 pub fn today() -> u64 {
@@ -115,13 +114,24 @@ impl State {
             total_bytes: num("total_bytes"),
             folders,
             words_unchecked: flag("words_unchecked"),
+            keeper: flag("keeper").then(|| KeeperChoice {
+                lan: flag("keeper_lan"),
+                limit_bytes: num("keeper_limit_bytes"),
+            }),
         }
     }
 
     /// Write it beside and rename, so a reader never sees half of it.
     pub fn write(&self, home: &Path) -> io::Result<()> {
         let int = |n: u64| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
+        let keeper = self.keeper.unwrap_or(KeeperChoice {
+            lan: false,
+            limit_bytes: 0,
+        });
         let v = Json::obj([
+            ("keeper", Json::Bool(self.keeper.is_some())),
+            ("keeper_lan", Json::Bool(keeper.lan)),
+            ("keeper_limit_bytes", int(keeper.limit_bytes)),
             ("wifi_only", Json::Bool(self.choices.wifi_only)),
             ("daily_limit_bytes", int(self.choices.daily_limit_bytes)),
             ("paused", Json::Bool(self.choices.paused)),
@@ -136,7 +146,7 @@ impl State {
         ]);
         let tmp: PathBuf = home.join(format!("{STATE}.tmp-{}", std::process::id()));
         write_owner_only(&tmp, v.to_string().as_bytes())?;
-        fs::rename(&tmp, home.join(STATE))
+        place::replace(&tmp, &home.join(STATE))
     }
 
     /// Bytes used with a keeper today.
@@ -158,21 +168,17 @@ impl State {
 /// Make a file only its owner can read, replacing one that is there.
 pub(crate) fn write_owner_only(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
-    let mut o = OpenOptions::new();
-    o.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    let mut f = o.open(path)?;
+    let mut f = private::create(path)?;
     f.write_all(bytes)?;
-    #[cfg(unix)]
-    {
-        // A file that was there keeps its old mode: tighten it.
-        use std::os::unix::fs::PermissionsExt;
-        f.set_permissions(fs::Permissions::from_mode(0o600))?;
-    }
+    f.sync_all()
+}
+
+/// Like [`write_owner_only`], for a file in a place the person chose, such as
+/// a stick. A drive that cannot keep other people out does not stop the write.
+pub(crate) fn write_carried(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut f = private::create_carried(path)?;
+    f.write_all(bytes)?;
     f.sync_all()
 }
 
@@ -197,6 +203,7 @@ pub const OWN_FILES: &[&str] = &[
     "hub-link.line",
     "hub-roster.sent",
     "hub-secret.sent",
+    "hub.seen",
     STATE,
 ];
 pub const OWN_FOLDERS: &[&str] = &["chunks", "apps", "hub-store", "kept-base", "kept-told"];

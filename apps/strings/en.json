@@ -539,6 +539,7 @@
   "error.code.refused": "They did not approve. Nothing was added.",
   "error.keeper.unreachable": "Could not reach the keeper. Your records are still here.",
   "error.keeper.refused": "The keeper does not know this phone. Ask someone who looks after the circle to open their app once.",
+  "error.keeper.blocked": "The computer is blocking the keeper. Allow it in the firewall.",
   "error.keeper.full": "The keeper is full. Your records stay on this phone and will go when there is room.",
   "error.restore.turn_taken": "Another phone is getting these records back right now.",
   "error.restore.stopped": "It stopped before the end. Nothing is lost. Try again.",

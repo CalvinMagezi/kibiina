@@ -6,9 +6,9 @@
 //! on every open, since the log is the truth (ADR-0008).
 
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(feature = "native")]
+#[cfg(all(unix, feature = "native"))]
 use std::fs;
-#[cfg(all(feature = "native", unix))]
+#[cfg(feature = "native")]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -26,6 +26,8 @@ use kibiina_crypto::{Ed25519Signer, OsEntropy, Suite};
 use kibiina_store::Persist;
 #[cfg(feature = "native")]
 use kibiina_store::SqliteStore;
+#[cfg(feature = "native")]
+use kibiina_sync::private;
 use kibiina_sync::{BlindStore, DirBlindStore, Keys, MemBlindStore, SyncReport};
 
 use crate::bundle::{Files, decode_bundle, encode_bundle};
@@ -106,58 +108,33 @@ pub(crate) fn random32() -> [u8; 32] {
 /// recovery card and anything else that holds the words (G-133).
 #[cfg(feature = "native")]
 pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(io)?;
-        // A file that was already there keeps its old mode: tighten it.
-        f.set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(io)?;
-        f.write_all(bytes).map_err(io)?;
-        f.sync_all().map_err(io)
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(path, bytes).map_err(io)
-    }
+    // A card is often written to a stick. On Windows such a drive may have no
+    // list of who may read, and the card must still be written there.
+    #[cfg(windows)]
+    let f = private::create_carried(path);
+    #[cfg(not(windows))]
+    let f = private::create(path);
+    let mut f = f.map_err(io)?;
+    f.write_all(bytes).map_err(io)?;
+    f.sync_all().map_err(io)
 }
 
-/// Keep the profile folder and its database away from other people on a shared
-/// machine. The database holds the circle's keys (G-133).
+/// Keep the database away from other people on a shared machine. It holds the
+/// circle's keys (G-133). The folder was closed when it was made.
 #[cfg(feature = "native")]
-fn make_private(dir: &Path, made: bool, db: &Path) -> Result<(), Error> {
+fn make_private(db: &Path) -> Result<(), Error> {
+    // Make the file before SQLite does, so it is never open to others, even briefly.
+    private::touch(db).map_err(io)?;
+    // The files SQLite keeps beside it. On Windows they take the folder's list.
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        if made {
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(io)?;
+    for suffix in ["-wal", "-shm"] {
+        use std::os::unix::fs::PermissionsExt;
+        let mut name = db.as_os_str().to_owned();
+        name.push(suffix);
+        let p = PathBuf::from(name);
+        if p.exists() {
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).map_err(io)?;
         }
-        // Make the file before SQLite does, so it is never open to others, even briefly.
-        fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(db)
-            .map_err(io)?;
-        for suffix in ["", "-wal", "-shm"] {
-            let mut name = db.as_os_str().to_owned();
-            name.push(suffix);
-            let p = PathBuf::from(name);
-            if p.exists() {
-                fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).map_err(io)?;
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (dir, made, db);
     }
     Ok(())
 }
@@ -235,14 +212,13 @@ impl Profile {
     /// plain one is sealed in place. Without it, a sealed key is refused.
     #[cfg(feature = "native")]
     pub fn open_with(dir: &Path, label: &str, wrap: Option<&[u8; 32]>) -> Result<Self, Error> {
-        let made = !dir.exists();
-        fs::create_dir_all(dir).map_err(io)?;
+        private::make_dir(dir).map_err(io)?;
         let db_path = dir.join("state.db");
-        make_private(dir, made, &db_path)?;
+        make_private(&db_path)?;
         let (seed, secret) = crate::keyseal::load_or_make(dir, wrap)?;
         let store = SqliteStore::open(&db_path)?;
         // SQLite may have made the -wal and -shm files just now.
-        make_private(dir, false, &db_path)?;
+        make_private(&db_path)?;
         Self::from_parts(seed, secret, Box::new(store), dir.to_path_buf(), label)
     }
 
@@ -1205,6 +1181,15 @@ impl Profile {
     /// what we hold). Anything that changes the place clears the notes this reads.
     fn use_delta_listing(&self, place: &str, cheap_heads: bool) -> Result<bool, Error> {
         if self.a_day_since(&format!("last_full_listing/{place}"))? {
+            return Ok(false);
+        }
+        // Until the start of the history has arrived no other author is known,
+        // so only a whole listing can find anything (G-509).
+        if self
+            .circle
+            .as_ref()
+            .is_some_and(|c| c.state().members.is_empty())
+        {
             return Ok(false);
         }
         let me = self.device_id();

@@ -15,6 +15,7 @@ pub mod contract;
 mod fail;
 pub mod fake;
 pub mod home;
+pub mod hub;
 pub mod json;
 mod pipe;
 pub mod reference;

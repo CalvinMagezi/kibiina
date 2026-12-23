@@ -143,6 +143,14 @@ impl Profile {
             })
     }
 
+    /// Whether this device is an admin of its circle.
+    pub fn is_admin(&self) -> bool {
+        let me = self.device_id();
+        self.circle()
+            .and_then(|c| c.state().members.get(&me))
+            .is_some_and(|m| !m.is_removed() && m.current_role() == Role::Admin)
+    }
+
     fn control(&mut self, c: Control) -> Result<(), Error> {
         let e = self.write_entry(EntryClass::Control, c.kind(), &c.encode())?;
         match self.need_circle()?.status(&e.id) {

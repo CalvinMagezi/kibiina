@@ -2,6 +2,7 @@
 
 pub(crate) mod circle;
 pub(crate) mod files;
+pub(crate) mod keeper;
 pub(crate) mod people;
 pub(crate) mod records;
 pub(crate) mod status;
@@ -133,6 +134,11 @@ pub(crate) fn run(w: &mut Worker, cx: &Cx, cmd: &str, p: &Json) -> Result<Json, 
         "words.test" => circle::words_test(w, cx, p),
         "words.new" => circle::words_new(w, cx),
         "restore.start" => circle::restore(w, cx, p),
+        "keeper.start" => keeper::start(w, cx, p),
+        "keeper.stop" => keeper::stop(w),
+        "keeper.status" => keeper::status(w),
+        "link.set" => keeper::link_set(w, cx, p),
+        "link.check" => keeper::link_check(w),
         "invite.check_code" => people::check_code(p),
         "invite.with_code" => people::with_code(w, p),
         "join.state" => Ok(Json::obj([("waiting", Json::Bool(false))])),

@@ -539,6 +539,7 @@
   "error.code.refused": "Tebakkirizza. Tewali kyongeddwako.",
   "error.keeper.unreachable": "Tetusobodde kutuuka ku mukuumi. Ebiwandiiko byo bikyaliwo.",
   "error.keeper.refused": "Omukuumi tamanyi ssimu eno. Saba alabirira ekibiina aggulewo app ye omulundi gumu.",
+  "error.keeper.blocked": "Kompyuta eziyiza omukuumi. Mukkirize mu firewall.",
   "error.keeper.full": "Omukuumi ajjudde. Ebiwandiiko byo bisigala ku ssimu eno era bijja kugenda ng'ebbanga lifunise.",
   "error.restore.turn_taken": "Essimu endala ekomyawo ebiwandiiko bino kati.",
   "error.restore.stopped": "Kiyimiridde nga tekinnaggwa. Tewali kibuze. Ddamu ogezeeko.",
