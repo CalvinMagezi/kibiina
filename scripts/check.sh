@@ -22,7 +22,10 @@ echo "== tests"
 cargo test --workspace
 
 echo "== hub soak scripts (a hub killed once, about a minute)"
-sh scripts/lab/hub-soak-test.sh target/debug/kibiina
+# Ask cargo where it builds: CARGO_TARGET_DIR or a config file can move it (G-485).
+target_dir="$(cargo metadata --format-version 1 --no-deps |
+  python3 -I -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
+sh scripts/lab/hub-soak-test.sh "$target_dir/debug/kibiina"
 
 echo "== doc tests"
 cargo test --workspace --doc
