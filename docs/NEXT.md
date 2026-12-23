@@ -51,7 +51,7 @@ the 14 day hub soak on a frozen build.
 - [ ] **Q2, word count.** Eight by default. The bookkeeping app asked for six (66 bits, G-002).
 - [ ] **Q13, the security review.** Who reads it before resident data goes in.
 - [ ] Q5, Q6, Q15 to Q17 and Q22 to Q26 keep their defaults until answered.
-- [ ] **From the red-team review** (`docs/RED-TEAM-2026-12.md`): G-134 is fixed (ADR-0030: two admins removing at once both hold, and a healing rotation closes the gap), G-136 (a far-future clock wins for good), G-137 (a check phrase when adding a device), G-139 (move the denylist secret into an environment only `main` can use).
+- [ ] **From the red-team review** (`docs/RED-TEAM-2026-12.md`): G-134 is fixed (ADR-0030: two admins removing at once both hold, and a healing rotation closes the gap), G-136 (a far-future clock won for good: fixed for kept files by ADR-0042), G-137 (a check phrase when adding a device), G-139 (move the denylist secret into an environment only `main` can use).
 
 ## 3. Work a cloud session can do now
 

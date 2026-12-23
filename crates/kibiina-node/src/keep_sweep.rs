@@ -14,9 +14,11 @@
 //! - It only removes pieces that a retired version of a kept file names. A piece
 //!   nothing in the log names (a photo of a record, say, or a piece that arrived
 //!   before its entry) is left alone.
-//! - It keeps the newest `keep_versions` of every path, counted twice: in
-//!   replay order, and by each device that wrote it, so a phone with a wrong
-//!   date cannot push another device's versions out (G-396, ADR-0049).
+//! - It never retires a tip, a version nothing has replaced (ADR-0042).
+//! - It keeps the newest `keep_versions` of every path, counted twice: back
+//!   from the version in use along what replaced what, and by each device that
+//!   wrote it, so a phone with a wrong date cannot push another device's
+//!   versions out (G-396, ADR-0049).
 //! - It keeps every version written in the last `keep_days`, by the writer's
 //!   date or by when its pieces reached this store. A date more than a day
 //!   ahead is not believed, and only the store's time counts.
@@ -42,6 +44,7 @@ use crate::blob::BlobRef;
 use crate::keep::Kept;
 use crate::keep_big;
 use crate::keep_history::VersionId;
+use crate::keep_links;
 use crate::listed::ListedStore;
 use crate::profile::{Profile, io, now_ms};
 
@@ -215,16 +218,20 @@ impl Profile {
         let newest = opts.keep_versions.max(1);
 
         let mine = self.device_id();
+        let current = keep_links::current(&log);
         let mut keep = BTreeSet::new();
         let mut retired: Vec<&Kept> = Vec::new();
         for (path, versions) in &by_path {
-            let first_kept = versions.len().saturating_sub(newest);
+            let along = current
+                .get(path)
+                .map(|k| keep_links::newest_along(&log, k, newest))
+                .unwrap_or_default();
             // Each device's own numbers only go up, whatever its clock says.
             let mut own: BTreeMap<_, BTreeSet<u64>> = BTreeMap::new();
             for (k, _) in versions {
                 own.entry(k.author).or_default().insert(k.seq);
             }
-            for (i, (k, ms)) in versions.iter().enumerate() {
+            for (k, ms) in versions {
                 let ahead = is_clock_suspect(
                     now,
                     Hlc {
@@ -234,7 +241,8 @@ impl Profile {
                 );
                 r.future_dated += usize::from(ahead);
                 let recent = !ahead && now.saturating_sub(*ms) < window;
-                if i >= first_kept || recent {
+                let v = (k.author, k.seq);
+                if along.contains(&v) || !log.replaced.contains(&v) || recent {
                     r.versions_kept += 1;
                     match self.sweep_needs(k, &store) {
                         Ok(n) if n.complete => {
@@ -349,8 +357,8 @@ impl Profile {
     }
 
     /// Pieces only retired versions need, as far as this device can name them.
-    /// The newest version of a path by each writer is never counted, whatever a
-    /// note says, since a sweep never retires one.
+    /// A tip and the newest version of a path by each writer are never counted,
+    /// whatever a note says, since a sweep never retires one.
     pub(crate) fn keep_retired_pieces(&self) -> Result<BTreeSet<String>, Error> {
         let mut gone = BTreeSet::new();
         if self.need_circle().is_err() {
@@ -373,6 +381,7 @@ impl Profile {
                 continue;
             };
             let retired = log.retired.contains_key(&(k.author, k.seq))
+                && log.replaced.contains(&(k.author, k.seq))
                 && newest.get(&(&k.path, k.author)) != Some(&k.seq);
             let into = if retired { &mut gone } else { &mut needed };
             into.extend(n.parts);
