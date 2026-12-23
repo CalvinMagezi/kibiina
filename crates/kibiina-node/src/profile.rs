@@ -1247,6 +1247,10 @@ impl Profile {
         }
         // A member that is owed a key finds it in the file too (ADR-0039).
         self.leave_keys(&mem, true)?;
+        // And someone with only the words finds the way in, as in a store: the
+        // carried file is the one restore road with no server (ADR-0065). It is
+        // sealed to the recovery member, so the words are needed to open it.
+        self.publish_pointer(&mem)?;
         let files: Files = mem
             .names()
             .into_iter()
