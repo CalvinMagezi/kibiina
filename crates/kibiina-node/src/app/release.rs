@@ -41,7 +41,7 @@ pub const MAX_FILES: usize = 1000;
 /// Most bytes in one release, all files together (G-236).
 pub const MAX_APP_BYTES: u64 = 64 << 20;
 const MAX_MANIFEST: usize = 256 << 10;
-const MAX_APP_NAME: usize = 48;
+pub(crate) const MAX_APP_NAME: usize = 48;
 
 pub(super) fn bad(why: &'static str) -> Error {
     Error::BadEncoding(why)

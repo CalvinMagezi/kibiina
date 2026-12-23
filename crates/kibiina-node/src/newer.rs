@@ -10,7 +10,7 @@ use kibiina_core::error::Error;
 use kibiina_core::membership::{Control, Status};
 use kibiina_core::role::{KIND_HEARTBEAT, Role};
 
-use crate::app::{KIND_KEY_CHANGE, KIND_RELEASE};
+use crate::app::{KIND_KEY_CHANGE, KIND_PIN, KIND_RELEASE};
 use crate::keep::{KIND_FILE, KIND_GONE};
 use crate::keep_big::KIND_BIG;
 use crate::keep_history::{KIND_OVER, KIND_RETIRED};
@@ -33,6 +33,7 @@ fn known(kind: &str) -> bool {
         KIND_RETIRED,
         KIND_RELEASE,
         KIND_KEY_CHANGE,
+        KIND_PIN,
         KIND_HEARTBEAT,
         KIND_HUB_SECRET,
     ]

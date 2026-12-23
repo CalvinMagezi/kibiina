@@ -89,6 +89,9 @@ fn the_samples_are_valid_where_they_should_be() {
                 let c = kibiina_node::app::KeyChange::decode(&s.bytes).expect("reads");
                 assert!(c.verify());
             }
+            "app_pin" => {
+                kibiina_node::fuzzing::app_pin_decode(&s.bytes).expect("entry reads");
+            }
             "app_entry" => {
                 kibiina_node::fuzzing::app_entry_decode(&s.bytes).expect("entry reads");
             }

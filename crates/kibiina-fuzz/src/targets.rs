@@ -62,6 +62,7 @@ pub const TARGETS: &[Target] = &[
     ("app_file", crate::appread::carried),
     ("app_key_change", crate::appread::key_change),
     ("app_entry", crate::appread::entry),
+    ("app_pin", crate::appread::pin),
     ("keep_path", keep_path),
     ("store_name", store_name),
     ("base32", base32),

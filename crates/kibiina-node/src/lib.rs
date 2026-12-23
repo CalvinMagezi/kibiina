@@ -54,6 +54,15 @@ pub mod fuzzing {
         crate::app::entry_encode(release, blobs)
     }
 
+    /// An `app.pin` entry's payload: the app and who publishes it.
+    pub fn app_pin_decode(payload: &[u8]) -> Result<(String, [u8; 32]), Error> {
+        crate::app::decode_pin(payload)
+    }
+
+    pub fn app_pin_encode(app: &str, pin: &[u8; 32]) -> Vec<u8> {
+        crate::app::encode_pin(app, pin)
+    }
+
     pub type Heads = Vec<(DeviceId, u64, EntryId)>;
 
     pub fn get_heads(d: &mut Dec) -> Result<Heads, Error> {

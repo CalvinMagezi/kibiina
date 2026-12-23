@@ -777,3 +777,36 @@ fn what_a_signed_release_costs_in_bytes() {
         t.elapsed() / 20
     );
 }
+
+#[test]
+fn an_admins_word_on_the_publisher_reaches_a_device_that_joins() {
+    let t = Tmp::new("shared-pin");
+    let (mut a, mut b, folder) = pair(&t);
+    let store = DirBlindStore::new(folder.clone());
+    let k = key(30);
+    a.app_put(&release(&k, 1, 0, None)).unwrap();
+    deliver(&mut a, &mut b, &folder);
+    let inst = Installer::open(&b.apps_dir(), "dairy").unwrap();
+
+    // Nobody has said who publishes it, and the joiner was given no fingerprint.
+    assert_eq!(
+        b.app_update(&inst, Some(&store), None).unwrap_err(),
+        Refusal::NoPin
+    );
+    // A writer's word does not count.
+    let theirs = Installer::open(&b.apps_dir(), "other").unwrap();
+    assert!(b.app_share_pin(&theirs).is_err());
+
+    // The admin installs with a fingerprint they checked, and shares it.
+    let mine = Installer::open(&a.apps_dir(), "dairy").unwrap();
+    assert!(a.app_share_pin(&mine).is_err(), "nothing installed yet");
+    a.app_update(&mine, Some(&store), Some(pin_of(&k))).unwrap();
+    assert_eq!(a.app_share_pin(&mine).unwrap(), pin_of(&k));
+    deliver(&mut a, &mut b, &folder);
+
+    let r = b.app_update(&inst, Some(&store), None).unwrap();
+    assert_eq!(r.outcome, Outcome::Updated { from: None, to: 1 });
+    assert!(r.pin_from_circle);
+    assert!(!r.circle_names_another);
+    assert_eq!(inst.pin(), Some(pin_of(&k)));
+}

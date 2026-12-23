@@ -678,4 +678,9 @@ fn app_samples(out: &mut Vec<Sample>) {
         "two-files",
         kibiina_node::fuzzing::app_entry_encode(&carried.release, &[empty, blob]),
     ));
+    out.push(s(
+        "app_pin",
+        "one-app",
+        kibiina_node::fuzzing::app_pin_encode("dairy", &[7; 32]),
+    ));
 }

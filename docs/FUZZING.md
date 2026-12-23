@@ -30,7 +30,7 @@ leave its folder, or two replicas of the same entries that disagree.
 | `blob`, `blob_round_trip` | a picture reference with hostile claims, and seal then open |
 | `keep_record`, `keep_path` | the record a kept file leaves in the log, and the paths a folder may be written to |
 | `keep_big` | the record of a file bigger than one blob, and the manifest of its parts (ADR-0036) |
-| `app_manifest`, `app_release`, `app_file`, `app_key_change`, `app_entry` | app delivery (ADR-0033, ADR-0044): the signed list, its two signatures, the carried `.kibapp` file, a publisher's key change and the entry that carries a release in a circle |
+| `app_manifest`, `app_release`, `app_file`, `app_key_change`, `app_entry`, `app_pin` | app delivery (ADR-0033, ADR-0044): the signed list, its two signatures, the carried `.kibapp` file, a publisher's key change the entry that carries a release in a circle and an admin's word on who publishes an app |
 | `store_name` | names a blind store accepts |
 | `base32`, `words` | the code alphabet and the eight recovery words |
 | `hub_url`, `hub_head` | a pasted hub address, and the head and body a hub reads first from a stranger (PR 20) |

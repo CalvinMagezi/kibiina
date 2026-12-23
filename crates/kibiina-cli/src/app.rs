@@ -40,7 +40,7 @@ fn verb(a: &Args) -> &str {
 
 /// The verbs that run with no circle on this device.
 pub fn needs_no_circle(a: &Args) -> bool {
-    !matches!(verb(a), "put" | "update")
+    !matches!(verb(a), "put" | "update" | "share-publisher")
 }
 
 fn read_key(path: &Path) -> Result<ReleaseKey, String> {
@@ -578,6 +578,7 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
             );
             println!("kibiina app install <file> [--pin FP]    (from a file, any road)");
             println!("kibiina app update --app NAME [--pin FP] (from the circle)");
+            println!("kibiina app share-publisher --app NAME   (admin: so joiners need no --pin)");
             println!("kibiina app status | rollback | clean | serve --app NAME [--port N]");
             Ok(())
         }
@@ -606,6 +607,21 @@ pub fn run_circle(p: &mut Profile, home: &Path, a: &Args) -> Result<(), String> 
             }
             println!(
                 "Run `kibiina sync` to send it. Phones check the publisher before they take it."
+            );
+            Ok(())
+        }
+        "share-publisher" => {
+            let inst = installer(home, a)?;
+            let pin = p.app_share_pin(&inst).map_err(e)?;
+            println!(
+                "The circle now knows that {} is published by {}.",
+                inst.app(),
+                show_fingerprint(&pin)
+            );
+            println!(
+                "Run `kibiina sync`. Devices that have not installed {} can then run `kibiina app update --app {}` with no --pin.",
+                inst.app(),
+                inst.app()
             );
             Ok(())
         }
@@ -645,6 +661,20 @@ pub fn run_circle(p: &mut Profile, home: &Path, a: &Args) -> Result<(), String> 
                     break result.map_err(|x| x.to_string())?;
                 }
             };
+            if r.pin_from_circle {
+                if let Some(pin) = inst.pin() {
+                    println!(
+                        "Publisher {}, as given by the person looking after this circle.",
+                        show_fingerprint(&pin)
+                    );
+                }
+            }
+            if r.circle_names_another {
+                println!(
+                    "Warning: the person looking after this circle names another publisher for {}. Ask them before you trust this app.",
+                    inst.app()
+                );
+            }
             match r.outcome {
                 Outcome::UpToDate => println!("Up to date."),
                 Outcome::Updated { from, to } => println!(

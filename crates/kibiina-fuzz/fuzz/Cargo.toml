@@ -292,3 +292,10 @@ path = "fuzz_targets/app_entry.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "app_pin"
+path = "fuzz_targets/app_pin.rs"
+test = false
+doc = false
+bench = false

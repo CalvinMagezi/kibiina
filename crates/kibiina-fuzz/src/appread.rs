@@ -58,3 +58,14 @@ pub fn entry(data: &[u8]) {
         );
     }
 }
+
+/// An admin's word on who publishes an app.
+pub fn pin(data: &[u8]) {
+    if let Ok((app, fingerprint)) = private::app_pin_decode(data) {
+        assert_eq!(
+            private::app_pin_encode(&app, &fingerprint),
+            data,
+            "a publisher entry has one byte string"
+        );
+    }
+}
