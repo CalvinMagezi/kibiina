@@ -130,13 +130,16 @@ impl Profile {
     /// Write a control entry and fail if the circle judges it not allowed.
     /// Whether a record of this kind, written now, would count. False for a
     /// reader, a removed device, a kind this device was not let write, and a
-    /// home with no circle (G-504).
+    /// home with no circle (G-504). A device that joined and has not synced yet
+    /// does not know what it was let do, so it may write: offline must work.
     pub fn may_write(&self, kind: &str) -> bool {
         let me = self.device_id();
         self.circle()
-            .and_then(|c| c.state().members.get(&me))
-            .is_some_and(|m| {
-                !m.is_removed() && m.current_role().can_write_kind(m.current_kinds(), kind)
+            .is_some_and(|c| match c.state().members.get(&me) {
+                Some(m) => {
+                    !m.is_removed() && m.current_role().can_write_kind(m.current_kinds(), kind)
+                }
+                None => true,
             })
     }
 
