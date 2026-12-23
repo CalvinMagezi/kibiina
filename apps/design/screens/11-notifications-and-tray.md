@@ -29,7 +29,8 @@ nothing extra is shown.
 
 Menu: a status line (the Home sentence), `screen.tray.{send_now,open,pause,resume,quit}`,
 and, when a newer build waits, `screen.tray.update` with its size; while it
-installs, `screen.updates.installing`.
+installs, `screen.updates.installing`, and if it could not be put in
+place, `screen.updates.install_failed`, which tries again.
 
 | State | Icon |
 |-------|------|

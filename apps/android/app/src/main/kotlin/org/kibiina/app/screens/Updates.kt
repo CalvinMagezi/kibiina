@@ -14,11 +14,14 @@ import org.kibiina.app.logic.UpdateState
 import org.kibiina.app.logic.Words
 import org.kibiina.app.logic.updateState
 import org.kibiina.app.system.Install
+import org.kibiina.app.system.ourBuild
 import org.kibiina.app.ui.Page
 import org.kibiina.app.ui.Screen
 import org.kibiina.app.ui.Sign
 import java.io.File
 import kotlin.concurrent.thread
+
+private const val INSTALLING = "installing_build"
 
 /**
  * Newer versions from the circle or a carried file, and giving the app to another phone
@@ -45,6 +48,12 @@ class UpdatesScreen(private var file: File? = null) : Screen() {
         file?.let {
             file = null
             open(it)
+        }
+        // Android closed the app to install it: say it worked, once.
+        val expected = nav.app.prefs.getLong(INSTALLING, 0)
+        if (expected > 0 && expected == ourBuild(nav.app)) {
+            note = words["screen.updates.installed"]
+            nav.app.prefs.edit().remove(INSTALLING).apply()
         }
     }
 
@@ -151,6 +160,7 @@ class UpdatesScreen(private var file: File? = null) : Screen() {
         val (apk, version) = waiting ?: return
         waiting = null
         start()
+        nav.app.prefs.edit().putLong(INSTALLING, version).apply()
         Install.start(nav.app, apk, version) { outcome ->
             nav.app.installSaid(version, outcome)
         }

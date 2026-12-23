@@ -151,6 +151,8 @@ pub struct Supervisor {
     build: Option<(&'static str, u64)>,
     newer: Option<Newer>,
     installing: bool,
+    /// The last try did not put the new build in place, and it may work later.
+    stuck: bool,
     /// A version that was tried and undone, not yet told to the engine.
     report: Option<u64>,
     proved: bool,
@@ -179,6 +181,7 @@ impl Supervisor {
             build: None,
             newer: None,
             installing: false,
+            stuck: false,
             report: None,
             proved: false,
             status: Status::default(),
@@ -283,6 +286,7 @@ impl Supervisor {
             Event::Menu(Menu::Update) => self.update_wanted(&mut out, now_ms),
             Event::InstallFailed { version, bad } => {
                 self.installing = false;
+                self.stuck = !bad;
                 if bad {
                     let params = Json::obj([("version", number(version))]);
                     self.ask(&mut out, "update.failed", params, Asked::Other);
@@ -312,6 +316,7 @@ impl Supervisor {
             return;
         }
         self.installing = true;
+        self.stuck = false;
         if newer.here {
             self.ask(out, "update.prepare", Json::Obj(Vec::new()), Asked::Prepare);
         } else {
@@ -676,6 +681,9 @@ impl Supervisor {
             update: self.newer.map(|n| {
                 if self.installing {
                     (say("screen.updates.installing"), false)
+                } else if self.stuck {
+                    // Choosing it tries again.
+                    (say("screen.updates.install_failed"), true)
                 } else {
                     let size = megabytes(n.bytes);
                     let line = words::say(lang, "screen.tray.update", &[("size", size.as_str())]);
