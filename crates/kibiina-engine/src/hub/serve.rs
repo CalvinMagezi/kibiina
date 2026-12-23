@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use kibiina_core::crypto::Entropy;
 use kibiina_net::{
-    Discover, Hub, HubConfig, HubHandle, HubUrl, Roster, Secrets, SecureConfig, Shares,
+    Discover, Hub, HubConfig, HubHandle, HubKem, HubUrl, Roster, Secrets, SecureConfig, Shares,
 };
 
 use super::{DEFAULT_LISTEN, LAN_LISTEN, read_secret, write_secret};
@@ -45,6 +45,9 @@ pub struct HubOpts {
     pub addresses: Vec<String>,
     /// Do not answer devices that look for this hub on the network.
     pub hidden: bool,
+    /// This hub is on the open internet (ADR-0056). The first of `addresses`
+    /// is where devices reach it.
+    pub public: bool,
 }
 
 /// The fewest hex digits `--expect` takes.
@@ -148,12 +151,15 @@ fn hub_channel(home: &Path) -> Result<([u8; 32], [u8; 32]), String> {
     Ok((secret, psk))
 }
 
-/// The hub's key that a new link secret is sealed to (ADR-0043). Made once.
-fn hub_box(home: &Path) -> Result<[u8; 32], String> {
-    let path = home.join("hub.box");
+/// A 32 byte key of the hub's own, made once: `hub.box`, which a new link
+/// secret is sealed to (ADR-0043), and `hub.kem`, the post-quantum key of the
+/// hello (ADR-0056).
+fn own_key(home: &Path, name: &str) -> Result<[u8; 32], String> {
+    let path = home.join(name);
     if let Some(t) = read_secret(&path) {
-        return kibiina_core::hex::decode_array::<32>(&t).map_err(|_| "hub.box is damaged".into());
+        return kibiina_core::hex::decode_array::<32>(&t).map_err(|_| format!("{name} is damaged"));
     }
+    std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
     let mut key = [0u8; 32];
     kibiina_crypto::OsEntropy.fill(&mut key);
     write_secret(&path, &kibiina_core::hex::encode(&key))?;
@@ -201,8 +207,92 @@ fn extra_addresses(given: &[String], port: u16) -> Result<Vec<(String, u16)>, St
         .collect()
 }
 
-fn cfg_plain(o: &HubOpts, bound: &SocketAddr) -> bool {
-    o.plain || bound.ip().is_loopback()
+/// The `--address` values are well formed and not too many.
+fn check_addresses(o: &HubOpts) -> Result<(), String> {
+    extra_addresses(&o.addresses, kibiina_net::url::DEFAULT_PORT)?;
+    // A public hub's line holds only what was given. Another hub's line starts
+    // with the address found here.
+    let most = if o.public {
+        kibiina_net::url::MAX_ADDRESSES
+    } else {
+        kibiina_net::url::MAX_ADDRESSES - 1
+    };
+    if o.addresses.len() > most {
+        return Err(format!("--address may be given {most} times at most"));
+    }
+    if o.public && o.addresses.is_empty() {
+        return Err("--public needs --address with the name or address your devices reach this machine at, for example --address hub.example".into());
+    }
+    Ok(())
+}
+
+/// The link line, without its secret.
+fn shown_url(
+    o: &HubOpts,
+    bound: SocketAddr,
+    hub_secret: &[u8; 32],
+    kem: [u8; 16],
+) -> Result<HubUrl, String> {
+    let mut given = extra_addresses(&o.addresses, bound.port())?;
+    // A public machine often cannot see its own public address, so it is
+    // never guessed.
+    let (host, port) = if o.public && !given.is_empty() {
+        given.remove(0)
+    } else {
+        let shown = if bound.ip().is_loopback() {
+            bound
+        } else {
+            match kibiina_net::lan::best_address() {
+                Some(ip) => SocketAddr::new(ip, bound.port()),
+                None => bound,
+            }
+        };
+        (shown.ip().to_string(), shown.port())
+    };
+    Ok(HubUrl {
+        host,
+        port,
+        token: None,
+        hub_public: Some(kibiina_crypto::channel::public_of(hub_secret)),
+        kem: Some(kem),
+        others: given,
+    })
+}
+
+/// The link line of a hub that has been started before, with its newest
+/// secret, without starting anything or writing anything. For a hub that runs
+/// as a service, so the line never has to go to its log.
+pub fn line(home: &Path, o: &HubOpts) -> Result<String, String> {
+    check_addresses(o)?;
+    let missing = || "no hub has been started in this folder yet".to_string();
+    if read_secret(&home.join("hub.channel")).is_none() {
+        return Err(missing());
+    }
+    let kem = read_secret(&home.join("hub.kem")).ok_or_else(missing)?;
+    let (hub_secret, psk) = hub_channel(home)?;
+    let kem = kibiina_core::hex::decode_array::<32>(&kem).map_err(|_| "hub.kem is damaged")?;
+    let secrets = Secrets::open(
+        home.join("hub.secrets"),
+        kibiina_crypto::channel::public_of(&hub_secret),
+        psk,
+    )
+    .map_err(|e| e.to_string())?;
+    let listen = o.listen.as_deref().unwrap_or(if o.lan || o.public {
+        LAN_LISTEN
+    } else {
+        DEFAULT_LISTEN
+    });
+    let bound: SocketAddr = listen
+        .parse()
+        .map_err(|_| format!("--listen needs an address like 127.0.0.1:8787, not {listen:?}"))?;
+    if bound.port() == 0 {
+        // Nothing is bound here, so the port cannot be found out.
+        return Err(
+            "--show-line needs the port the hub listens on, so --listen cannot end in :0".into(),
+        );
+    }
+    let url = shown_url(o, bound, &hub_secret, HubKem::new(kem).fingerprint())?;
+    Ok(url.with_token(&kibiina_core::hex::encode(&secrets.newest())))
 }
 
 /// Where a hub keeps its files.
@@ -281,12 +371,17 @@ pub fn start(
         .transpose()?;
     let shares = shares(home, o)?;
     // Checked before anything starts.
-    extra_addresses(&o.addresses, kibiina_net::url::DEFAULT_PORT)?;
-    if o.addresses.len() >= kibiina_net::url::MAX_ADDRESSES {
-        return Err(format!(
-            "--address may be given {} times at most",
-            kibiina_net::url::MAX_ADDRESSES - 1
-        ));
+    check_addresses(o)?;
+    if o.public {
+        if o.plain || o.allow_bearer {
+            return Err(
+                "--public serves only the encrypted road. Leave out --plain and --allow-bearer"
+                    .into(),
+            );
+        }
+        if roster.is_empty() && !member && o.owner.is_none() && expect.is_none() {
+            return Err("a public hub must know whose it is before it starts. Give --expect with the number `kibiina status` shows on your own device (or --owner, or --every)".into());
+        }
     }
     if expect.is_some() && (member || o.owner.is_some()) {
         return Err(
@@ -301,11 +396,13 @@ pub fn start(
         )?;
         roster.claim(key).map_err(|e| e.to_string())?;
     }
+    let kem_secret = own_key(home, "hub.kem")?;
     let dir = store_dir(home, o);
-    let listen = o
-        .listen
-        .as_deref()
-        .unwrap_or(if o.lan { LAN_LISTEN } else { DEFAULT_LISTEN });
+    let listen = o.listen.as_deref().unwrap_or(if o.lan || o.public {
+        LAN_LISTEN
+    } else {
+        DEFAULT_LISTEN
+    });
     let addr: SocketAddr = listen
         .parse()
         .map_err(|_| format!("--listen needs an address like 127.0.0.1:8787, not {listen:?}"))?;
@@ -321,20 +418,24 @@ pub fn start(
     cfg.secure = Some(SecureConfig {
         hub_secret,
         secrets: secrets.clone(),
-        box_secret: hub_box(home)?,
+        box_secret: own_key(home, "hub.box")?,
         roster: roster.clone(),
         claim_open: !member && o.owner.is_none(),
         expect: expect.clone(),
+        kem_secret: Some(kem_secret),
+        // On the home network a device linked by an older line still gets in.
+        require_pq: o.public,
     });
+    cfg.public = o.public;
     // The old road sends nothing a watcher can use against a device, but it
     // does show names, sizes and times. Off the network it is only for the
     // browser testbed on this machine.
-    cfg.allow_plain = o.plain || addr.ip().is_loopback();
-    if o.hidden {
+    cfg.allow_plain = !o.public && (o.plain || addr.ip().is_loopback());
+    if o.hidden || o.public {
         cfg.discover = Discover::Off;
     }
     let cfg_limit = cfg.max_bytes;
-    let plain = cfg_plain(o, &addr);
+    let plain = !o.public && (o.plain || addr.ip().is_loopback());
     let hub = Hub::bind(addr, cfg).map_err(|e| match e.kind() {
         std::io::ErrorKind::AddrInUse => format!(
             "{listen} is already in use. Is a hub already running? Choose another with --listen"
@@ -353,21 +454,7 @@ pub fn start(
     let limit_bytes = cfg_limit;
     let plain_token = plain.then(|| token.clone());
     let handle = hub.spawn();
-    let shown = if bound.ip().is_loopback() {
-        bound
-    } else {
-        match kibiina_net::lan::best_address() {
-            Some(ip) => SocketAddr::new(ip, bound.port()),
-            None => bound,
-        }
-    };
-    let url = HubUrl {
-        host: shown.ip().to_string(),
-        port: shown.port(),
-        token: None,
-        hub_public: Some(kibiina_crypto::channel::public_of(&hub_secret)),
-        others: extra_addresses(&o.addresses, bound.port())?,
-    };
+    let url = shown_url(o, bound, &hub_secret, HubKem::new(kem_secret).fingerprint())?;
     let secret = secrets.newest();
     Ok(Started {
         handle,

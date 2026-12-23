@@ -54,6 +54,7 @@ says it supersedes the old one.
 | 0052 | A hub that changed its address is found again, with no typing | proposed, amends 0021 and 0023 |
 | 0054 | The Android shell: supervised engine, sealed device secret, staying alive | proposed |
 | 0055 | The desktop shell: tray and window processes, engine inside, the system key store | proposed |
+| 0056 | A hub on the open internet: a post-quantum hello, a waiting room, and one command to run it | proposed, builds 0043's later step |
 | 0059 | Private files on Windows: a list of their own, set with the tools Windows ships | accepted |
 | 0060 | The publisher key file is locked with a passphrase | accepted |
 | 0061 | A guard worker in the browser that only runs whole, signed releases | proposed, amends 0015 and 0034 |

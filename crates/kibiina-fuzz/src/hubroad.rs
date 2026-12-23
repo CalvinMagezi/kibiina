@@ -20,6 +20,8 @@ use crate::take::{Take, damage};
 
 const HUB_SECRET: [u8; 32] = [41; 32];
 const PSK: [u8; 32] = [42; 32];
+/// The hub's post-quantum key.
+const KEM_SECRET: [u8; 32] = [29; 32];
 const BOX_SECRET: [u8; 32] = [45; 32];
 const DEVICE: [u8; 32] = [22; 32];
 const TOKEN: &str = "fuzz-token-0123456789-abcdef";
@@ -323,6 +325,8 @@ fn start_rig() -> Rig {
         roster: roster.clone(),
         claim_open: false,
         expect: None,
+        kem_secret: Some(KEM_SECRET),
+        require_pq: false,
     });
     let hub = Hub::bind("127.0.0.1:0".parse().unwrap(), cfg)
         .expect("the hub binds")

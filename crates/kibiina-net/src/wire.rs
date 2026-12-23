@@ -3,7 +3,9 @@
 //! the client run the same HTTP either way.
 //!
 //! On the secure road the first bytes are `KBN1`, a two byte length and the
-//! handshake message. After the handshake every frame is a two byte length and
+//! handshake message. To a hub whose line names a post-quantum key (ADR-0056)
+//! the first connection opens with `KBN2`, the X-Wing ciphertext in front of the
+//! same message, after asking for that key with `KBNK`. After the handshake every frame is a two byte length and
 //! a sealed body of up to 65,535 bytes. A head and its body are written with one
 //! `flush`, so a small request is one frame and one packet.
 
@@ -16,6 +18,7 @@ use std::time::{Duration, Instant};
 use kibiina_crypto::channel::{self, MAX_PLAIN, Receiver, Sender, Session};
 
 use crate::client::Stats;
+use crate::pq::{self, HubKem};
 
 /// How long, and how much, a closing hub reads of what a caller is still sending.
 const LINGER: Duration = Duration::from_secs(1);
@@ -23,6 +26,10 @@ const LINGER_BYTES: usize = 1 << 20;
 
 /// Sent first on the secure road. A plain HTTP request never starts with it.
 pub const MAGIC: &[u8; 4] = b"KBN1";
+/// A hello with a fresh X-Wing agreement in front of it (ADR-0056).
+pub const MAGIC_KEM: &[u8; 4] = b"KBN2";
+/// A question for the hub's X-Wing key: 16 random bytes and 16 of proof.
+pub const MAGIC_ASK: &[u8; 4] = b"KBNK";
 /// Handshake messages are small. Anything longer is not ours.
 const MAX_HANDSHAKE: usize = 256;
 /// Plain bytes held before a frame is cut without waiting for `flush`.
@@ -289,11 +296,11 @@ pub struct Link {
     pub older: Vec<[u8; 32]>,
 }
 
-fn read_len_prefixed(r: &mut impl Read) -> io::Result<Vec<u8>> {
+fn read_len_prefixed(r: &mut impl Read, most: usize) -> io::Result<Vec<u8>> {
     let mut l = [0u8; 2];
     r.read_exact(&mut l)?;
     let n = usize::from(u16::from_be_bytes(l));
-    if n == 0 || n > MAX_HANDSHAKE {
+    if n == 0 || n > most {
         return Err(bad("a handshake message of an odd size"));
     }
     let mut m = vec![0u8; n];
@@ -302,30 +309,94 @@ fn read_len_prefixed(r: &mut impl Read) -> io::Result<Vec<u8>> {
 }
 
 /// Open the secure road from the device side: one message out, one back.
-pub fn connect(mut tap: Tap, link: &Link, psk: &[u8; 32]) -> io::Result<Wire> {
+pub fn connect(tap: Tap, link: &Link, psk: &[u8; 32]) -> io::Result<Wire> {
+    connect_with(tap, link, psk, None)
+}
+
+/// [`connect`], with an X-Wing ciphertext in front of the message when `ct` is
+/// given. `psk` must then already be made from what it agrees (ADR-0056).
+pub(crate) fn connect_with(
+    mut tap: Tap,
+    link: &Link,
+    psk: &[u8; 32],
+    ct: Option<&[u8]>,
+) -> io::Result<Wire> {
     let (init, first) = channel::Initiator::start(&link.device_secret, &link.hub_public, psk)
         .map_err(|e| bad(&e.to_string()))?;
-    let mut hello = Vec::with_capacity(6 + first.len());
-    hello.extend_from_slice(MAGIC);
-    hello.extend_from_slice(&(first.len() as u16).to_be_bytes());
+    let (magic, ct) = match ct {
+        Some(ct) => (MAGIC_KEM, ct),
+        None => (MAGIC, &[][..]),
+    };
+    let mut hello = Vec::with_capacity(6 + ct.len() + first.len());
+    hello.extend_from_slice(magic);
+    hello.extend_from_slice(&((ct.len() + first.len()) as u16).to_be_bytes());
+    hello.extend_from_slice(ct);
     hello.extend_from_slice(&first);
     tap.write_all(&hello)?;
     tap.flush()?;
-    let reply = read_len_prefixed(&mut tap)?;
+    let reply = read_len_prefixed(&mut tap, MAX_HANDSHAKE)?;
     let session = init.finish(&reply).map_err(|e| bad(&e.to_string()))?;
     Ok(Wire::secure(tap, session))
+}
+
+/// Ask the hub for its X-Wing key. The answer is only worth anything if it
+/// matches the fingerprint in the line, which the caller checks.
+pub(crate) fn ask_key(
+    mut tap: Tap,
+    link_secret: &[u8; 32],
+    nonce: [u8; 16],
+) -> io::Result<Vec<u8>> {
+    let mut ask = Vec::with_capacity(36);
+    ask.extend_from_slice(MAGIC_ASK);
+    ask.extend_from_slice(&nonce);
+    ask.extend_from_slice(&pq::ask_proof(link_secret, &nonce));
+    tap.write_all(&ask)?;
+    tap.flush()?;
+    read_len_prefixed(&mut tap, pq::PUBLIC_LEN)
+}
+
+/// How a caller's channel secret was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mix {
+    /// The link secret alone (ADR-0023).
+    Link,
+    /// The link secret and what an earlier post-quantum channel handed over.
+    Resume,
+    /// The link secret and a fresh X-Wing agreement.
+    Kem,
+}
+
+/// What the hub accepts from a caller.
+pub(crate) struct Rules<'a> {
+    pub hub_secret: &'a [u8; 32],
+    /// Every link secret the hub answers to, newest first.
+    pub secrets: &'a [[u8; 32]],
+    pub kem: Option<&'a HubKem>,
+    /// Refuse a channel made from the link secret alone.
+    pub require_pq: bool,
 }
 
 /// What the hub learns from a first message, before it answers.
 pub struct Hello {
     caller: channel::Caller,
     tap: Tap,
+    mix: Mix,
+    link_secret: [u8; 32],
 }
 
 impl Hello {
     /// The caller's agreement public key.
     pub fn device(&self) -> [u8; 32] {
         self.caller.device()
+    }
+
+    pub fn mix(&self) -> Mix {
+        self.mix
+    }
+
+    /// The link secret this caller used.
+    pub(crate) fn link_secret(&self) -> [u8; 32] {
+        self.link_secret
     }
 
     /// Answer and start the session.
@@ -341,33 +412,98 @@ impl Hello {
     }
 }
 
-/// Read a device's first message, after the four magic bytes were seen. Nothing
-/// is sent back until the hub decides to call [`Hello::accept`]. The message is
-/// tried against each of the hub's secrets, newest first.
-pub fn hear(mut tap: Tap, hub_secret: &[u8; 32], psks: &[[u8; 32]]) -> io::Result<Hello> {
+/// What a caller turned out to want.
+pub(crate) enum Heard {
+    Hello(Box<Hello>),
+    /// It asked for the X-Wing key and was given it. Nothing more to do.
+    Told,
+}
+
+/// Read what a caller sends first. Nothing is sent back to a hello until the
+/// hub decides to call [`Hello::accept`], and nothing at all to a caller that
+/// does not hold a link secret. A hello is tried against each of the hub's
+/// secrets, newest first.
+pub(crate) fn hear(mut tap: Tap, rules: &Rules) -> io::Result<Heard> {
     let mut magic = [0u8; 4];
     tap.read_exact(&mut magic)?;
-    if &magic != MAGIC {
+    let refused = || bad(&channel::ChannelError::Handshake.to_string());
+    // Each way the channel secret may have been made, with the link secret it
+    // came from.
+    let mut ways: Vec<([u8; 32], [u8; 32], Mix)> = Vec::new();
+    let first = if &magic == MAGIC {
+        let first = read_len_prefixed(&mut tap, MAX_HANDSHAKE)?;
+        for s in rules.secrets {
+            if let Some(kem) = rules.kem {
+                ways.push((pq::psk_from_resume(s, &kem.resume_for(s)), *s, Mix::Resume));
+            }
+            if !rules.require_pq {
+                ways.push((*s, *s, Mix::Link));
+            }
+        }
+        first
+    } else if &magic == MAGIC_KEM {
+        let kem = rules.kem.ok_or_else(refused)?;
+        let mut all = read_len_prefixed(&mut tap, pq::CIPHERTEXT_LEN + MAX_HANDSHAKE)?;
+        if all.len() <= pq::CIPHERTEXT_LEN {
+            return Err(refused());
+        }
+        let first = all.split_off(pq::CIPHERTEXT_LEN);
+        let shared = kem.decapsulate(&all).ok_or_else(refused)?;
+        for s in rules.secrets {
+            ways.push((pq::psk_from_kem(s, &shared, &all), *s, Mix::Kem));
+        }
+        first
+    } else if &magic == MAGIC_ASK {
+        let kem = rules.kem.ok_or_else(refused)?;
+        let mut ask = [0u8; 32];
+        tap.read_exact(&mut ask)?;
+        let mut nonce = [0u8; 16];
+        nonce.copy_from_slice(&ask[..16]);
+        if !pq::ask_is_from_a_holder(rules.secrets, &nonce, &ask[16..]) {
+            return Err(refused());
+        }
+        let public = kem.public();
+        let mut out = Vec::with_capacity(2 + public.len());
+        out.extend_from_slice(&(public.len() as u16).to_be_bytes());
+        out.extend_from_slice(public);
+        tap.write_all(&out)?;
+        tap.flush()?;
+        return Ok(Heard::Told);
+    } else {
         return Err(bad("not a secure hello"));
-    }
-    let first = read_len_prefixed(&mut tap)?;
-    let caller = psks
-        .iter()
-        .find_map(|psk| {
-            channel::Responder::new(hub_secret, psk)
+    };
+    let (caller, link_secret, mix) = ways
+        .into_iter()
+        .find_map(|(psk, link_secret, mix)| {
+            channel::Responder::new(rules.hub_secret, &psk)
                 .and_then(|r| r.read(&first))
                 .ok()
+                .map(|c| (c, link_secret, mix))
         })
-        .ok_or_else(|| bad(&channel::ChannelError::Handshake.to_string()))?;
-    Ok(Hello { caller, tap })
+        .ok_or_else(refused)?;
+    Ok(Heard::Hello(Box::new(Hello {
+        caller,
+        tap,
+        mix,
+        link_secret,
+    })))
 }
 
 /// Does this socket start a secure hello? Looks at the first bytes without
-/// taking them. Waits for up to four, since a slow link may split them.
-pub fn peek_is_secure(tcp: &TcpStream, within: Duration) -> io::Result<bool> {
+/// taking them. Waits for up to four, since a slow link may split them, and
+/// stops waiting when `give_up` says so.
+pub fn peek_is_secure(
+    tcp: &TcpStream,
+    within: Duration,
+    give_up: impl Fn() -> bool,
+) -> io::Result<bool> {
     let start = std::time::Instant::now();
     let mut b = [0u8; 4];
     loop {
+        // A shut socket with part of the magic unread would be seen for ever.
+        if give_up() {
+            return Err(io::ErrorKind::ConnectionAborted.into());
+        }
         let left = within
             .checked_sub(start.elapsed())
             .ok_or(io::ErrorKind::TimedOut)?;
@@ -378,11 +514,11 @@ pub fn peek_is_secure(tcp: &TcpStream, within: Duration) -> io::Result<bool> {
         }
         // A plain request starts with a method name, so one byte that is not
         // the first byte of the magic is already an answer.
-        if b[..n] != MAGIC[..n] {
+        if b[..n.min(3)] != MAGIC[..n.min(3)] {
             return Ok(false);
         }
         if n == 4 {
-            return Ok(true);
+            return Ok(matches!(b[3], b'1' | b'2' | b'K'));
         }
         std::thread::sleep(Duration::from_millis(5));
     }
