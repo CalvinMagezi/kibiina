@@ -13,7 +13,7 @@ use kibiina_net::{HubUrl, Roster, Secrets};
 use kibiina_node::Profile;
 
 pub use hub::{
-    HubOpts, Road, ask, check, follow_circle, hub_number, push_roster, roads, store_dir,
+    HubOpts, Road, ask, check, follow_circle, hub_number, line, push_roster, roads, store_dir,
 };
 
 /// A fault said for a person.
@@ -160,10 +160,14 @@ pub enum Step {
 /// Start the hub and keep it going. `tick` runs once before listening and then
 /// every `every` seconds on this thread (the member's own sync against the same
 /// folder), and the hub itself serves on its own threads.
+///
+/// With `say_line` false the link line, which holds a secret, is never printed:
+/// a service's output goes to a log.
 pub fn serve(
     home: &Path,
     o: &HubOpts,
     every: Option<u64>,
+    say_line: bool,
     mut tick: impl FnMut(&Roster, &Secrets, Step),
 ) -> Result<(), String> {
     let member = every.is_some();
@@ -194,9 +198,25 @@ pub fn serve(
         );
     }
     let mut shown = h.secret;
-    println!("On each other device, run:");
-    println!("  kibiina link {}", h.line(&shown));
+    if say_line {
+        println!("On each other device, run:");
+        println!("  kibiina link {}", h.line(&shown));
+    } else {
+        println!(
+            "`kibiina hub --show-line`, with the same settings, prints the line devices link with."
+        );
+    }
     println!("The road is encrypted, and only devices the circle lists can use it.");
+    if o.public {
+        println!(
+            "This hub is on the open internet: it speaks only the post-quantum road and answers nobody else."
+        );
+        if member {
+            println!(
+                "This device is also a member, so this machine holds the circle's keys. On a rented machine, run the hub without --every."
+            );
+        }
+    }
     if h.handle.find_addr().is_some() {
         println!(
             "If this hub's address changes, a device on the same network finds it again by itself."
@@ -220,7 +240,9 @@ pub fn serve(
             "The first device to link becomes the owner. Its `kibiina sync` then tells this hub which devices the circle has. Link your own device first."
         );
     }
-    println!("The line holds a secret every link needs. Send it only to people you trust.");
+    if say_line {
+        println!("The line holds a secret every link needs. Send it only to people you trust.");
+    }
     if let Some(line) = h.plain_line() {
         println!(
             "Old road, not encrypted, with a shared key (for a browser on this machine): kibiina link {line}"
@@ -232,8 +254,14 @@ pub fn serve(
         let now = h.secrets.newest();
         if now != shown {
             shown = now;
-            println!("The hub's secret changed. New devices now link with:");
-            println!("  kibiina link {}", h.line(&now));
+            if say_line {
+                println!("The hub's secret changed. New devices now link with:");
+                println!("  kibiina link {}", h.line(&now));
+            } else {
+                println!(
+                    "The hub's secret changed. New devices link with the line `kibiina hub --show-line` prints."
+                );
+            }
             let _ = std::io::stdout().flush();
         }
     };
