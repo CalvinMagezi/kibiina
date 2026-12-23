@@ -20,7 +20,7 @@ first and `screen.home.more_problems` links to the list of all of them.
 | 3 | stop | Only this device has the records | `screen.home.only_copy` | `screen.home.add_device` |
 | 4 | stop | Pictures or records waiting over 7 days | `screen.home.waiting_long` | `screen.home.send_now` |
 | 5 | triangle | Some records are still closed to this device | `screen.home.closed_records` | `screen.home.how` |
-| 6 | triangle | A device clock is far wrong | `screen.home.clock` | `screen.home.how` |
+| 6 | triangle | A device clock is far wrong | `screen.home.clock`, or `screen.home.clock_name` when the engine says which | `screen.home.how` |
 | 7 | dotted | Records or pictures not sent yet | `screen.home.waiting` | `screen.home.send_now` |
 | 8 | stop | Every fresh copy is in one place | `screen.home.one_place` | `screen.home.say_places` |
 | 9 | stop | The eight words not checked for 90 days (admins) | `screen.home.words_very_old` | `screen.home.check_words` |
@@ -54,12 +54,20 @@ Each is a row: label and value. Tapping a row goes where it can be changed.
 | Sending | Progress line under Last sent: `screen.common.progress` |
 | Send failed | The reason once, under the button (`error.*`), not repeated each try (G-319) |
 
-No signal: the screen is fully usable; "Send now" says `error.offline` once.
+No signal: the screen is fully usable; "Send now" says `error.network.none` once.
 
-Engine: `circle.status`, `sync.now`, `sync.resume`, events `status.changed`,
-`attention.raised`, `attention.cleared`, `data.used`, `sync.done`. The words for
-an attention come from `attention.<code>` and the sentence table above.
+Engine: `circle.status` (`safe`, `unsent`, `copies`, `places`, `health`,
+`reasons`, `keeper`, `words_checked`, `words_tested_ms`, `data_today_bytes`,
+`paused`), `sync.now`, `sync.resume`, events `status.changed`,
+`attention.raised`, `attention.cleared`, `data.used`, `sync.done`.
 
-**Engine gap:** today's engine counts waiting pictures but not waiting records,
-and gives its reasons as English sentences. Home needs both as codes and counts
-([G-536](../../../docs/gaps/G-536.md)).
+The rows above come from these: `storage_damaged`, `disk_low`,
+`key_change_pending`, `clock_wrong`, `unsent_records`, `unsent_pictures`,
+`one_place`, `words_unchecked`, `words_untested`, `words_test_old` and
+`few_copies`, plus `copies` for "only this device". The app shows "safe" only
+when `circle.status` says `safe` and no row above it is true. The list of all
+problems uses `attention.{few_copies,one_place,words_unchecked,words_untested,words_test_old,unsent_records,unsent_pictures,keeper_unreachable,join_request,key_change_pending,two_admins_removed,clock_wrong,disk_low,storage_damaged}`.
+
+**Engine gap:** the contract carries `safe` and `unsent`, but today's engine
+counts no waiting records and gives its reasons as English sentences. The engine
+service has to build both ([G-536](../../../docs/gaps/G-536.md)).

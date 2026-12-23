@@ -33,17 +33,17 @@ keeper's address, a folder, a saved file.
 | None found after 15 seconds | `screen.restore_from.none_found`, the other rows stay |
 | Address | `screen.restore_from.{scan_address,type_address}` |
 | Folder | `screen.restore_from.folder`, system picker |
-| File | `screen.restore_from.file`. **Engine gap:** a saved `.circle` file cannot be used to get records back yet ([G-535](../../../docs/gaps/G-535.md)). Hide this row until it can |
+| File | `screen.restore_from.file`, system picker, with `screen.restore_from.one_at_a_time` under it. Sends `source` `file` and `path`. The engine updates that file in place (ADR-0065) |
 | Local network refused | `screen.permission.network_refused` |
 
-No signal: folder works; keeper only on the same Wi-Fi or hotspot (`error.not_same_network`). Engine: `restore.start`, event `peer.seen`.
+No signal: folder works; keeper only on the same Wi-Fi or hotspot (`screen.common.same_network`). Engine: `restore.start`, event `peer.seen`.
 
 ## Progress `restore_progress`
 
 Layout: a list of steps with a tick, the current one with a bar and count, data
-used, "you can leave this screen". The engine names each step with a code; the
-words are `step.{checking_words,finding_circle,copying_records,checking_records,adding_device}`.
-The same codes and `step.{making_circle,sending,receiving,saving_files}` serve every other progress bar.
+used, "you can leave this screen". The engine names each step with a code, and the
+words are `step.{connect,search,fetch,check,write}`. The same words serve every
+progress bar, with `step.{unlock,send,wait_approval,wait_network}`.
 
 | State | Shows |
 |-------|-------|
@@ -52,7 +52,7 @@ The same codes and `step.{making_circle,sending,receiving,saving_files}` serve e
 | Big copy on mobile data | `screen.joined.{big,big_wifi,big_now}` |
 | Stopped (app closed, signal lost) | `screen.restore_progress.{stopped,resume}`: the same words are asked again only if the app was closed |
 | Another device is restoring right now | `screen.restore_progress.{busy,busy_wait,take_over}`; take over is offered after 2 minutes, with `screen.restore_progress.take_over_warning` (ADR-0041) |
-| Another device took over | `error.restore_taken_over`, start again on this device from nothing (no records are lost) |
+| Another device took over | `error.restore.turn_taken`, start again on this device from nothing (no records are lost) |
 
 Engine: `restore.start`, `engine.cancel`, events `progress`, `data.used`.
 
@@ -62,6 +62,7 @@ Engine: `restore.start`, `engine.cancel`, events `progress`, `data.used`.
 |-------|-------|
 | Done | `screen.restore_done.{title,count,newest,older_warning}` |
 | Restored, but the keeper does not know this device yet | `screen.restore_done.keeper_unknown`: ask someone who looks after the circle to open their app once, or, if nobody is left, restart the keeper (G-298) |
+| Restored from a file | Also `screen.restore_done.no_pictures` (G-840) |
 | Lost device | Main button `screen.restore_done.remove_lost`, goes to [Lost my phone](07-people.md#lost-my-phone-lost). Quiet `screen.restore_done.later` |
 
 Then the normal first run steps: where this device lives, keep it running.
@@ -70,10 +71,12 @@ Then the normal first run steps: where this device lives, keep it running.
 
 | Code | Words | Then |
 |------|-------|------|
-| `words_wrong` | `error.words_wrong` | Back to the words, kept filled |
-| `words_old` | `error.words_old` | A newer card exists: use it |
-| `words_other_circle` | `error.words_other_circle` | Start again |
-| `keeper_refused` | `error.keeper_refused` | How to add this device on the keeper |
-| `not_found` | `error.records_not_found` | Choose another place |
-| `storage_full` | `error.storage_full` | Show how much is needed, free space, resume |
-| `already_in_circle` | `error.already_in_circle` | Home |
+| `words.wrong` | `error.words.wrong` | Back to the words, kept filled |
+| `words.unknown` | `error.words.unknown` | Back to that word |
+| `words.replaced` | `error.words.replaced` | A newer card exists: use it |
+| `keeper.refused` | `error.keeper.refused` | How to add this device on the keeper |
+| `keeper.unreachable` | `error.keeper.unreachable` | Choose another place or try again |
+| `restore.nothing_found` | `error.restore.nothing_found` | Choose another place |
+| `restore.stopped` | `error.restore.stopped` | Run it again |
+| `disk.full` | `error.disk.full` | Show how much is needed, free space, resume |
+| `circle.exists` | `error.circle.exists` | Home |

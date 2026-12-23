@@ -1,5 +1,8 @@
 # Screen specs for the Kibiina app
 
+These specs expand [`docs/app/SCREENS.md`](../../docs/app/SCREENS.md); the plan
+is in [`docs/app/PLAN.md`](../../docs/app/PLAN.md).
+
 Every screen of the Android and desktop apps: what is on it, every state it can
 be in, the words it shows, and what it asks of the engine. Screen builders (T9
 and T10) build from here. A screen or state that is not here gets added here
@@ -26,7 +29,7 @@ person: a farmer's relative on a cheap phone, with a poor connection.
 | [Hard moments](screens/12-hard-moments.md) | States any screen can fall into |
 
 Words are in [`../strings`](../strings/README.md). Colours and sizes are in
-`tokens.json` and `tokens.css`. Icon drafts are in [`icon/`](icon/).
+`tokens.json` and `tokens.css`. Icon drafts (vectors) are in [`icon/`](icon/).
 
 ## Rules every screen follows
 
@@ -68,8 +71,9 @@ keys are written in full or with braces: `screen.x.{a,b}` means `screen.x.a` and
 `screen.x.b`. `check.py` in `../strings` fails if a spec names a key that does
 not exist, or a key exists that no spec uses.
 
-Engine names are the commands and events of the engine contract (`command` and
-`event`). Where today's engine cannot yet do what a screen needs, the spec says
+Engine names are the commands and events of the
+[engine contract](../../docs/app/ENGINE_CONTRACT.md); `check.py` fails on a name
+that is not in it. Where today's engine cannot yet do what a screen needs, the spec says
 **engine gap** and links a gap file.
 
 ## Shared pieces
@@ -82,7 +86,7 @@ Engine names are the commands and events of the engine contract (`command` and
 | Confirm sheet | Title, one or two plain lines on what happens, the action named on the button (never "OK"), and Cancel | `screen.common.cancel` |
 | Progress | Step name, bar, "done of total", data used, "you can leave this screen" | `screen.common.{progress,data_used,safe_to_leave}` |
 | Empty | One picture-free sentence on what will be here and the button that fills it | per screen |
-| Error | What happened, what is still safe, one button | `error.*` and `screen.common.{try_again,close,details}` |
+| Error | What happened, what is still safe, one button | `error.<code>` and `screen.common.{try_again,close,details}` |
 | Offline bar | A thin bar under the header: `screen.common.offline` | |
 
 "Details" on an error shows the stable code, the app version and the time. It

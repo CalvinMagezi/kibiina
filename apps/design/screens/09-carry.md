@@ -14,7 +14,7 @@ Reached from More and from Home when the keeper is away.
 | Large (over 16 MB) | `screen.carry.large`: chat apps may refuse it |
 | Saving | `screen.common.progress` |
 | Saved | `screen.carry.saved` with the file name `name-date.circle` |
-| No room | `error.storage_full` |
+| No room | `error.disk.full` |
 
 Android uses the share sheet; desktop a save dialog. Engine: `transfer.export`.
 
@@ -29,8 +29,8 @@ tapping the file opens it here.
 | New records | `screen.carry.got` with the count |
 | Nothing new | `screen.carry.nothing_new` (opening the same file twice is fine) |
 | Some entries refused | `screen.carry.refused` with the count |
-| From another circle | `error.other_circle` |
-| Damaged or not ours | `error.damaged_file` |
+| From another circle | `screen.carry.other_circle` |
+| Damaged or not ours | `screen.carry.damaged` |
 | This device not in a circle | `screen.carry.join_first`, with join and get-records-back buttons |
 
 No signal: all of it works. Engine: `transfer.import`.

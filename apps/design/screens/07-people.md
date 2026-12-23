@@ -3,12 +3,12 @@
 ## List `people`
 
 Layout: devices, each with name, role words, place, last seen, "this device"
-marked; main button "Add a person or device" for admins. The keeper is marked.
+marked; main button "Add a person or device" for admins.
 
 | State | Shows |
 |-------|-------|
 | Only this device | `screen.people.{alone,add}` |
-| Normal | `screen.people.{this_device,last_seen,keeper,add}` |
+| Normal | `screen.people.{this_device,last_seen,add}` |
 | Not seen for 14 days | Triangle and `screen.people.not_seen` |
 | Never seen | `screen.people.never_seen` |
 | Removed | Under a folded `screen.people.removed` heading |
@@ -47,7 +47,7 @@ Confirm sheet, then progress.
 | Keeper step | Once a keeper is used: `screen.remove.keeper_secret`. The keeper changes its secret by itself after the next send (ADR-0043). If this device is not the keeper's owner, `screen.remove.keeper_manual` |
 | Two admins removed each other | [Two admins removed each other](12-hard-moments.md#two-admins-removed-each-other) |
 
-No signal: removal is recorded and waits to be sent; say so. Engine: `devices.remove`, `sync.now`.
+No signal: removal is recorded and waits to be sent; say so. Engine: `devices.remove` (`key_change` says whether it is finished), `sync.now`.
 
 ## Lost my phone `lost`
 

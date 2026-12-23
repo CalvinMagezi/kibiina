@@ -3,7 +3,7 @@
 ## Notifications
 
 Few, each at most once until its cause clears. Never records, names of files or
-words in the text. Tapping one opens the screen that fixes it.
+words in the text. Tapping one opens the screen that fixes it. They follow the engine's `attention.raised` codes; the longer waits (a day, three days, a week) are the app's to time.
 
 | When | Words | Opens |
 |------|-------|-------|

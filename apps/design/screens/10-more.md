@@ -35,7 +35,7 @@ A plain list, grouped. Each row opens one screen or a sheet.
 | Phone has a screen lock | Switch `screen.lock.on`; turning it on or off asks for the screen lock |
 | Phone has none | `screen.lock.no_lock`, with a button to system settings |
 
-Engine: `settings.set`, `engine.unlock`.
+Engine: none. The app lock is the app's own.
 
 ## Words `words`
 
@@ -46,7 +46,7 @@ Admins only; others see `screen.words.not_yours`.
 | Choose | `screen.words.{test,new}` |
 | Test: typing | The [restore word fields](03-restore.md#type-the-words-restore_words-secret) |
 | Test: passed | `screen.words.passed`: your words rebuild all your records |
-| Test: failed | `error.words_wrong`, or `screen.words.differs` if the rebuilt copy is not the same, with what to do |
+| Test: failed | `error.words.wrong`, or `screen.words.differs` if the rebuilt copy is not the same, with what to do |
 | Test needs the keeper or folder | `screen.words.need_place` |
 | New words | Confirm `screen.words.{new_title,new_body,new_do}`: the old card stops working. Then [show](01-first-run.md#your-eight-words-words_show-secret) and [check](01-first-run.md#check-the-words-words_check-secret) |
 | New words not sent yet | `screen.words.send_first`: until this device sends, the old words still work elsewhere |
@@ -62,8 +62,8 @@ No signal: testing against a keeper needs it in reach. Engine: `words.test`, `wo
 | Downloading | Progress; resumes |
 | Installed | `screen.updates.installed` |
 | Going back | `screen.updates.{go_back,go_back_body}` |
-| Failed and rolled back | `error.update_rolled_back` |
-| Not from our publisher | `error.update_untrusted`: not installed |
+| Failed and rolled back | `attention.update_rolled_back` |
+| Not from our publisher | `screen.updates.untrusted`: not installed |
 | No way to check | `screen.updates.offline` |
 
 Updates arrive from the keeper or a file, never from a third party store. Signed releases are T12's work (ADR-0033). Engine: not in the contract yet (T12).
@@ -74,9 +74,14 @@ Updates arrive from the keeper or a file, never from a third party store. Signed
 |-------|-------|
 | Running | `screen.doctor.checking` |
 | All fine | `screen.doctor.fine` |
-| Problems | One row each with icon, words and a "Fix" button where the app can fix it: `screen.doctor.{fix,problems}`, words from `attention.*` |
+| Problems | One row per check with a tick or a stop sign and a "Fix" button where the app can fix it: `screen.doctor.{fix,problems}` |
 | Ask the keeper too | `screen.doctor.ask_keeper` |
 | Send a report | `screen.doctor.report` opens the report screen |
+
+Each check is shown by its code:
+`check.{private_files,storage,free_space,clock,in_circle,road,keeper,other_devices,words_tested}`.
+Its button, when the engine offers one:
+`fix.{start_or_join,link_keeper,check_wifi,check_folder,add_device,test_words,set_clock,free_space,restart,restore}`.
 
 Engine: `doctor.run`, `report.build`.
 
@@ -104,6 +109,7 @@ Engine: `transfer.readable`.
 | Only copy | Blocked until another device holds it: `screen.leave.only_copy` |
 | Unsent records | `screen.leave.unsent`: send first, or lose them |
 | Offline | `screen.leave.needs_send`: the others are told when this device can send |
+| Left, but still on the list (`still_listed`) | `screen.leave.still_listed` |
 
 Engine: `circle.leave`.
 
@@ -116,7 +122,9 @@ Engine: `circle.leave`.
 | Unsent records | `screen.leave.unsent` |
 | Done | Back to Welcome |
 
-Uninstalling the app deletes the local copy too; Android backup of app data is off. Engine: `circle.delete_local`.
+Before the confirm sheet, `circle.delete_preview` says whether this is the last copy and how much is unsent.
+
+Uninstalling the app deletes the local copy too; Android backup of app data is off. Engine: `circle.delete_preview`, `circle.delete_local`.
 
 ## About `about`
 

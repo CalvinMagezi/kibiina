@@ -15,9 +15,9 @@ circle has that this device could fetch; main button "Keep a folder".
 | Folder up to date | Tick, `screen.files.kept` with last saved time |
 | Saving now | `screen.common.progress` |
 | Waiting to send | Dotted circle, `screen.files.waiting` with size |
-| Keeper has no room | Triangle, `error.keeper_full` |
+| Keeper has no room | Triangle, `error.keeper.full` |
 | Folder missing (unplugged, renamed, permission removed) | `screen.files.folder_gone`, button to choose again |
-| Some files skipped | `screen.files.skipped` with the list and why |
+| Some files skipped | `screen.files.skipped` with each name and why: `skip.{link,not_a_file,bad_name,too_large,changed_while_reading,unreadable,local_changes,not_available}` |
 | In the circle but not here | Row under `screen.files.elsewhere` with size and "Fetch" |
 
 No signal: keeping works and waits to send. Engine: `files.list`, `files.keep`, events `files.changed`, `progress`.
@@ -31,9 +31,9 @@ button "Fetch".
 |-------|-------|
 | Plan ready | `screen.fetch.{title,size,free,into}` from `files.fetch_plan` |
 | Not enough room | `screen.fetch.no_room`; which files fit, smallest first |
-| Over 5 MB on mobile data | Sheet `screen.joined.{big,big_wifi,big_now}` |
+| `confirm.needed` (large on mobile data): `error.confirm.needed`, or | Sheet `screen.joined.{big,big_wifi,big_now}` |
 | Running | Progress and data used; safe to leave; resumes, never restarts a big file from zero |
-| Done | `screen.fetch.done` with counts; files left alone listed with why |
+| Done | `screen.fetch.done` with counts and `screen.files.skipped` |
 | Pieces not arrived yet | `screen.fetch.not_yet` |
 
 Nothing is ever written over without saying so first. Engine: `files.fetch_plan`, `files.fetch`, `engine.cancel`.
@@ -60,12 +60,12 @@ touches the person's own files.
 
 | State | Shows |
 |-------|-------|
-| Preview | `screen.free_space.{title,about,can_free,do}` |
+| Preview | `screen.free_space.{title,about,can_free,do}` from `files.tidy_plan` |
 | Some not sent yet | `screen.free_space.not_sent`: those stay |
 | Done | `screen.free_space.done` |
 | Nothing to free | `screen.free_space.nothing` |
 
-Engine: `files.tidy`.
+Engine: `files.tidy_plan`, then `files.tidy`.
 
 ## Remove old versions `sweep`
 
@@ -75,8 +75,8 @@ then confirm.
 | State | Shows |
 |-------|-------|
 | Choose | `screen.sweep.{title,about,keep_n,older_than}` |
-| Preview | `screen.sweep.preview` with versions, pieces and size from `files.sweep_plan` |
-| Blocked | `screen.sweep.blocked` with why; nothing removed |
+| Preview | `screen.sweep.preview` with versions and size from `files.sweep_plan` |
+| Cannot | The error's words; nothing is removed |
 | Confirm | Sheet `screen.sweep.{confirm_title,confirm_body,confirm}`: this cannot be undone |
 | Done | `screen.sweep.done` |
 

@@ -15,7 +15,7 @@ beyond `screen.language.title`. Preselected from the phone's language.
 |-------|-------|
 | Normal | `screen.language.{title,english,luganda}`, main button `screen.common.continue` |
 
-No signal: nothing changes. Engine: `settings.set` (language). Changeable later in More.
+No signal: nothing changes. Engine: none, language and theme belong to the app. Changeable later in More.
 
 ## Welcome `welcome`
 
@@ -29,7 +29,7 @@ with a short line under each:
 | Engine starting | Rows disabled, `screen.common.starting` |
 | Engine failed to start | [Engine stopped](12-hard-moments.md#engine-stopped) |
 
-No signal: all three work up to the point that needs another device. Engine: `engine.hello`, event `engine.ready`.
+No signal: all three work up to the point that needs another device. Engine: event `engine.ready`, then `engine.unlock` with the key the phone keeps (Keystore, keychain, DPAPI) and `engine.hello`.
 
 ## Name this device `name_device`
 
@@ -55,7 +55,7 @@ Layout: title, one field, three tap-to-fill examples.
 | Normal | `screen.name_circle.{title,label,example_farm,example_family,example_business}` |
 | Empty | Button disabled |
 | Creating | Spinner on the button, `screen.name_circle.making` |
-| Failed | `error.storage_full` or `error.storage`, stays on screen |
+| Failed | `error.disk.full` or `error.internal`, stays on screen |
 
 No signal: works, everything is local. Engine: `circle.create`.
 
@@ -123,7 +123,7 @@ question, quiet "not now".
 | Refused | `screen.keep_running.refused`, goes on. Home shows nothing about it unless records fall behind |
 | Already allowed | Screen is skipped |
 
-No signal: works. Engine: `host.state` (what the system allows), `settings.set`.
+No signal: works. Engine: `host.state` tells it about battery and network. The battery and start at login questions are the system's own.
 
 ## Permissions
 
@@ -148,4 +148,4 @@ Only if the person turned on the app lock in More.
 | Cancelled or failed | Stays locked, button to try again |
 | Screen lock removed from the phone | The app opens and says `screen.unlock.no_lock` once, and turns its lock off |
 
-No records, names or counts are visible while locked. Background work carries on. Engine: `engine.unlock`.
+No records, names or counts are visible while locked. Background work carries on. Engine: none. The app lock is the app's own; `engine.unlock` is a different thing (the key that opens the device secrets).

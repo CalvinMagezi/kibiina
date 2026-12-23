@@ -33,11 +33,11 @@ Search and filter run on the device over record text and person names.
 | State | Shows |
 |-------|-------|
 | Note | Text, who, when, `screen.record.correct` |
-| Photo | Full picture if here, else thumbnail and `screen.record.{fetch_photo,photo_size}` |
+| Photo | Full picture when the record has a `photo_path`; else the thumbnail and `screen.record.fetch_photo`; `screen.records.photo_later` if it has not arrived |
 | Corrected by a newer record | Banner `screen.record.was_corrected` linking to it |
 | Is a correction | `screen.record.corrects` linking to the old one |
 
-Engine: `records.list` (one), `files.fetch` for a full photo.
+Engine: `records.list`, `records.photo`.
 
 ## Add note `add_note`
 
@@ -47,9 +47,9 @@ Layout: large text field, keyboard open, main button "Save".
 |-------|-------|
 | Empty | Button disabled |
 | Typing | Draft kept on the device; leaving and coming back restores it (`screen.add_note.draft`) |
-| Very long | `screen.add_note.too_long` past the engine limit |
+| Very long | `screen.add_note.too_long` past the engine limit (`file.too_large`) |
 | Saved | Back to list with `screen.add_note.saved`; offline adds `screen.add_note.will_send` |
-| No room | `error.storage_full`, the text stays in the field |
+| No room | `error.disk.full`, the text stays in the field |
 | Correcting | Title `screen.add_note.correcting`, the old text shown above, `screen.add_note.correct_about` |
 
 No signal: saving always works. Engine: `records.add`.

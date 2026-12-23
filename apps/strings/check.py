@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
-"""Checks the app's words and colours against the screen specs.
+"""Checks the app's words and colours against the specs and the engine contract.
 
 - en.json and lg.json hold the same keys with the same {placeholders}.
-- Every key a screen spec names exists, and every key is used by a spec.
+- Every key a screen spec names exists, and every screen key is used by a spec.
+- Every error, attention and step code of the engine contract has words, and no
+  words exist for a code that is not in it.
+- Every engine command and event a spec names is in the contract.
 - No engine jargon in anything a person reads.
 - The grey tokens keep their contrast.
 
@@ -15,8 +18,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DESIGN = HERE.parent / "design"
+CONTRACT = HERE.parent.parent / "docs" / "app" / "ENGINE_CONTRACT.md"
 
-PREFIXES = ("screen", "error", "attention", "step")
+PREFIXES = ("screen", "error", "attention", "step", "skip", "check", "fix")
+FILE_NAME = re.compile(r"\.(py|md|json|css|svg|sh)$")
 KEY = re.compile(r"^[a-z]+(\.[a-z0-9_]+)+$")
 CODE_SPAN = re.compile(r"`([^`\n]+)`")
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
@@ -26,14 +31,12 @@ JARGON = re.compile(
 )
 # Engine events that look like string keys.
 EVENTS = {"attention.raised", "attention.cleared"}
-# A wildcard this short would mark every error as used and hide dead ones.
-TOO_WIDE = {"error", "attention", "screen"}
 
 
 def expand(text):
     """`a.{b,c}_d` to `a.b_d`, `a.c_d`."""
-    m = re.search(r"\{([a-z0-9_,]+)\}", text)
-    if not m or "," not in m.group(1):
+    m = re.search(r"\{([a-z0-9_.]+(,[a-z0-9_.]+)+)\}", text)
+    if not m:
         return [text]
     out = []
     for part in m.group(1).split(","):
@@ -41,19 +44,48 @@ def expand(text):
     return out
 
 
-def spec_keys():
-    exact, wild = {}, set()
+def contract():
+    """Names and codes, read from the generated tables of the contract."""
+    text = CONTRACT.read_text(encoding="utf-8").split("<!-- begin generated", 1)[1]
+
+    def section(title):
+        return text.split(f"\n## {title}\n", 1)[1].split("\n## ", 1)[0]
+
+    errors = {}
+    for line in section("Error codes").splitlines():
+        m = re.match(r"- `([a-z_.]+)`:(.*)", line)
+        if m:
+            _, _, carries = m.group(2).partition("Carries ")
+            errors[m.group(1)] = set(re.findall(r"`([a-z_]+)`", carries))
+    return {
+        "calls": set(re.findall(r"^### `([a-z_.]+)`", section("Commands"), re.M))
+        | set(re.findall(r"^- `([a-z_.]+)`:", section("Events"), re.M)),
+        "error": errors,
+        "attention": set(re.findall(r"`([a-z_]+)`", section("Attention codes"))),
+        "step": set(re.findall(r"`([a-z_]+)`", section("Progress steps"))),
+    }
+
+
+def spec_names():
+    """Every backticked name in the specs: string keys, wildcards and the rest."""
+    keys, wild, other = {}, set(), {}
     for path in sorted(DESIGN.rglob("*.md")):
         for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            where = f"{path.relative_to(DESIGN)}:{n}"
             for span in CODE_SPAN.findall(line):
-                if span.split(".")[0] not in PREFIXES or span.startswith("screen.x."):
+                if span.startswith("screen.x."):
                     continue
-                for key in expand(span):
-                    if key.endswith(".*"):
-                        wild.add(key[:-2])
-                    elif KEY.match(key) and key not in EVENTS:
-                        exact.setdefault(key, f"{path.relative_to(DESIGN)}:{n}")
-    return exact, wild
+                for name in expand(span):
+                    if FILE_NAME.search(name):
+                        continue
+                    if name.split(".")[0] not in PREFIXES or name in EVENTS:
+                        if KEY.match(name):
+                            other.setdefault(name, where)
+                    elif name.endswith(".*"):
+                        wild.add(name[:-2])
+                    elif KEY.match(name):
+                        keys.setdefault(name, where)
+    return keys, wild, other
 
 
 def load(name):
@@ -104,7 +136,8 @@ def check_tokens(problems):
 def main():
     problems = []
     en, lg = load("en.json"), load("lg.json")
-    exact, wild = spec_keys()
+    keys, wild, other = spec_names()
+    engine = contract()
 
     for k in sorted(set(en) - set(lg)):
         problems.append(f"lg.json lacks {k}")
@@ -124,15 +157,29 @@ def main():
         if sorted(PLACEHOLDER.findall(en[k])) != sorted(PLACEHOLDER.findall(lg[k])):
             problems.append(f"{k}: placeholders differ between en and lg")
 
-    for k, where in sorted(exact.items()):
+    for k, where in sorted(keys.items()):
         if k not in en:
             problems.append(f"{where}: no words for {k}")
+    for prefix in ("error", "attention", "step"):
+        for code in sorted(engine[prefix]):
+            if f"{prefix}.{code}" not in en:
+                problems.append(f"en.json lacks {prefix}.{code} from the engine contract")
+        for k in sorted(en):
+            top, _, code = k.partition(".")
+            if top == prefix and code not in engine[prefix]:
+                problems.append(f"en.json: {k} is not a code of the engine contract")
+    for code, params in engine["error"].items():
+        for extra in set(PLACEHOLDER.findall(en.get(f"error.{code}", ""))) - params:
+            problems.append(f"error.{code}: the engine does not send {{{extra}}}")
     for k in sorted(en):
-        used = k in exact or any(
-            k.startswith(w + ".") for w in wild if w not in TOO_WIDE
-        )
-        if not used:
+        used = k in keys or any(k.startswith(w + ".") for w in wild)
+        if k.startswith("screen.") and not used:
             problems.append(f"en.json: no screen spec uses {k}")
+
+    spaces = {c.split(".")[0] for c in engine["calls"]}
+    for name, where in sorted(other.items()):
+        if name.split(".")[0] in spaces and name not in engine["calls"] | set(engine["error"]):
+            problems.append(f"{where}: {name} is not in the engine contract")
 
     check_tokens(problems)
 
@@ -146,6 +193,6 @@ def main():
 
 if __name__ == "__main__":
     if "--list" in sys.argv:
-        print("\n".join(sorted(spec_keys()[0])))
+        print("\n".join(sorted(spec_names()[0])))
         sys.exit(0)
     sys.exit(main())

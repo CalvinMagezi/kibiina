@@ -14,15 +14,15 @@ devices seen, space, warnings.
 | Off | `screen.keeper.{title,about,turn_on}` |
 | Not an admin | `screen.keeper.admins_only` |
 | Starting | `screen.keeper.starting` |
-| On | `screen.keeper.{on,address,show_code}` (**secret**), `screen.keeper.seen` with names and last seen |
+| On | `screen.keeper.{on,address,show_code}` (**secret**), `screen.keeper.seen` with each device's name and last seen |
 | On, nobody yet | `screen.keeper.nobody` |
 | Space | `screen.keeper.{space,limit,share}`: used and limit, and each device's share this month (ADR-0045) |
 | Nearly full (90 percent) | `screen.keeper.nearly_full` |
-| Full | `error.keeper_full` |
+| Full | `error.keeper.full` |
 | Phone may sleep, unplugged, under 20 percent, disk low | One warning row each: `screen.keeper.{warn_sleep,warn_unplugged,warn_battery,warn_disk}` |
 | Network changed | Address updates by itself; `screen.keeper.new_address` (T4) |
 | Turn off | Confirm sheet `screen.keeper.{off_title,off_body,turn_off}` |
-| Port blocked or firewall | `error.keeper_blocked` |
+| Port blocked or firewall | `screen.keeper.blocked` |
 | Show code | `screen.keeper.{code_about,code_secret}`; anyone who scans it can send sealed files to this keeper, not read them |
 
 No signal: the keeper works for devices on the same Wi-Fi or hotspot even with no internet. Engine: `keeper.start`, `keeper.stop`, `keeper.status`, event `peer.seen`.
@@ -36,7 +36,7 @@ On a device that is not the keeper and has none yet: `screen.link.{title,about,s
 | Linking | `screen.link.checking` |
 | Linked | `screen.link.done` with the keeper's name |
 | Not reachable now | `screen.link.saved_later`: saved, will try again |
-| Keeper refuses this device | `error.keeper_refused` |
-| Line out of date after a removal | `error.link_stale` |
+| Keeper refuses this device | `error.keeper.refused` |
+| Line out of date after a removal | `screen.link.stale` |
 
 Engine: `link.set`, `link.check`.
