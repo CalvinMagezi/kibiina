@@ -146,6 +146,7 @@ The very first install trusts whoever sent the link. Say so in plain words.
 
 ```sh
 kibiina app key new publisher.key      # once, offline; write the 24 words on paper
+# The next line asks for the key's passphrase twice (ADR-0060).
 KIBIINA_APP_KEY=publisher.key KIBIINA_APP_VERSION=12 ./scripts/build-web.sh
 # copy examples/ledger-pwa/dist to the host
 ./scripts/check-host.sh https://app.example.com/
