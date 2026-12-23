@@ -98,6 +98,7 @@ fn the_roster_follows_the_circle_and_a_removed_device_is_cut_off() {
     let s2 = Secure {
         hub_secret: s.hub_secret,
         psk: s.psk,
+        secrets: s.secrets.clone(),
         roster: s.roster.clone(),
     };
     let r = blank
@@ -173,6 +174,7 @@ fn a_device_restored_with_only_the_hub_left_is_let_in_at_once() {
         Secure {
             hub_secret: s.hub_secret,
             psk: s.psk,
+            secrets: s.secrets.clone(),
             roster: s.roster.clone(),
         },
     );

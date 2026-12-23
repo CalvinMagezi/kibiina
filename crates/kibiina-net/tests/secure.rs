@@ -391,6 +391,7 @@ fn a_silent_hub_does_not_hold_the_hello_for_the_read_timeout() {
         device_secret: [1; 32],
         hub_public: kibiina_crypto::channel::public_of(&[2; 32]),
         psk: [3; 32],
+        older: Vec::new(),
     };
     let c = kibiina_net::HttpStore::secure_with_retry(url, link, retry);
     let t = std::time::Instant::now();

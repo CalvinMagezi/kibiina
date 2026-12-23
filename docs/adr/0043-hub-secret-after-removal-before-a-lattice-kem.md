@@ -1,6 +1,6 @@
 # ADR-0043: Change the hub's secret after a removal, and keep the lattice KEM for later
 
-Status: proposed. Not accepted and not built. It answers G-140 and would amend
+Status: accepted 2026-12-23 and built. It answers G-140 in part and amends
 ADR-0023 point 7.
 
 ## The problem
@@ -72,7 +72,25 @@ themselves (health, money transfers) is built on this, or lab numbers show 2.3 K
 a connection does not matter to anyone. When built, it uses X-Wing in the slot
 where the secret sits now, and no handshake of our own design (hard rule 1).
 
-## Question for the maintainer
+## Decided
 
-Build the secret change now and wait on the KEM, or also pay about 2.3 KB on
-every connection for the KEM now?
+The maintainer said yes on 2026-12-23: build the secret change, keep the KEM.
+
+## As built
+
+* The record is written by the first sync of an admin device that sees a removal
+  the newest record does not name, not by `remove` itself. So a removal made on
+  any build, or learned from another admin, is covered. It waits while a removed
+  device still holds the current key (ADR-0030).
+* The record names the removed devices. When two admins remove people at the
+  same time, the record that names the most removals wins, then the newest.
+* A device keeps up to three earlier secrets for a hub that has not heard yet,
+  and drops them once the hub answers to the newest.
+* The hub numbers each secret by the removals it was drawn after, so an admin
+  device that is behind cannot put an old one back in front.
+* `kibiina hub --new-secret` writes into the circle when the hub is one of its
+  admins (with `--every`). A plain hub cannot, so it throws the old secrets away
+  and every device links again.
+* A blind hub offers its X-Wing key inside the channel. About 2.5 KB once for
+  each removal.
+* A record is about 100 bytes, plus 72 for each removed device.

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod hub;
+mod hub_secret;
 mod usage;
 
 use kibiina_core::ids::DeviceId;
@@ -58,7 +59,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "hub",
-        "serve sealed files to your other devices: hub [--lan] [--plain] [--expect NUMBER] [--owner KEY] [--dir D] [--max-bytes N] [--every SECONDS]",
+        "serve sealed files to your other devices: hub [--lan] [--plain] [--expect NUMBER] [--owner KEY] [--dir D] [--max-bytes N] [--every SECONDS] [--new-secret]",
         "",
     ),
     (
@@ -304,6 +305,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--plain" => a.hub_opts.plain = true,
             "--owner" => a.hub_opts.owner = Some(value()?),
             "--expect" => a.hub_opts.expect = Some(value()?),
+            "--new-secret" => a.hub_opts.new_secret = true,
             "--allow-host" => a.hub_opts.allow_hosts.push(value()?),
             "--max-bytes" => {
                 a.hub_opts.max_bytes = Some(value()?.parse().map_err(|_| {
@@ -545,10 +547,23 @@ fn sync_road(p: &mut Profile, road: &hub::Road, say_where: bool) -> Result<(), S
 /// reached is said and skipped, as long as one of them worked.
 fn sync_once(p: &mut Profile, home: &Path) -> Result<(), String> {
     let roads = hub::roads(p, home)?;
-    if sync_roads(p, &roads)? {
+    let heard = sync_roads(p, &roads)?;
+    after_sync(p, home, &roads, heard);
+    Ok(())
+}
+
+/// What follows a round of syncing: the hub learns what it should, and this
+/// device takes the hub's new secret when the circle drew one (ADR-0043).
+fn after_sync(p: &Profile, home: &Path, roads: &[hub::Road], hub_answers: bool) {
+    for road in roads {
+        road.settle(home);
+    }
+    if hub_answers {
         tell_the_hub(p, home);
     }
-    Ok(())
+    if let Some(m) = hub_secret::follow(p, home) {
+        println!("{m}");
+    }
 }
 
 /// Tell the hub who the circle has, when this device is the one to say.
@@ -556,14 +571,18 @@ fn tell_the_hub(p: &Profile, home: &Path) {
     if let Some(m) = hub::push_roster(p, home) {
         println!("{m}");
     }
+    if let Some(m) = hub_secret::send(p, home) {
+        println!("{m}");
+    }
 }
 
 /// What the roads of a profile were made from. When it changes the loop makes
 /// them again.
-fn road_settings(p: &Profile) -> (Option<String>, Option<PathBuf>) {
+fn road_settings(p: &Profile, home: &Path) -> (Option<String>, Option<PathBuf>, Option<String>) {
     (
         p.hub().map(str::to_string),
         p.folder().map(Path::to_path_buf),
+        hub_secret::newest(home),
     )
 }
 
@@ -676,7 +695,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     }
     if cmd == "hub" && a.every.is_none() {
         // A hub that only serves needs no circle and no device key.
-        return hub::serve(&home, &a.hub_opts, None, |_, _| {});
+        return hub::serve(&home, &a.hub_opts, None, |_, _, _| {});
     }
     let mut p = Profile::open(&home, &a.label).map_err(e)?;
     // The name is fixed when a home is first opened, and any command opens it.
@@ -749,6 +768,11 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 "Removed {}. A new key was made for everyone else. Run `kibiina sync`.",
                 short(&gone)
             );
+            if p.hub().is_some() {
+                println!(
+                    "That sync also changes the secret between your devices and the hub, so the removed device's copy goes stale."
+                );
+            }
             if let Some(m) = hub::push_roster(&p, &home) {
                 println!("{m}");
             }
@@ -1067,7 +1091,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             // so errors are said and the loop goes on. The roads are made once,
             // so a hub connection and its listing cache last across rounds.
             let mut roads = hub::roads(&p, &home)?;
-            let mut made_for = road_settings(&p);
+            let mut made_for = road_settings(&p, &home);
             println!("Syncing every {secs} seconds. Press Ctrl-C to stop.");
             loop {
                 // Other commands run on this home while the loop sleeps: an `add`,
@@ -1076,12 +1100,16 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 if let Err(m) = p.catch_up() {
                     eprintln!("kibiina: could not read what other commands saved: {m}");
                 }
-                if road_settings(&p) != made_for {
+                if road_settings(&p, &home) != made_for {
                     match hub::roads(&p, &home) {
                         Ok(r) => {
+                            let now = road_settings(&p, &home);
+                            // A new secret alone has already been said.
+                            if (&now.0, &now.1) != (&made_for.0, &made_for.1) {
+                                println!("The hub or folder changed. Using the new one.");
+                            }
                             roads = r;
-                            made_for = road_settings(&p);
-                            println!("The hub or folder changed. Using the new one.");
+                            made_for = now;
                         }
                         Err(m) => {
                             eprintln!("kibiina: the new hub or folder is not usable yet: {m}")
@@ -1089,8 +1117,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                     }
                 }
                 match sync_roads(&mut p, &roads) {
-                    Ok(true) => tell_the_hub(&p, &home),
-                    Ok(false) => {}
+                    Ok(heard) => after_sync(&p, &home, &roads, heard),
                     Err(m) => eprintln!("kibiina: this round failed, trying again later: {m}"),
                 }
                 // Ctrl-C ends the loop between rounds, so count as we go.
@@ -1106,11 +1133,26 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 name: format!("the hub's own folder {}", dir.display()),
                 store: Box::new(kibiina_sync::DirBlindStore::new(dir)),
                 stats: None,
+                secret: None,
             }];
-            hub::serve(&home, &a.hub_opts, a.every, |roster, step| {
+            let mut opts = a.hub_opts.clone();
+            if opts.new_secret {
+                if p.may_write_hub_secret() {
+                    // The circle can carry the news, so nobody links again.
+                    p.ask_new_hub_secret().map_err(e)?;
+                    opts.new_secret = false;
+                    println!(
+                        "A new secret is being written into the circle. Devices move to it by themselves."
+                    );
+                } else {
+                    hub_secret::hub_forgot(&p, &home);
+                }
+            }
+            hub::serve(&home, &opts, a.every, |roster, secrets, step| {
                 if step == hub::Step::BeforeListening {
                     // What this device already holds says who may call (G-322).
                     hub::follow_circle(&p, roster);
+                    hub_secret::give_own_hub(&p, &home, secrets);
                     return;
                 }
                 // The hub's own folder is fixed, but the circle is not: records,
@@ -1125,6 +1167,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 // The circle decides who may use this hub. A device removed
                 // from it is cut off here at the next round.
                 hub::follow_circle(&p, roster);
+                hub_secret::give_own_hub(&p, &home, secrets);
             })?;
         }
         "link" => {

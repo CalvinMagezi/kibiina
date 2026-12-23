@@ -42,7 +42,7 @@ says it supersedes the old one.
 | 0040 | A listing comes in pages, one question says what is new, and each place has its own notes | proposed |
 | 0041 | An overtaken restore sends nothing, a restore can be run again, and a person can take over a dead one | proposed, amends 0017 |
 | 0042 | A wrong clock must not decide which version is the latest | proposed |
-| 0043 | Change the hub's secret after a removal, and keep the lattice KEM for later | proposed, would amend 0023 |
+| 0043 | Change the hub's secret after a removal, and keep the lattice KEM for later | accepted, amends 0023 |
 | 0044 | A sleeping next key, so a lost or stolen publisher key is not the end | proposed, would amend 0033 |
 | 0045 | Give each device a share of the hub, and never turn records away for pictures | proposed |
 | 0046 | Keys in the browser are locked with a key that cannot be exported | accepted, amends 0015 |
