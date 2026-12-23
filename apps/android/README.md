@@ -21,6 +21,7 @@ gradle -p apps/android :app:assembleLab
 ```
 
 Every downloaded library is checked against `gradle/verification-metadata.xml`.
-After adding or raising a dependency or plugin, record it with
+After adding or raising a dependency or plugin, delete `apps/android/.gradle`,
+`build` and `app/build` (G-493), record it with
 `gradle -p apps/android --write-verification-metadata sha256 <the tasks CI runs>`
 and read the change before committing it.
