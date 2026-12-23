@@ -1441,3 +1441,197 @@ fn old_records_come_in_from_a_file_one_on_each_line() {
     assert!(err.contains("not both"), "{err}");
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// ADR-0043 through the command: a removal changes the hub's secret, a device
+/// that was off follows by itself, and a leaked line can be thrown away.
+#[test]
+fn a_removal_changes_the_hubs_secret_and_the_others_follow_by_themselves() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    struct Stop(std::process::Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    fn start(args: &[&str]) -> (Stop, String, String) {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+            .args(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let child = Stop(child);
+        let (mut link, mut said) = (String::new(), String::new());
+        while let Some(Ok(l)) = lines.next() {
+            said.push_str(&l);
+            said.push('\n');
+            if let Some(rest) = l.trim().strip_prefix("kibiina link ") {
+                link = rest.to_string();
+            }
+            if l.contains("holds a secret") {
+                break;
+            }
+        }
+        assert!(link.starts_with("khub://"), "{said}");
+        std::thread::spawn(move || lines.for_each(drop));
+        (child, link, said)
+    }
+
+    let base = scratch("new-secret");
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (hub_home, a, b, c) = (p("hubhome"), p("a"), p("b"), p("c"));
+    let listen = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .to_string();
+    let args = ["hub", "--home", &hub_home, "--listen", &listen];
+    let (hub, line, _) = start(&args);
+    let ok = |args: &[&str]| {
+        let (code, out, err) = kibiina(args);
+        assert_eq!(code, Some(0), "{args:?}: {out}{err}");
+        out
+    };
+    let token = |home: &str| {
+        std::fs::read_to_string(std::path::Path::new(home).join("hub-link.token")).unwrap()
+    };
+
+    ok(&["init", "farm", "--home", &a, "--hub", &line]);
+    ok(&["sync", "--home", &a]);
+    for (home, name) in [(&b, "farm phone"), (&c, "old phone")] {
+        let request = ok(&["request", "--home", home, "--label", name]);
+        let request = request.lines().last().unwrap();
+        let invite = ok(&["invite", request, "--yes", "--home", &a]);
+        let invite = invite.lines().last().unwrap().to_string();
+        ok(&["link", &line, "--home", home]);
+        ok(&["join", &invite, "--home", home]);
+        ok(&["sync", "--home", &a]);
+        ok(&["sync", "--home", home]);
+    }
+    let first = token(&a);
+
+    let members = ok(&["members", "--home", &a]);
+    let gone = members
+        .lines()
+        .find(|l| l.contains("old phone"))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap()
+        .to_string();
+    let out = ok(&["remove", &gone, "--home", &a]);
+    assert!(out.contains("goes stale"), "{out}");
+    let out = ok(&["sync", "--home", &a]);
+    assert!(out.contains("The hub has the circle's new secret"), "{out}");
+    let second = token(&a);
+    assert_ne!(first, second);
+    // The record is not one a person sees.
+    assert!(!ok(&["list", "--home", &a]).contains("hub-secret"));
+
+    // The phone was off: it gets in with the old secret and takes the new one.
+    let out = ok(&["sync", "--home", &b]);
+    assert!(out.contains("This device has the new one"), "{out}");
+    assert_eq!(token(&b), second);
+    ok(&["sync", "--home", &b]);
+    // It has been answered with the new one, so the old one is gone.
+    assert!(!base.join("b/hub-link.older").exists());
+    // The removed phone is not let in, and never learns the new one. (`doctor`
+    // asks once; a sync would try for most of a minute.)
+    let (_, out, _) = kibiina(&["doctor", "--hub", "--home", &c]);
+    assert!(out.contains("secure hello"), "{out}");
+    assert_eq!(token(&c), first);
+
+    // The line leaked and nobody can carry the news to a plain hub: its
+    // secrets are thrown away and every device links again.
+    drop(hub);
+    let (hub, fresh, said) = start(&[
+        "hub",
+        "--home",
+        &hub_home,
+        "--listen",
+        &listen,
+        "--new-secret",
+    ]);
+    assert!(said.contains("The old secret is gone"), "{said}");
+    assert_ne!(fresh, line);
+    let (_, out, _) = kibiina(&["doctor", "--hub", "--home", &b]);
+    assert!(out.contains("out of date"), "{out}");
+    // The admin pastes the new line. Its next sync draws a secret that matches
+    // the circle and the hub again, and the phone follows once re-linked.
+    ok(&["link", &fresh, "--home", &a]);
+    let out = ok(&["sync", "--home", &a]);
+    assert!(out.contains("The hub has the circle's new secret"), "{out}");
+    ok(&["link", &fresh, "--home", &b]);
+    ok(&["sync", "--home", &b]);
+    ok(&["sync", "--home", &b]);
+    assert_eq!(token(&a), token(&b));
+    assert!(!base.join("b/hub-link.older").exists());
+    // Pasting the same line again, as a script would, changes nothing.
+    let held = token(&b);
+    ok(&["sync", "--home", &b, "--hub", &fresh]);
+    assert_eq!(token(&b), held);
+    drop(hub);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// A hub that is also an admin of the circle takes the new secret from its own
+/// copy, and `--new-secret` there needs nobody to link again.
+#[test]
+fn a_member_hub_takes_a_new_secret_from_its_own_copy() {
+    use std::io::{BufRead, BufReader};
+    use std::process::Stdio;
+
+    struct Stop(std::process::Child);
+    impl Drop for Stop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    let base = scratch("member-secret");
+    let home = base.join("hubhome").to_string_lossy().into_owned();
+    let (code, out, err) = kibiina(&["init", "farm", "--home", &home]);
+    assert_eq!(code, Some(0), "{out}{err}");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+        .args([
+            "hub",
+            "--home",
+            &home,
+            "--listen",
+            "127.0.0.1:0",
+            "--every",
+            "5",
+            "--new-secret",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let hub = Stop(child);
+    let mut links = Vec::new();
+    let mut said = String::new();
+    while let Some(Ok(l)) = lines.next() {
+        said.push_str(&l);
+        said.push('\n');
+        if let Some(rest) = l.trim().strip_prefix("kibiina link ")
+            && rest.starts_with("khub://")
+        {
+            links.push(rest.to_string());
+            if links.len() == 2 {
+                break;
+            }
+        }
+    }
+    assert_eq!(links.len(), 2, "{said}");
+    assert_ne!(links[0], links[1], "{said}");
+    assert!(said.contains("Devices move to it by themselves"), "{said}");
+    let kept = std::fs::read_to_string(base.join("hubhome/hub.secrets")).unwrap();
+    // The old one is still answered, so nobody is locked out.
+    assert_eq!(kept.lines().count(), 4, "{kept}");
+    drop(hub);
+    let _ = std::fs::remove_dir_all(&base);
+}

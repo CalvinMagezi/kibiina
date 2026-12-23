@@ -258,8 +258,12 @@ pub struct Link {
     pub device_secret: [u8; 32],
     /// The hub's public key, pinned from the link line.
     pub hub_public: [u8; 32],
-    /// The secret from the link line.
+    /// The newest secret this device holds: the one from the link line, or
+    /// one the circle has drawn since (ADR-0043).
     pub psk: [u8; 32],
+    /// Earlier secrets, tried in turn if the hub does not answer to `psk`.
+    /// Empty once the hub has answered to the newest.
+    pub older: Vec<[u8; 32]>,
 }
 
 fn read_len_prefixed(r: &mut impl Read) -> io::Result<Vec<u8>> {
@@ -275,8 +279,8 @@ fn read_len_prefixed(r: &mut impl Read) -> io::Result<Vec<u8>> {
 }
 
 /// Open the secure road from the device side: one message out, one back.
-pub fn connect(mut tap: Tap, link: &Link) -> io::Result<Wire> {
-    let (init, first) = channel::Initiator::start(&link.device_secret, &link.hub_public, &link.psk)
+pub fn connect(mut tap: Tap, link: &Link, psk: &[u8; 32]) -> io::Result<Wire> {
+    let (init, first) = channel::Initiator::start(&link.device_secret, &link.hub_public, psk)
         .map_err(|e| bad(&e.to_string()))?;
     let mut hello = Vec::with_capacity(6 + first.len());
     hello.extend_from_slice(MAGIC);
@@ -315,17 +319,23 @@ impl Hello {
 }
 
 /// Read a device's first message, after the four magic bytes were seen. Nothing
-/// is sent back until the hub decides to call [`Hello::accept`].
-pub fn hear(mut tap: Tap, hub_secret: &[u8; 32], psk: &[u8; 32]) -> io::Result<Hello> {
+/// is sent back until the hub decides to call [`Hello::accept`]. The message is
+/// tried against each of the hub's secrets, newest first.
+pub fn hear(mut tap: Tap, hub_secret: &[u8; 32], psks: &[[u8; 32]]) -> io::Result<Hello> {
     let mut magic = [0u8; 4];
     tap.read_exact(&mut magic)?;
     if &magic != MAGIC {
         return Err(bad("not a secure hello"));
     }
     let first = read_len_prefixed(&mut tap)?;
-    let caller = channel::Responder::new(hub_secret, psk)
-        .and_then(|r| r.read(&first))
-        .map_err(|e| bad(&e.to_string()))?;
+    let caller = psks
+        .iter()
+        .find_map(|psk| {
+            channel::Responder::new(hub_secret, psk)
+                .and_then(|r| r.read(&first))
+                .ok()
+        })
+        .ok_or_else(|| bad(&channel::ChannelError::Handshake.to_string()))?;
     Ok(Hello { caller, tap })
 }
 
