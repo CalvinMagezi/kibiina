@@ -1,4 +1,4 @@
-import { Db } from "./idb.js";
+import { Db, NotWriter } from "./idb.js";
 import { prepareImage, type PrepareOptions } from "./image.js";
 import type { RawEngine, WasmModule } from "./engine.js";
 import {
@@ -33,6 +33,9 @@ type Listener = () => void;
 
 const MAX_ROUNDS = 6;
 const FETCH_AT_ONCE = 6;
+/** Without Web Locks: how often the writing window says it is there, and how long it may be quiet. */
+const BEAT_MS = 2000;
+const STALE_MS = 15000;
 
 const READ_ONLY =
   "This window only shows the records. Another window of this app is the one that writes. Use that one, or close it.";
@@ -52,6 +55,11 @@ export class Kibiina {
   private chain: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setInterval>;
   private releaseLock?: () => void;
+  /** Without Web Locks: the writer's place this window holds, if it holds one (G-120). */
+  private holding: string | null = null;
+  /** The place under which the state in memory was read. Null where Web Locks do the work. */
+  private fence: string | null = null;
+  private beat?: ReturnType<typeof setInterval>;
 
   private constructor(
     private readonly opts: OpenOptions,
@@ -130,10 +138,11 @@ export class Kibiina {
   }
 
   private async takeWriterLock(): Promise<void> {
-    if (this.opts.lock === false || !("locks" in navigator)) {
+    if (this.opts.lock === false) {
       this.writer = true;
       return;
     }
+    if (!("locks" in navigator)) return this.takeWriterPlace();
     const name = `kibiina-writer-${this.opts.name}`;
     const first = await new Promise<boolean>((resolve) => {
       void navigator.locks.request(name, { ifAvailable: true }, async (lock) => {
@@ -155,9 +164,59 @@ export class Kibiina {
     });
   }
 
+  /**
+   * Web Locks are missing on a plain http address and in old browsers. There
+   * the writer's place is a record in the database: its holder renews it, and
+   * another window takes it when it is given up or goes quiet. Safety does not
+   * rest on the timing: every write checks the place in its own transaction.
+   */
+  private async takeWriterPlace(): Promise<void> {
+    this.fence = "";
+    let taking = false;
+    const take = async () => {
+      if (taking) return;
+      taking = true;
+      try {
+        const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16)).join("-");
+        // A window nobody is looking at only takes a place that was given up.
+        const quiet = document.visibilityState === "visible" ? STALE_MS : Infinity;
+        if (!(await this.db.claimWriter(token, quiet))) return;
+        this.holding = token;
+        // Read what another window wrote before this one took its place.
+        await this.reload();
+        if (this.holding !== token) return;
+        this.fence = token;
+        this.writer = true;
+        this.emit();
+      } finally {
+        taking = false;
+      }
+    };
+    await take();
+    const tick = async () => {
+      if (this.holding === null) await take();
+      else if (!(await this.db.renewWriter(this.holding))) await this.losePlace();
+    };
+    this.beat = setInterval(() => void tick().catch(() => undefined), BEAT_MS);
+    addEventListener("pagehide", () => {
+      if (this.holding !== null) void this.db.releaseWriter(this.holding).catch(() => undefined);
+    });
+  }
+
+  /** Another window writes now. Drop what is only in memory and show what it wrote. */
+  private async losePlace(): Promise<void> {
+    this.holding = null;
+    this.fence = "";
+    this.writer = false;
+    await this.reload();
+    this.emit();
+  }
+
   /** Give the writer lock up (a window closing politely). */
   close(): void {
     clearInterval(this.timer);
+    clearInterval(this.beat);
+    if (this.holding !== null) void this.db.releaseWriter(this.holding).catch(() => undefined);
     this.releaseLock?.();
     this.channel?.close();
     this.db.close();
@@ -174,7 +233,8 @@ export class Kibiina {
   private keepNote(): void {
     if (!this.writer || !this.engine.hasCircle()) return;
     const journal = this.engine.takeJournal();
-    this.chain = this.chain.then(() => this.db.apply(journal)).catch(() => undefined);
+    const fence = this.fence;
+    this.chain = this.chain.then(() => this.db.apply(journal, fence)).catch(() => undefined);
   }
 
   private needWriter(): void {
@@ -183,11 +243,21 @@ export class Kibiina {
 
   /** Make everything the engine changed durable, or undo it all. */
   private commit(): Promise<void> {
+    // Taken now: this call's changes, and the state they were made on. Call it
+    // right after the engine, with nothing awaited in between.
+    const engine = this.engine;
+    const fence = this.fence;
+    const journal = engine.takeJournal();
     const run = async () => {
-      const journal = this.engine.takeJournal();
       try {
-        await this.db.apply(journal);
+        // An earlier write failed and dropped the state these changes build on.
+        if (engine !== this.engine) throw new Error("not saved");
+        await this.db.apply(journal, fence);
       } catch (e) {
+        if (e instanceof NotWriter) {
+          await this.losePlace();
+          throw new KibiinaError(READ_ONLY, "read-only");
+        }
         // Nothing of this call was kept. Forget what the engine did in memory,
         // so memory and disk agree again, and say so (S42).
         await this.reload();

@@ -60,6 +60,38 @@ test("S43: a second window of the same device cannot write, and takes over when 
   await a.context.close();
 });
 
+test("G-120: without Web Locks, only one window writes, and one that slept through a take-over cannot", async () => {
+  const a = await device("nolock");
+  // As on a plain http address or an old browser: no Web Locks.
+  await a.context.addInitScript(() => delete Navigator.prototype.locks);
+  await a.page.reload();
+  await a.page.waitForFunction(() => window.__kibiina?.isWriter);
+  assert.equal(await a.page.evaluate(() => "locks" in navigator), false);
+  await startCircle(a);
+  await addRecord(a, "ledger.note", "from the first window");
+
+  const second = await a.context.newPage();
+  await second.goto(APP());
+  await second.waitForFunction(() => window.__kibiina);
+  assert.equal(await second.evaluate(() => window.__kibiina.isWriter), false);
+  assert.match(await text(second, "#notice"), /only shows the records/);
+
+  // The first window stops saying it is there, as a frozen one would. It does not know.
+  await a.page.evaluate(() => clearInterval(window.__kibiina.beat));
+  await second.waitForFunction(() => window.__kibiina.isWriter, null, { timeout: 40000 });
+  await second.evaluate(() => window.__kibiina.append("ledger.note", { text: "from the second window" }));
+
+  const late = await a.page.evaluate(() => window.__kibiina.append("ledger.note", { text: "too late" }).then(() => "wrote", (e) => e.message));
+  assert.match(late, /Another window/);
+  assert.equal(await a.page.evaluate(() => window.__kibiina.isWriter), false);
+  const kept = await second.evaluate(() => window.__kibiina.entries().map((e) => JSON.parse(e.text).text));
+  assert.deepEqual(kept.sort(), ["from the first window", "from the second window"]);
+  // And the first window now shows what the second wrote.
+  assert.equal(await a.page.evaluate(() => window.__kibiina.entries().length), 2);
+  assert.equal(await second.evaluate(() => window.__kibiina.forkCount()), 0);
+  await a.context.close();
+});
+
 test("S40: a change that never reached the database is not there after a crash, and the chain goes on without a gap", async () => {
   const a = await device("crash");
   await startCircle(a);

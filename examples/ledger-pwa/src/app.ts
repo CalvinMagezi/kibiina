@@ -102,15 +102,15 @@ let showWords: string[] | null = null;
 /**
  * A page opened from a plain http address on the local network (a laptop's
  * Wi-Fi number) is not a secure context. The browser then has no service
- * worker (so no offline use and no install), no Web Locks (so two windows can
- * both write) and no WebCrypto digest. Say so, on screen, because a phone has
+ * worker (so no offline use and no install), no Web Locks (the library then
+ * keeps the writer's place in the database) and no WebCrypto digest. Say so, on screen, because a phone has
  * no console. Opened from https, or from localhost, none of this applies (G-120).
  */
 function warnIfInsecure(): void {
   if (window.isSecureContext) return;
   const box = $("insecure");
   box.textContent =
-    "This address is not secure, so this app cannot work offline, two windows could write at once and the keys on this device are not locked. Open it from an https address, or from localhost.";
+    "This address is not secure, so this app cannot work offline and the keys on this device are not locked. Open it from an https address, or from localhost.";
   box.hidden = false;
 }
 
