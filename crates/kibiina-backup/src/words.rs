@@ -1,6 +1,7 @@
 //! The recovery phrase: eight words from a list of 2048, 11 bits each, 88 bits
 //! in all (Q2, spec 06). The words are the secret. This module only turns bits
-//! into words and back. Turning words into keys is `kibiina-crypto`.
+//! into words and back. Turning words into keys is `kibiina-crypto`. The same
+//! list holds a publisher's spare key as 24 words (ADR-0044).
 
 /// The list, one word per line, sorted.
 const LIST: &str = include_str!("wordlist-english.txt");
@@ -16,11 +17,17 @@ fn list() -> Vec<&'static str> {
     LIST.lines().collect()
 }
 
+/// Words that hold a publisher's spare key (ADR-0044): 256 bits of key and 8
+/// bits that catch a wrong word.
+pub const KEY_WORDS: usize = 24;
+/// Bytes that [`KEY_WORDS`] words hold.
+pub const KEY_BYTES: usize = KEY_WORDS * 11 / 8;
+
 /// Why a phrase was refused. Never says which word is *right*.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PhraseError {
     /// Wrong number of words.
-    Count { got: usize },
+    Count { want: usize, got: usize },
     /// A word that is not in the list. `position` counts from 1.
     Unknown { position: usize },
 }
@@ -28,13 +35,13 @@ pub enum PhraseError {
 impl core::fmt::Display for PhraseError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
-            PhraseError::Count { got } => {
-                write!(f, "the recovery phrase has {PHRASE_WORDS} words, not {got}")
+            PhraseError::Count { want, got } => {
+                write!(f, "the phrase has {want} words, not {got}")
             }
             PhraseError::Unknown { position } => {
                 write!(
                     f,
-                    "word {position} is not one of the recovery words: check how it is spelled"
+                    "word {position} is not in the word list: check how it is spelled"
                 )
             }
         }
@@ -45,10 +52,19 @@ impl std::error::Error for PhraseError {}
 
 /// Eight words for 11 bytes of entropy. Only the first 88 bits are used.
 pub fn encode(entropy: &[u8; PHRASE_BYTES]) -> Vec<&'static str> {
+    words_for(entropy)
+}
+
+/// 24 words for the 33 bytes of a spare key.
+pub fn encode_key(bytes: &[u8; KEY_BYTES]) -> Vec<&'static str> {
+    words_for(bytes)
+}
+
+fn words_for(entropy: &[u8]) -> Vec<&'static str> {
     let list = list();
     let mut acc: u32 = 0;
     let mut bits = 0;
-    let mut out = Vec::with_capacity(PHRASE_WORDS);
+    let mut out = Vec::with_capacity(entropy.len() * 8 / 11);
     for &b in entropy {
         acc = (acc << 8) | u32::from(b);
         bits += 8;
@@ -64,16 +80,33 @@ pub fn encode(entropy: &[u8; PHRASE_BYTES]) -> Vec<&'static str> {
 /// Read a phrase typed by a person: any case, any spacing, a word may be
 /// shortened to its first four letters (they are unique in the list).
 pub fn decode(text: &str) -> Result<[u8; PHRASE_BYTES], PhraseError> {
+    let mut out = [0u8; PHRASE_BYTES];
+    bytes_for(text, PHRASE_WORDS, &mut out)?;
+    Ok(out)
+}
+
+/// Read the 24 words of a spare key, typed as forgivingly as [`decode`]. The
+/// check byte is the caller's to judge.
+pub fn decode_key(text: &str) -> Result<[u8; KEY_BYTES], PhraseError> {
+    let mut out = [0u8; KEY_BYTES];
+    bytes_for(text, KEY_WORDS, &mut out)?;
+    Ok(out)
+}
+
+/// `out` holds exactly `want * 11` bits.
+fn bytes_for(text: &str, want: usize, out: &mut [u8]) -> Result<(), PhraseError> {
     let list = list();
     let words: Vec<String> = text
         .split(|c: char| c.is_whitespace() || c == ',' || c == '-')
         .filter(|w| !w.is_empty())
         .map(str::to_lowercase)
         .collect();
-    if words.len() != PHRASE_WORDS {
-        return Err(PhraseError::Count { got: words.len() });
+    if words.len() != want {
+        return Err(PhraseError::Count {
+            want,
+            got: words.len(),
+        });
     }
-    let mut out = [0u8; PHRASE_BYTES];
     let (mut acc, mut bits, mut at) = (0u32, 0, 0);
     for (i, w) in words.iter().enumerate() {
         let idx = list
@@ -101,7 +134,7 @@ pub fn decode(text: &str) -> Result<[u8; PHRASE_BYTES], PhraseError> {
         }
         acc &= (1 << bits) - 1;
     }
-    Ok(out)
+    Ok(())
 }
 
 /// The words as one line, the form that feeds key derivation: lower case,
@@ -160,8 +193,25 @@ mod tests {
             decode(&w.join(" ")),
             Err(PhraseError::Unknown { position: 3 })
         );
-        assert_eq!(decode("one two"), Err(PhraseError::Count { got: 2 }));
+        assert_eq!(
+            decode("one two"),
+            Err(PhraseError::Count { want: 8, got: 2 })
+        );
         assert!(decode("").is_err());
+    }
+
+    #[test]
+    fn twenty_four_words_hold_33_bytes() {
+        let bytes: [u8; KEY_BYTES] = core::array::from_fn(|i| (i * 97 + 13) as u8);
+        let words = encode_key(&bytes);
+        assert_eq!(words.len(), KEY_WORDS);
+        assert_eq!(decode_key(&words.join(" ")), Ok(bytes));
+        let short: Vec<&str> = words.iter().map(|w| &w[..4.min(w.len())]).collect();
+        assert_eq!(decode_key(&short.join("-")), Ok(bytes));
+        assert_eq!(
+            decode_key(&words[..8].join(" ")),
+            Err(PhraseError::Count { want: 24, got: 8 })
+        );
     }
 
     #[test]

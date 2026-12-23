@@ -2,11 +2,13 @@
 //! one app, and the carried file that holds it with its bytes.
 //!
 //! ```text
-//! manifest  = [ "kibiina-app/1", app, version, created_ms, prev | null, entry,
+//! manifest  = [ "kibiina-app/2", app, version, created_ms, prev | null, entry,
+//!               keys of the spare key,
 //!               [ [path, size, hash] ... sorted by path ] ]
 //! release   = [ manifest bytes, ed25519 public key, ed25519 signature,
 //!               1 (ML-DSA-65), ml-dsa public key, ml-dsa signature ]
-//! carried   = [ "kibiina-app-file/1", release bytes, [ file bytes ... ] ]
+//! carried   = [ "kibiina-app-file/2", release bytes, [ key change bytes ... ],
+//!               [ file bytes ... ] ]
 //! ```
 //!
 //! Both signatures must verify. The publisher's key is a seed of its own, not
@@ -17,11 +19,12 @@
 use std::collections::BTreeSet;
 
 use kibiina_core::cbor::{Dec, Enc};
-use kibiina_core::crypto::{Entropy, Hasher, Signer, Verifier};
+use kibiina_core::crypto::{Entropy, Hasher, Verifier};
 use kibiina_core::error::Error;
 use kibiina_core::ids::DeviceId;
-use kibiina_crypto::{Ed25519Signer, Ed25519Verifier, Suite, pq_sign};
+use kibiina_crypto::{Ed25519Verifier, Suite, pq_sign};
 
+use super::keys::{Identity, KeyChange, MAX_CHANGE_BYTES, MAX_CHANGES, ReleaseKey};
 use super::page::{START_PATH, WORKER_PATH};
 use super::secrets::find_secrets;
 use crate::blob::{MAX_BLOB_BYTES, content_hash};
@@ -29,8 +32,10 @@ use crate::keep::check_path;
 
 /// Domain label for everything in this module (spec 01).
 pub const LABEL: &str = "circle/v0/app";
-const MAGIC: &str = "kibiina-app/1";
-const MAGIC_FILE: &str = "kibiina-app-file/1";
+// Version 2 names the publisher's spare key (ADR-0044). Version 1 was never
+// pinned by a real phone and is not read.
+const MAGIC: &str = "kibiina-app/2";
+const MAGIC_FILE: &str = "kibiina-app-file/2";
 /// Most files in one release. A release entry must fit one entry (spec 03).
 pub const MAX_FILES: usize = 1000;
 /// Most bytes in one release, all files together (G-236).
@@ -38,11 +43,11 @@ pub const MAX_APP_BYTES: u64 = 64 << 20;
 const MAX_MANIFEST: usize = 256 << 10;
 const MAX_APP_NAME: usize = 48;
 
-fn bad(why: &'static str) -> Error {
+pub(super) fn bad(why: &'static str) -> Error {
     Error::BadEncoding(why)
 }
 
-fn h(parts: &[&[u8]]) -> [u8; 32] {
+pub(super) fn h(parts: &[&[u8]]) -> [u8; 32] {
     Suite::default().hasher.hash(LABEL, parts)
 }
 
@@ -85,13 +90,16 @@ pub struct Manifest {
     pub prev: Option<[u8; 32]>,
     /// The file a browser opens first.
     pub entry: String,
+    /// Keys hash of the publisher's spare key. It is part of the pin, so only
+    /// that spare can ever move a device to another key (ADR-0044).
+    pub spare: [u8; 32],
     pub files: Vec<FileEntry>,
 }
 
 impl Manifest {
     pub fn encode(&self) -> Vec<u8> {
         let mut e = Enc::new();
-        e.array(7)
+        e.array(8)
             .text(MAGIC)
             .text(&self.app)
             .uint(self.version)
@@ -100,7 +108,9 @@ impl Manifest {
             Some(p) => e.bytes(p),
             None => e.null(),
         };
-        e.text(&self.entry).array(self.files.len() as u64);
+        e.text(&self.entry)
+            .bytes(&self.spare)
+            .array(self.files.len() as u64);
         for f in &self.files {
             e.array(3).text(&f.path).uint(f.size).bytes(&f.hash);
         }
@@ -115,7 +125,7 @@ impl Manifest {
             return Err(bad("the release list is too big"));
         }
         let mut d = Dec::new(bytes);
-        if d.array()? != 7 || d.text(32)? != MAGIC {
+        if d.array()? != 8 || d.text(32)? != MAGIC {
             return Err(bad("not a release list this version reads"));
         }
         let app = d.text(MAX_APP_NAME)?.to_string();
@@ -128,6 +138,7 @@ impl Manifest {
             Some(d.bytes_exact::<32>()?)
         };
         let entry = d.text(240)?.to_string();
+        let spare = d.bytes_exact::<32>()?;
         let n = d.array()?;
         if n == 0 || n > MAX_FILES as u64 {
             return Err(bad("a release holds between 1 and 1000 files"));
@@ -170,6 +181,7 @@ impl Manifest {
             created_ms,
             prev,
             entry,
+            spare,
             files,
         };
         if m.encode() != bytes {
@@ -180,21 +192,6 @@ impl Manifest {
 
     pub fn total_bytes(&self) -> u64 {
         self.files.iter().map(|f| f.size).sum()
-    }
-}
-
-/// Who signed: the two public keys. Their hash is the **pin** a device keeps.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Identity {
-    pub ed: [u8; 32],
-    pub pq: Vec<u8>,
-}
-
-impl Identity {
-    /// All 256 bits of a hash over both keys, so a pin holds against a quantum
-    /// search too (spec 08 does the same for checkpoints).
-    pub fn fingerprint(&self) -> [u8; 32] {
-        h(&[b"pin", &self.ed, &self.pq])
     }
 }
 
@@ -215,70 +212,6 @@ pub fn parse_fingerprint(text: &str) -> Result<[u8; 32], Error> {
         .filter(|c| !c.is_whitespace() && *c != '-')
         .collect();
     kibiina_core::hex::decode_array::<32>(&clean)
-}
-
-/// The publisher's secret: 32 bytes, kept offline (ADR-0033). It is not a device key.
-pub struct ReleaseKey {
-    seed: [u8; 32],
-}
-
-impl ReleaseKey {
-    pub fn generate(entropy: &dyn Entropy) -> Self {
-        let mut seed = [0u8; 32];
-        entropy.fill(&mut seed);
-        Self { seed }
-    }
-
-    pub fn from_seed(seed: [u8; 32]) -> Self {
-        Self { seed }
-    }
-
-    pub fn seed(&self) -> &[u8; 32] {
-        &self.seed
-    }
-
-    fn ed(&self) -> Ed25519Signer {
-        Ed25519Signer::from_seed(h(&[b"ed-seed", &self.seed]))
-    }
-
-    pub fn identity(&self) -> Identity {
-        Identity {
-            ed: self.ed().device_id().0,
-            pq: pq_sign::release_public(&self.seed),
-        }
-    }
-
-    /// Sign a manifest with both keys. `None` only if the library cannot sign.
-    pub fn sign(&self, manifest: &Manifest, entropy: &dyn Entropy) -> Option<SignedRelease> {
-        let manifest_bytes = manifest.encode();
-        let ed = self.ed();
-        let ed_pub = ed.device_id().0;
-        let ed_sig = ed.sign(&ed_message(&manifest_bytes));
-        let pq_sig =
-            pq_sign::release_sign(&self.seed, &pq_message(&manifest_bytes, &ed_pub), entropy)?;
-        Some(SignedRelease {
-            manifest_bytes,
-            ed_pub,
-            ed_sig,
-            pq_pub: pq_sign::release_public(&self.seed),
-            pq_sig,
-        })
-    }
-}
-
-fn ed_message(manifest: &[u8]) -> [u8; 32] {
-    h(&[b"ed-statement", manifest])
-}
-
-/// The post-quantum signature covers the manifest, the Ed25519 key and the
-/// scheme, so none of them can be swapped for another (as in spec 08).
-fn pq_message(manifest: &[u8], ed_pub: &[u8; 32]) -> [u8; 32] {
-    h(&[
-        b"pq-statement",
-        manifest,
-        ed_pub,
-        &pq_sign::PQ_SUITE_MLDSA65.to_be_bytes(),
-    ])
 }
 
 /// A manifest with two signatures. Not yet checked: call [`SignedRelease::open`].
@@ -302,6 +235,21 @@ pub struct Opened {
 }
 
 impl SignedRelease {
+    pub(super) fn ed_message(manifest: &[u8]) -> [u8; 32] {
+        h(&[b"ed-statement", manifest])
+    }
+
+    /// The post-quantum signature covers the manifest, the Ed25519 key and the
+    /// scheme, so none of them can be swapped for another (as in spec 08).
+    pub(super) fn pq_message(manifest: &[u8], ed_pub: &[u8; 32]) -> [u8; 32] {
+        h(&[
+            b"pq-statement",
+            manifest,
+            ed_pub,
+            &pq_sign::PQ_SUITE_MLDSA65.to_be_bytes(),
+        ])
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut e = Enc::new();
         e.array(6)
@@ -340,10 +288,13 @@ impl SignedRelease {
         })
     }
 
-    pub fn identity(&self) -> Identity {
+    /// Who says they signed, with the spare its manifest names. Nothing is
+    /// checked here: see [`SignedRelease::open`].
+    pub fn identity(&self, manifest: &Manifest) -> Identity {
         Identity {
             ed: self.ed_pub,
             pq: self.pq_pub.clone(),
+            spare: manifest.spare,
         }
     }
 
@@ -352,11 +303,11 @@ impl SignedRelease {
     pub fn open(&self) -> Result<Option<Opened>, Error> {
         let ok = Ed25519Verifier.verify(
             &DeviceId(self.ed_pub),
-            &ed_message(&self.manifest_bytes),
+            &Self::ed_message(&self.manifest_bytes),
             &self.ed_sig,
         ) && pq_sign::release_verify(
             &self.pq_pub,
-            &pq_message(&self.manifest_bytes, &self.ed_pub),
+            &Self::pq_message(&self.manifest_bytes, &self.ed_pub),
             &self.pq_sig,
         );
         if !ok {
@@ -365,7 +316,7 @@ impl SignedRelease {
         let manifest = Manifest::decode(&self.manifest_bytes)?;
         Ok(Some(Opened {
             id: h(&[b"release", &self.manifest_bytes, &self.ed_pub]),
-            identity: self.identity(),
+            identity: self.identity(&manifest),
             manifest,
         }))
     }
@@ -376,6 +327,9 @@ impl SignedRelease {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Carried {
     pub release: SignedRelease,
+    /// The publisher's key changes so far, so a phone that missed one learns
+    /// it by the same road as the release (ADR-0044). Each proves itself.
+    pub changes: Vec<KeyChange>,
     /// In manifest order.
     pub files: Vec<Vec<u8>>,
 }
@@ -383,10 +337,14 @@ pub struct Carried {
 impl Carried {
     pub fn encode(&self) -> Vec<u8> {
         let mut e = Enc::new();
-        e.array(3)
+        e.array(4)
             .text(MAGIC_FILE)
             .bytes(&self.release.encode())
-            .array(self.files.len() as u64);
+            .array(self.changes.len() as u64);
+        for c in &self.changes {
+            e.bytes(&c.encode());
+        }
+        e.array(self.files.len() as u64);
         for f in &self.files {
             e.bytes(f);
         }
@@ -398,10 +356,18 @@ impl Carried {
             return Err(bad("the app file is too big"));
         }
         let mut d = Dec::new(bytes);
-        if d.array()? != 3 || d.text(32)? != MAGIC_FILE {
+        if d.array()? != 4 || d.text(32)? != MAGIC_FILE {
             return Err(bad("not an app file this version reads"));
         }
         let release = SignedRelease::decode(d.bytes(MAX_MANIFEST + 8192)?)?;
+        let n = d.array()?;
+        if n > MAX_CHANGES as u64 {
+            return Err(bad("too many key changes"));
+        }
+        let mut changes = Vec::with_capacity(n as usize);
+        for _ in 0..n {
+            changes.push(KeyChange::decode(d.bytes(MAX_CHANGE_BYTES)?)?);
+        }
         let n = d.array()?;
         if n > MAX_FILES as u64 {
             return Err(bad("too many files"));
@@ -411,7 +377,11 @@ impl Carried {
             files.push(d.bytes(MAX_BLOB_BYTES)?.to_vec());
         }
         d.end()?;
-        Ok(Self { release, files })
+        Ok(Self {
+            release,
+            changes,
+            files,
+        })
     }
 
     /// Does every file match the manifest in count, size and hash? The first
@@ -450,6 +420,17 @@ pub fn pack(
     entropy: &dyn Entropy,
 ) -> Result<Carried, Error> {
     check_app_name(input.app).map_err(bad)?;
+    // A phone that follows the change would refuse it, so do not make it.
+    if key
+        .changes()
+        .iter()
+        .filter_map(|c| c.last_good(input.app))
+        .any(|last_good| input.version <= last_good)
+    {
+        return Err(bad(
+            "the version must be higher than the last good one named at the key change",
+        ));
+    }
     if !find_secrets(&files, input.allow_secrets).is_empty() {
         return Err(bad(
             "a file looks like a key or a password, and a release is public",
@@ -481,6 +462,7 @@ pub fn pack(
         created_ms: input.created_ms,
         prev: input.prev,
         entry: input.entry.to_string(),
+        spare: *key.spare(),
         files: entries,
     };
     // Refuse here what a device would refuse later, so a bad release is never signed.
@@ -490,6 +472,7 @@ pub fn pack(
         .ok_or(bad("the post-quantum signature could not be made"))?;
     Ok(Carried {
         release,
+        changes: key.changes().to_vec(),
         files: files.into_iter().map(|(_, b)| b).collect(),
     })
 }

@@ -30,6 +30,9 @@ pub const LABEL_RELEASE_SEED: &str = "circle/v0/app-pq-seed";
 /// The ML-DSA context string for app releases. A checkpoint signature can never
 /// pass for a release, nor the other way round.
 const CONTEXT_RELEASE: &[u8] = b"kibiina/v0/app-release";
+/// The ML-DSA context string for a publisher's key change (ADR-0044), so a
+/// release can never pass for one.
+const CONTEXT_KEY_CHANGE: &[u8] = b"kibiina/v0/app-key-change";
 
 fn seed_from(signing_seed: &[u8; 32]) -> [u8; 32] {
     Sha256Hasher.hash(LABEL_SEED, &[signing_seed])
@@ -79,6 +82,22 @@ pub fn release_sign(
 ) -> Option<Vec<u8>> {
     let seed = Sha256Hasher.hash(LABEL_RELEASE_SEED, &[release_seed]);
     sign_with(seed, CONTEXT_RELEASE, message, entropy)
+}
+
+/// Sign a publisher's key change with the spare key, which the change makes the
+/// release key, so it is made from the same label (ADR-0044).
+pub fn key_change_sign(
+    release_seed: &[u8; 32],
+    message: &[u8],
+    entropy: &dyn Entropy,
+) -> Option<Vec<u8>> {
+    let seed = Sha256Hasher.hash(LABEL_RELEASE_SEED, &[release_seed]);
+    sign_with(seed, CONTEXT_KEY_CHANGE, message, entropy)
+}
+
+/// Check a key change signature (ADR-0044).
+pub fn key_change_verify(public: &[u8], message: &[u8], signature: &[u8]) -> bool {
+    verify_in(CONTEXT_KEY_CHANGE, public, message, signature)
 }
 
 /// Check a checkpoint signature. `false` on any failure, including a wrong length.
@@ -155,6 +174,10 @@ mod tests {
         let sig = release_sign(&seed, b"release", &OsEntropy).unwrap();
         assert!(release_verify(&public, b"release", &sig));
         assert!(!release_verify(&public, b"releases", &sig));
+        let change = key_change_sign(&seed, b"release", &OsEntropy).unwrap();
+        assert!(key_change_verify(&public, b"release", &change));
+        assert!(!key_change_verify(&public, b"release", &sig));
+        assert!(!release_verify(&public, b"release", &change));
         // Another context never accepts it, and the release key is not the
         // checkpoint key of the same seed.
         assert!(!verify(&public, b"release", &sig));

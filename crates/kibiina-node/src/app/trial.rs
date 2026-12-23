@@ -191,7 +191,9 @@ impl Installer {
     /// True when this device is running an older version than one it put
     /// aside, so the worker of the bad one should be replaced at once.
     pub(super) fn went_back(&self, inst: &Installed) -> Result<bool, Refusal> {
-        Ok(self.state()?.aside_above(inst.opened.manifest.version))
+        let s = self.state()?;
+        // A version a key change took out is bad in the same way.
+        Ok(s.taken_out.is_some() || s.aside_above(inst.opened.manifest.version))
     }
 
     /// The version that did not start on this device, while nothing newer has

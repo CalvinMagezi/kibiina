@@ -5,17 +5,19 @@
 
 pub mod circle;
 pub mod install;
+pub mod keys;
 pub mod page;
 pub mod release;
 pub mod secrets;
 pub mod serve;
 pub mod trial;
 
-pub use circle::{KIND_RELEASE, Offer, Outcome, UpdateReport};
-pub use install::{Checked, Installed, Installer, Refusal, Switched};
+pub use circle::{KIND_KEY_CHANGE, KIND_RELEASE, Offer, Outcome, UpdateReport};
+pub use install::{Applied, Checked, Installed, Installer, Moved, Refusal, Switched};
+pub use keys::{Followed, Identity, KeyChange, ReleaseKey, SpareKey, follow};
 pub use release::{
-    Carried, FileEntry, Identity, Manifest, PackInput, ReleaseKey, SignedRelease, pack,
-    parse_fingerprint, show_fingerprint,
+    Carried, FileEntry, Manifest, PackInput, SignedRelease, pack, parse_fingerprint,
+    show_fingerprint,
 };
 pub use secrets::find_secrets;
 pub use trial::{Opening, promises_to_confirm};

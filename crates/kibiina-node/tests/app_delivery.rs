@@ -14,7 +14,7 @@ use kibiina_crypto::OsEntropy;
 use kibiina_node::Profile;
 use kibiina_node::app::serve::Server;
 use kibiina_node::app::{
-    Carried, Installer, Outcome, PackInput, Refusal, ReleaseKey, SignedRelease, pack,
+    Carried, Installer, Outcome, PackInput, Refusal, ReleaseKey, SignedRelease, SpareKey, pack,
 };
 use kibiina_sync::DirBlindStore;
 
@@ -90,7 +90,11 @@ fn file_mut<'a>(c: &'a mut Carried, path: &str) -> &'a mut Vec<u8> {
 }
 
 fn key(seed: u8) -> ReleaseKey {
-    ReleaseKey::from_seed([seed; 32])
+    ReleaseKey::new(
+        [seed; 32],
+        SpareKey::from_seed([seed + 100; 32]).keys_hash(),
+        Vec::new(),
+    )
 }
 
 fn id_of(c: &Carried) -> [u8; 32] {

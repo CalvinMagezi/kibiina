@@ -15,7 +15,8 @@ use kibiina_crypto::OsEntropy;
 use kibiina_node::Profile;
 use kibiina_node::app::serve::{Server, choose_port, remember_port, remembered_port};
 use kibiina_node::app::{
-    Carried, Installer, Opening, Outcome, PackInput, Refusal, ReleaseKey, find_secrets, pack,
+    Carried, Installer, Opening, Outcome, PackInput, Refusal, ReleaseKey, SpareKey, find_secrets,
+    pack,
 };
 use kibiina_sync::{BlindStore, DirBlindStore, StoreError};
 
@@ -49,7 +50,11 @@ const PROMISE: &str = "<script src=/kibiina-start.js data-confirms-start></scrip
 const APART: u64 = 60_000;
 
 fn key(seed: u8) -> ReleaseKey {
-    ReleaseKey::from_seed([seed; 32])
+    ReleaseKey::new(
+        [seed; 32],
+        SpareKey::from_seed([seed + 100; 32]).keys_hash(),
+        Vec::new(),
+    )
 }
 
 fn pin(k: &ReleaseKey) -> [u8; 32] {
