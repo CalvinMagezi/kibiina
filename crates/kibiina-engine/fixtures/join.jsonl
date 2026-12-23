@@ -1,0 +1,26 @@
+# join: a blank device joins by pairing code, or by the long code road.
+# Made up values. The words and codes are throwaway examples.
+{"v":1,"event":"engine.ready","params":{"protocol":1,"engine_version":"0.0.0-fake","locked":false}}
+{"v":1,"id":1,"cmd":"engine.hello","params":{"protocol":1,"app_version":"0.0.0"}}
+{"v":1,"re":1,"ok":true,"result":{"protocol":1,"engine_version":"0.0.0-fake","locked":false,"has_circle":false,"features":["records","files","keeper","pairing","long_code"]}}
+{"v":1,"id":2,"cmd":"circle.status","params":{}}
+{"v":1,"re":2,"ok":true,"result":{"has_circle":false,"device_id":"d100000000000000000000000000000000000000000000000000000000000000","safe":false,"reasons":[],"unsent":0,"copies":0,"places":0,"words_checked":false,"data_today_bytes":0,"paused":false,"keeper":{"linked":false,"reachable":false}}}
+{"v":1,"id":3,"cmd":"join.start","params":{"ticket":"kibiina-example-ticket-not-real","device_name":"New phone"}}
+{"v":1,"event":"progress","params":{"for":3,"step":"connect"}}
+{"v":1,"event":"pair.check_number","params":{"for":3,"check_number":"482 913"}}
+{"wait":"join.confirm"}
+{"v":1,"event":"progress","params":{"for":3,"step":"wait_approval"}}
+{"v":1,"event":"progress","params":{"for":3,"step":"fetch","done":1,"total":3,"bytes":4096}}
+{"v":1,"event":"progress","params":{"for":3,"step":"check","done":3,"total":3,"bytes":12288}}
+{"v":1,"re":3,"ok":true,"result":{"circle_name":"Example farm"}}
+{"v":1,"id":4,"cmd":"join.confirm","params":{"target":3,"same":true}}
+{"v":1,"re":4,"ok":true,"result":{}}
+{"v":1,"id":5,"cmd":"join.state","params":{}}
+{"v":1,"re":5,"ok":true,"result":{"waiting":true,"check_number":"482 913"}}
+{"v":1,"id":6,"cmd":"join.request_code","params":{"device_name":"New phone"}}
+{"v":1,"re":6,"ok":true,"result":{"join_code":"kib1-req-example-not-real","check_number":"482 913"}}
+{"v":1,"id":7,"cmd":"join.with_invite","params":{"invite_code":"kib1-inv-example-not-real"}}
+{"v":1,"event":"progress","params":{"for":7,"step":"fetch"}}
+{"v":1,"re":7,"ok":true,"result":{"circle_name":"Example farm"}}
+{"v":1,"id":8,"cmd":"circle.status","params":{}}
+{"v":1,"re":8,"ok":true,"result":{"has_circle":true,"device_id":"d100000000000000000000000000000000000000000000000000000000000000","circle_name":"Example farm","device_name":"New phone","role":"writer","health":"green","safe":true,"reasons":[],"unsent":0,"copies":3,"places":2,"words_checked":true,"data_today_bytes":18400,"paused":false,"last_sync_ms":1797999940000,"words_tested_ms":1797913600000,"keeper":{"linked":true,"reachable":true,"last_ok_ms":1797999940000}}}
