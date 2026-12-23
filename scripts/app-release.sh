@@ -56,6 +56,15 @@ cp "$files/kibiina-app.exe" "$work/windows/"
 tar -C "$work/macos_apple_chip" -xf "$files/Kibiina-apple-chip.app.tar"
 tar -C "$work/macos_intel" -xf "$files/Kibiina-intel.app.tar"
 
+# The desktop programs must be the same build as the APK, or a computer would be told it
+# updated when it did not.
+for program in "$work/windows/kibiina-app.exe" \
+  "$work/macos_apple_chip/Kibiina.app/Contents/MacOS/kibiina-app" \
+  "$work/macos_intel/Kibiina.app/Contents/MacOS/kibiina-app"; do
+  LC_ALL=C grep -aqF "kibiina-build=$build;" "$program" ||
+    { echo "app-release.sh: ${program#"$work/"} is not build $build. Download the whole draft release again." >&2; exit 65; }
+done
+
 # pack <folder> <release name> <entry>
 pack() {
   local file="$out/$2-$build.kibapp"

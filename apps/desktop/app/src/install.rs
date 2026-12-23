@@ -72,7 +72,13 @@ pub fn uninstall() -> Result<(), String> {
     listed::remove().map_err(|e| e.to_string())?;
     // A program cannot remove itself: a command does it a few seconds later.
     let folder = places.folder.display();
-    Command::new("cmd")
+    // By full path and from System32: a `cmd` or `ping` planted in the folder
+    // this was started from is not run.
+    let system = std::env::var_os("SystemRoot")
+        .map(|r| std::path::PathBuf::from(r).join("System32"))
+        .ok_or("Windows did not say where it is")?;
+    Command::new(system.join("cmd.exe"))
+        .current_dir(&system)
         .raw_arg(format!(
             "/c ping -n 4 127.0.0.1 >nul & rmdir /s /q \"{folder}\""
         ))

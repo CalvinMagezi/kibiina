@@ -18,6 +18,10 @@ mod window;
 /// without one never updates itself.
 const BUILD_NUMBER: Option<&str> = option_env!("KIBIINA_BUILD_NUMBER");
 
+/// The same number as text in the program file, for the release script.
+#[used]
+static BUILD_MARK: &str = env!("KIBIINA_BUILD_MARK");
+
 fn main() -> ExitCode {
     let build = BUILD_NUMBER.and_then(|n| n.parse().ok()).unwrap_or(0);
     let mut args = std::env::args().skip(1);
