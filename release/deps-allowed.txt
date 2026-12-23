@@ -169,11 +169,19 @@ thiserror
 thiserror-impl
 vcpkg
 
+## Listing this machine's networks, to find a hub that moved (ADR-0052): kibiina-net
+# Not written here: it takes unsafe system calls (getifaddrs on Linux, macOS and
+# Android, GetAdaptersAddresses on Windows), which our crates forbid, and `std`
+# and `rustix` offer no way. It sends nothing. Without it a search reaches only
+# the default network, which misses a phone's hotspot and all of IPv6.
+if-addrs
+
 ## Reading the recovery words without showing them (G-035): kibiina-cli
 rpassword
 rtoolbox
 
-## Free disk space before a fetch, without unsafe code (G-281): kibiina-cli
+## System calls without unsafe code: free disk space (G-281, kibiina-cli) and an
+## IPv6-only socket (ADR-0052, kibiina-net)
 errno
 linux-raw-sys
 rustix

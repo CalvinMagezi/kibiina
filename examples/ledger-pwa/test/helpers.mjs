@@ -1,5 +1,6 @@
 // Shared by the browser scenarios: start a blind store and the app, and drive
 // the page the way a person would.
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -46,11 +47,44 @@ export async function startEnv(storePort, appPort) {
     await context.addInitScript((label) => localStorage.setItem("kibiina.label", label), name);
     const page = await context.newPage();
     page.on("pageerror", (e) => console.error(`[${name}] page error:`, e.message));
+    const seen = watch(page);
     await page.goto(`${env.APP}?store=${encodeURIComponent(env.STORE)}`);
     await page.waitForFunction(() => window.__kibiina);
-    return { name, context, page };
+    return { name, context, page, seen };
   };
   return env;
+}
+
+/** Remember what a page said and which requests it is still waiting for (G-347, G-483). */
+function watch(page) {
+  const lines = [];
+  const open = new Map();
+  const note = (line) => lines.push(line) > 20 && lines.shift();
+  page.on("console", (m) => note(`console ${m.type()}: ${m.text()}`));
+  page.on("pageerror", (e) => note(`page error: ${e.message}`));
+  page.on("request", (r) => open.set(r, `${r.method()} ${r.url()}`));
+  page.on("requestfinished", (r) => open.delete(r));
+  page.on("requestfailed", (r) => {
+    note(`request failed: ${r.method()} ${r.url()} ${r.failure()?.errorText}`);
+    open.delete(r);
+  });
+  return { lines, open };
+}
+
+/**
+ * Wait for something on a device's page. A loaded CI runner can take a while:
+ * wait long, and fail with what the page shows, said and is still waiting for.
+ */
+export async function waitFor(d, what, fn, arg = null, timeout = 120000) {
+  await d.page.waitForFunction(fn, arg, { timeout }).catch(async (e) => {
+    const notice = await d.page.locator("#notice").textContent({ timeout: 2000 }).catch(() => "(no answer from the page)");
+    throw new Error(
+      `${d.name ?? "device"}: gave up waiting for ${what}. The page says ${JSON.stringify(notice)}.\n` +
+        `Still waiting on: ${[...(d.seen?.open.values() ?? [])].join(", ") || "no request"}\n` +
+        (d.seen?.lines.join("\n") ?? ""),
+      { cause: e },
+    );
+  });
 }
 
 export const openDetails = (page) => page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
@@ -71,26 +105,30 @@ export async function addRecord(d, kind, what, amount = "") {
   await d.page.fill("#text", what);
   await d.page.fill("#amount", amount);
   await d.page.click("#add");
-  await d.page.waitForFunction((w) => [...document.querySelectorAll("#rows td")].some((t) => t.textContent.includes(w)), what);
+  await waitFor(d, "the new record", (w) => [...document.querySelectorAll("#rows td")].some((t) => t.textContent.includes(w)), what);
 }
 
 export async function syncNow(d) {
   await d.page.click("#sync");
-  // A loaded CI runner can take a while: wait long, fail with the page's own words.
-  await d.page.waitForFunction(() => document.getElementById("notice")?.textContent.startsWith("Done"), null, { timeout: 120000 }).catch(async (e) => {
-    throw new Error(`${d.name}: no "Done" after Sync now, the page says ${JSON.stringify(await d.page.locator("#notice").textContent())}`, { cause: e });
-  });
+  await waitFor(d, '"Done" after Sync now', () => document.getElementById("notice")?.textContent.startsWith("Done"));
 }
 
 export async function letIn(owner, joiner, role = "writer") {
   const request = await text(joiner.page, "#req");
+  const theirs = await text(joiner.page, "#mynumber");
   await openDetails(owner.page);
   await owner.page.fill("#rq", request);
+  // The owner compares the number with the one on the new device (spec 02).
+  assert.equal(await text(owner.page, "#rqnumber"), theirs);
+  await owner.page.check("#rqok");
   await owner.page.selectOption("#role", role);
   await owner.page.click("#invite");
-  await owner.page.waitForFunction(() => document.getElementById("invout")?.textContent.startsWith("kib1-inv-"));
+  await waitFor(owner, "the invite", () => document.getElementById("invout")?.textContent.startsWith("kib1-inv-"));
   const invite = await text(owner.page, "#invout");
+  const said = await text(owner.page, "#invoutnumber");
   await joiner.page.fill("#inv", invite);
+  assert.ok(said.includes(await text(joiner.page, "#invnumber")), "both screens show the same invite number");
+  await joiner.page.check("#invok");
   await joiner.page.click("#join");
-  await joiner.page.waitForSelector("#add", { timeout: 20000 });
+  await waitFor(joiner, "the records screen after Join", () => !!document.getElementById("add"), null, 60000);
 }

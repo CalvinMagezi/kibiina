@@ -37,6 +37,8 @@ relative's chat, this is the whole backup. It did not work.
   X-Wing (suite 2), and guessing the words from the file costs the same
   Argon2id work as guessing them from a store.
 * The file is about 1.3 KB larger.
+* The browser build has this road too (`restoreFromFile`). A page cannot write
+  over the old file, so it asks the person to save a new one in its place.
 * A file has no shared place where two devices can take turns (ADR-0017). Two
   restores from two copies of one old file both sign at the same seq. If those
   two devices later meet, the recovery member's log is forked, one of the two is

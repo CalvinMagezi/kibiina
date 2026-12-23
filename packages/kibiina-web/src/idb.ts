@@ -19,6 +19,15 @@ const UNREADABLE =
 /** Names in the small values that hold keys. Everything else there is not secret. */
 const isSecretName = (name: string): boolean => name.startsWith("key/");
 
+/** Another window holds the writer's place, so nothing of this write was kept. */
+export class NotWriter extends Error {}
+
+/** Which window writes, where the browser has no Web Locks (G-120). */
+interface Place {
+  token: string;
+  at: number;
+}
+
 export class Db {
   /** Null where the browser has no WebCrypto: the secrets are then kept as before. */
   private lockKey: CryptoKey | null = null;
@@ -194,22 +203,83 @@ export class Db {
     return { kvKeys, kvValues: opened, entryIds: ids, entryBytes: entries.map((e) => e.bytes), seen };
   }
 
-  /** Write one engine journal atomically. Resolves only when it is durable. */
-  async apply(journal: Journal): Promise<void> {
+  // ---- the writer's place, without Web Locks ---------------------------------------
+
+  /**
+   * Read the writer's place and, if `take` says so, change it, in one
+   * transaction. Transactions that touch the same store run one after another,
+   * across windows, so no two windows can both take it.
+   */
+  private place(take: (held: Place | undefined) => Place | null | undefined): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction("device", "readwrite");
+      const s = tx.objectStore("device");
+      let done = false;
+      const get = s.get("writer");
+      get.onsuccess = () => {
+        const next = take(get.result as Place | undefined);
+        if (next === undefined) return;
+        done = true;
+        if (next === null) s.delete("writer");
+        else s.put(next, "writer");
+      };
+      tx.oncomplete = () => resolve(done);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error("the write was cancelled"));
+    });
+  }
+
+  /** Take the place if nobody holds it, or its holder has been quiet for `staleMs`. */
+  claimWriter(token: string, staleMs: number): Promise<boolean> {
+    return this.place((held) =>
+      !held || Math.abs(Date.now() - held.at) > staleMs ? { token, at: Date.now() } : undefined,
+    );
+  }
+
+  /** Say the holder is still here. False: the place is no longer this one's. */
+  renewWriter(token: string): Promise<boolean> {
+    return this.place((held) => (held?.token === token ? { token, at: Date.now() } : undefined));
+  }
+
+  releaseWriter(token: string): Promise<boolean> {
+    return this.place((held) => (held?.token === token ? null : undefined));
+  }
+
+  /**
+   * Write one engine journal atomically. Resolves only when it is durable.
+   * With a `fence`, only the window holding that writer's place may write: the
+   * check is part of the same transaction, so a window that was asleep while
+   * another took over cannot add to the log.
+   */
+  async apply(journal: Journal, fence: string | null = null): Promise<void> {
     if (journal.length === 0) return;
     // Lock new keys first: a transaction closes itself if it has to wait for anything else.
     const locked = new Map<number, Uint8Array | Locked>();
     for (const [i, op] of journal.entries()) {
       if (op[0] === "kv" && isSecretName(op[1])) locked.set(i, await this.closed(`kv/${op[1]}`, op[2]));
     }
-    return this.write((tx) => {
+    let outOfTurn = false;
+    const put = (tx: IDBTransaction) => {
       for (const [i, op] of journal.entries()) {
         if (op[0] === "kv") tx.objectStore("kv").put(locked.get(i) ?? op[2], op[1]);
         else if (op[0] === "entry")
           tx.objectStore("entries").put({ author: op[1], seq: op[2], id: op[3], bytes: op[4] });
         else for (const n of op[1]) tx.objectStore("seen").put(1, n);
       }
-    });
+    };
+    try {
+      await this.write((tx) => {
+        if (fence === null) return put(tx);
+        const get = tx.objectStore("device").get("writer");
+        get.onsuccess = () => {
+          if ((get.result as Place | undefined)?.token === fence) return put(tx);
+          outOfTurn = true;
+          tx.abort();
+        };
+      });
+    } catch (e) {
+      throw outOfTurn ? new NotWriter() : e;
+    }
   }
 
   // ---- sealed pieces of photographs ----------------------------------------------
