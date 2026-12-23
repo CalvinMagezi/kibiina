@@ -6,6 +6,7 @@ const OPTIONS: &[&str] = &[
     "--folder",
     "--label",
     "--card",
+    "--from",
     "--store-hint",
     "--role",
     "--kinds",

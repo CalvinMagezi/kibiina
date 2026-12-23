@@ -1406,3 +1406,27 @@ fn a_device_is_let_in_only_after_the_numbers_are_compared() {
     );
     let _ = std::fs::remove_dir_all(&base);
 }
+
+#[test]
+fn old_records_come_in_from_a_file_one_on_each_line() {
+    let base = scratch("from");
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home, lines) = (p("a"), p("book.txt"));
+    assert_eq!(kibiina(&["init", "farm", "--home", &home]).0, Some(0));
+    std::fs::write(
+        &lines,
+        "\u{feff}12 litres\r\n\r\n  sold a calf  \nbought feed\n",
+    )
+    .unwrap();
+    let (code, out, err) = kibiina(&["add", "farm.note", "--from", &lines, "--home", &home]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Saved 3 records."), "{out}");
+    let (_, out, _) = kibiina(&["list", "--home", &home]);
+    for text in ["12 litres", "sold a calf", "bought feed"] {
+        assert!(out.contains(text), "{out}");
+    }
+    let (code, _, err) = kibiina(&["add", "farm.note", "x", "--from", &lines, "--home", &home]);
+    assert_ne!(code, Some(0));
+    assert!(err.contains("not both"), "{err}");
+    let _ = std::fs::remove_dir_all(&base);
+}

@@ -317,6 +317,27 @@ impl Circle {
             .collect()
     }
 
+    /// The last `n` entries of [`Circle::valid_replay`] that `keep` accepts, and
+    /// how many it accepts in all. A list view shows a screenful, so it should
+    /// not put the whole history in order to get it (G-090).
+    pub fn newest_valid(&self, n: usize, keep: impl Fn(&Entry) -> bool) -> (usize, Vec<&Entry>) {
+        let mut all: Vec<&Entry> = self
+            .log
+            .authors()
+            .flat_map(|a| self.log.chain(a))
+            .filter(|e| keep(e) && self.status_of(e) == Status::Valid)
+            .collect();
+        let total = all.len();
+        if n < total {
+            if n > 0 {
+                all.select_nth_unstable_by_key(total - n, |e| e.order_key());
+            }
+            all.drain(..total - n);
+        }
+        all.sort_by_key(|e| e.order_key());
+        (total, all)
+    }
+
     /// Hash over the ids of the entries that count. Two replicas with equal
     /// hashes agree on the history and on who was allowed to write it.
     pub fn state_hash(&self, hasher: &dyn Hasher) -> [u8; 32] {
