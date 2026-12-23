@@ -137,6 +137,8 @@ build: [`DOWNLOADS.md`](DOWNLOADS.md).
 |----------|--------|----------|
 | `App: Android APK` | Linux | T1. T6 and T9 fill the app |
 | `App: Android unit tests` | Linux | T6, with its first test |
+| `App: Android emulator` | Linux | T6. Android 8.0: install, kill, restart |
+| `App: Android lab signature` | Linux | T6, on `main` only (G-491) |
 | `App: desktop tests` | Linux | T7, with its first test |
 | `App: desktop dependency list` | Linux | T1 |
 | `App: Windows x86_64` | Windows | T1. T7 adds the desktop app |

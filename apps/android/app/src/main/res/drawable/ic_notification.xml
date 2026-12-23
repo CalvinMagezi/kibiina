@@ -1,0 +1,13 @@
+<!-- From apps/design/icon/notification.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="100"
+    android:viewportHeight="100">
+    <path android:fillColor="#FFFFFF" android:pathData="M36.50,19.00a13.5,13.5 0 1,0 27.00,0a13.5,13.5 0 1,0 -27.00,0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M65.98,40.42a13.5,13.5 0 1,0 27.00,0a13.5,13.5 0 1,0 -27.00,0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M54.72,75.08a13.5,13.5 0 1,0 27.00,0a13.5,13.5 0 1,0 -27.00,0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M18.28,75.08a13.5,13.5 0 1,0 27.00,0a13.5,13.5 0 1,0 -27.00,0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M7.02,40.42a13.5,13.5 0 1,0 27.00,0a13.5,13.5 0 1,0 -27.00,0z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M40.00,50.00a10,10 0 1,0 20.00,0a10,10 0 1,0 -20.00,0z" />
+</vector>

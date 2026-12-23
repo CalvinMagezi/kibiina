@@ -52,6 +52,7 @@ says it supersedes the old one.
 | 0050 | Our own Kibiina app for Android, Windows and macOS | accepted |
 | 0051 | The engine as a service: one owner of a home, JSON lines, cancel, back off, a sealed device key | proposed |
 | 0052 | A hub that changed its address is found again, with no typing | proposed, amends 0021 and 0023 |
+| 0054 | The Android shell: supervised engine, sealed device secret, staying alive | proposed |
 | 0055 | The desktop shell: tray and window processes, engine inside, the system key store | proposed |
 | 0059 | Private files on Windows: a list of their own, set with the tools Windows ships | accepted |
 | 0060 | The publisher key file is locked with a passphrase | accepted |

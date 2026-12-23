@@ -16,6 +16,8 @@ words in the text. Tapping one opens the screen that fixes it. They follow the e
 
 No signal: the first two are about exactly that, and fire from local time.
 
+Android groups these under one channel the person can turn off, named `screen.notify.channel`.
+
 ## Android service notification
 
 Quiet, ongoing, no sound, lowest importance the system allows:

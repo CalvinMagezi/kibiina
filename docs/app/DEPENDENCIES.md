@@ -40,6 +40,9 @@ Allowed:
 | Jetpack Compose, only if T6 shows the APK stays under its size target | Screens |
 | ZXing core, only if T5 chooses it over our own QR reader | Offline QR reading |
 
+Tests only, never in the app: JUnit 4 and `org.json` (the platform has its own
+`org.json`, but unit tests run without a phone).
+
 Not allowed: Play Services, Firebase, any analytics, crash, advertising or push
 library, any HTTP client (the engine does the network), any image loading
 library (the platform decodes images).
