@@ -77,7 +77,9 @@ export async function addRecord(d, kind, what, amount = "") {
 export async function syncNow(d) {
   await d.page.click("#sync");
   // A loaded CI runner can take a while: wait long, fail with the page's own words.
-  await d.page.waitForFunction(() => document.getElementById("notice")?.textContent.startsWith("Done"), null, { timeout: 120000 });
+  await d.page.waitForFunction(() => document.getElementById("notice")?.textContent.startsWith("Done"), null, { timeout: 120000 }).catch(async (e) => {
+    throw new Error(`${d.name}: no "Done" after Sync now, the page says ${JSON.stringify(await d.page.locator("#notice").textContent())}`, { cause: e });
+  });
 }
 
 export async function letIn(owner, joiner, role = "writer") {
