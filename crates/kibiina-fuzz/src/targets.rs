@@ -22,6 +22,7 @@ use kibiina_crypto::{Ed25519Signer, Suite};
 use kibiina_net::HubUrl;
 use kibiina_net::auth::Covered;
 use kibiina_net::http::{HeadError, MAX_HEAD, MAX_HEADERS, Timed, read_body, read_head};
+use kibiina_node::app::Choice;
 use kibiina_node::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, open_blob, seal_blob};
 use kibiina_node::bundle::{decode_bundle, encode_bundle};
 use kibiina_node::checkpoint::{Checkpoint, verify};
@@ -72,6 +73,7 @@ pub const TARGETS: &[Target] = &[
     ("snapshot_audit", crate::readers::snapshot_audit),
     ("code_noise", crate::readers::code_noise),
     ("code_file", crate::readers::code_file),
+    ("app_choice", app_choice),
 ];
 
 /// Run the target called `name`. Panics on an unknown name, so a typo in a
@@ -392,6 +394,13 @@ pub fn blob_round_trip(data: &[u8]) {
             assert_eq!(back, data);
         }
         Err(_) => assert!(data.is_empty()),
+    }
+}
+
+/// What an admin says about a circle app, as another member wrote it.
+pub fn app_choice(data: &[u8]) {
+    if let Ok(c) = Choice::decode(data) {
+        assert_eq!(c.encode(), data, "a choice has one byte string");
     }
 }
 

@@ -401,7 +401,21 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
             Err(e) => fail(&mut conn, &e, false),
         };
     }
+    // A circle app may not register a worker of its own: it would sit between
+    // the page and this server and could go on showing a version that was
+    // stopped or rolled back (ADR-0058). Browsers mark that one request.
     let path = target.split(['?', '#']).next().unwrap_or("");
+    let ours = path.strip_prefix('/') == Some(WORKER_PATH);
+    if s.sandbox.is_some() && header("service-worker").is_some() && !ours {
+        return reply(
+            &mut conn,
+            403,
+            "Forbidden",
+            &[],
+            b"no workers in a circle app",
+            false,
+        );
+    }
     let Some(path) = path
         .strip_prefix('/')
         .and_then(percent_decode)

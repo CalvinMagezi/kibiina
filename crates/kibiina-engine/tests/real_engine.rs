@@ -1095,6 +1095,18 @@ fn a_circle_app_from_the_file_to_two_phones_and_back() {
     let (status, script) = http(port, "GET", "/kibiina-start.js", &[], "");
     assert_eq!(status, 200);
     assert!(script.contains("window.kibiina") && !script.contains("serviceWorker"));
+    // No worker of the app's own: it could go on showing a stopped version.
+    assert_eq!(
+        http(
+            port,
+            "GET",
+            "/kibiina-start.js",
+            &[("Service-Worker", "script")],
+            ""
+        )
+        .0,
+        403
+    );
 
     // No key, a made-up key, a used ticket, another host or origin: all refused.
     assert_eq!(

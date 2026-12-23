@@ -84,7 +84,12 @@ impl Choice {
         }
         let mut stopped = BTreeSet::new();
         for _ in 0..n {
-            stopped.insert(d.uint()?);
+            let v = d.uint()?;
+            // In order and once each, so that one choice has one byte string.
+            if stopped.last().is_some_and(|last| v <= *last) {
+                return Err(bad("stopped versions out of order"));
+            }
+            stopped.insert(v);
         }
         d.end()?;
         Ok(Self {

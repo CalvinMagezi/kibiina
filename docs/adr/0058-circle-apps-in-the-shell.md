@@ -65,8 +65,9 @@ is about keeping it in a small box.
      with no publisher and no store involved. A stop is never undone; a fixed
      app is a higher version number.
 8. **A version that does not open is put aside** (ADR-0048) as before. The
-   shell serves no service worker: the engine has every file and works with no
-   signal, and a second copy in the browser would only get in the way.
+   shell serves no service worker and refuses the app's own: the engine has
+   every file and works with no signal, and a worker would sit between the page
+   and the engine and could go on showing a version the admin stopped.
 
 ## The box on Android
 

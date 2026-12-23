@@ -88,11 +88,13 @@ try {
     s.textContent = "window.inline = true";
     document.body.append(s);
     out.inline = window.inline ? "ran" : "blocked";
+    // Even one of the app's own files may not become a worker.
+    out.worker = await navigator.serviceWorker.register("app.js").then(() => "made", () => "refused");
     out.workers = (await navigator.serviceWorker.getRegistrations()).length;
     return out;
   }, elsewhere);
   await page.waitForTimeout(500);
-  if (tried.fetch !== "blocked" || tried.image !== "blocked" || tried.inline !== "blocked" || tried.workers !== 0) {
+  if (tried.fetch !== "blocked" || tried.image !== "blocked" || tried.inline !== "blocked" || tried.worker !== "refused" || tried.workers !== 0) {
     fail("the box leaks: " + JSON.stringify(tried));
   }
   if (reached !== 0) fail(`the page reached outside ${reached} time(s)`);

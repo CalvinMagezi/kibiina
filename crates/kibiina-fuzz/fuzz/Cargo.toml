@@ -257,3 +257,9 @@ name = "code_file"
 path = "fuzz_targets/code_file.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "app_choice"
+path = "fuzz_targets/app_choice.rs"
+test = false
+doc = false

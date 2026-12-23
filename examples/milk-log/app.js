@@ -66,8 +66,9 @@ by("add").addEventListener("submit", async (event) => {
   }
 });
 
-start().catch(() => {
-  by("who").textContent = window.kibiina
-    ? "Something went wrong. Close this and open the app again."
-    : "Open this app from inside Kibiina.";
+start().catch((e) => {
+  // app.closed: this page was not opened by Kibiina, or has been closed since.
+  by("who").textContent = !window.kibiina || e.code === "app.closed"
+    ? "Open this app from inside Kibiina."
+    : "Something went wrong. Close this and open the app again.";
 });
