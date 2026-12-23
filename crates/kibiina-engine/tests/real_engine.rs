@@ -450,6 +450,17 @@ fn one_circle_from_start_to_a_second_device_and_back() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Files under `home` that this process still holds, the lock file aside.
+#[cfg(target_os = "linux")]
+fn held_open(home: &Path) -> Vec<PathBuf> {
+    let home = home.canonicalize().unwrap();
+    std::fs::read_dir("/proc/self/fd")
+        .unwrap()
+        .filter_map(|f| std::fs::read_link(f.ok()?.path()).ok())
+        .filter(|p| p.starts_with(&home) && !p.ends_with("engine.lock"))
+        .collect()
+}
+
 #[test]
 fn an_admin_who_leaves_is_no_longer_listed() {
     let dir = scratch("leave");
@@ -464,6 +475,9 @@ fn an_admin_who_leaves_is_no_longer_listed() {
     b.ok("sync.now", "{}");
     let left = b.ok("circle.leave", r#"{"confirm":true}"#);
     assert_eq!(left.get("still_listed"), Some(&Json::Bool(false)));
+    // Windows cannot remove an open file, so neither worker may still hold one.
+    #[cfg(target_os = "linux")]
+    assert_eq!(held_open(&hb), Vec::<PathBuf>::new());
     a.ok("sync.now", "{}");
     let devices = a.ok("devices.list", "{}");
     let gone = list(&devices, "devices")
@@ -863,6 +877,10 @@ fn a_keeper_passes_records_between_devices_and_brings_one_back() {
         b.ok("link.check", "{}").get("reachable"),
         Some(&Json::Bool(false))
     );
+    // A keeper can be cleared too: nothing of the hub stays open (G-510).
+    a.ok("circle.delete_local", r#"{"confirm":true}"#);
+    #[cfg(target_os = "linux")]
+    assert_eq!(held_open(&dir.join("a")), Vec::<PathBuf>::new());
     a.stop();
     b.stop();
     c.stop();

@@ -124,6 +124,12 @@ pub(crate) enum Message {
     Run(Box<JobBox>),
     /// Something changed: sync soon.
     Nudge,
+    /// Let go of the database and stay away: the other worker is about to
+    /// remove its files.
+    Release {
+        closed: Sender<()>,
+        resume: Receiver<()>,
+    },
     Stop,
 }
 
@@ -176,6 +182,9 @@ const NO_HOME: &[&str] = &[
 pub(crate) struct Worker {
     pub shared: Arc<Shared>,
     pub nudge: Sender<Message>,
+    /// The front worker, known to the back worker only. The front never waits
+    /// for the back, so waiting this way round cannot lock up.
+    front: Option<Sender<Message>>,
     profile: Option<Profile>,
     /// The stores of the last round, and what they were made from.
     pub roads: Option<(api::sync::RoadKey, Vec<crate::road::Road>)>,
@@ -189,6 +198,7 @@ impl Worker {
         Self {
             shared,
             nudge,
+            front: None,
             profile: None,
             roads: None,
             generation: 0,
@@ -227,6 +237,24 @@ impl Worker {
     pub fn close(&mut self) {
         self.profile = None;
         self.roads = None;
+    }
+
+    /// Have the front worker let go of the database, and stay away until what
+    /// this returns is dropped. Windows cannot remove a file that is open
+    /// (G-510).
+    pub fn hold_front(&self) -> Option<Sender<()>> {
+        let front = self.front.as_ref()?;
+        let (closed, is_closed) = channel();
+        let (resume, resumed) = channel();
+        front
+            .send(Message::Release {
+                closed,
+                resume: resumed,
+            })
+            .ok()?;
+        // Fails at once if the front worker has ended: it holds nothing then.
+        let _ = is_closed.recv();
+        Some(resume)
     }
 
     /// Whether a circle is here, without making anything on a blank home.
@@ -276,6 +304,12 @@ fn front(mut w: Worker, jobs: &Receiver<Message>) {
         match m {
             Message::Run(job) => w.run(job.0),
             Message::Nudge => {}
+            Message::Release { closed, resume } => {
+                w.close();
+                let _ = closed.send(());
+                // Comes back when the other end is dropped, the files gone.
+                let _ = resume.recv();
+            }
             Message::Stop => break,
         }
     }
@@ -300,6 +334,8 @@ fn back(mut w: Worker, jobs: &Receiver<Message>) {
                 quiet = 0;
                 due = due.min(Instant::now() + SOON);
             }
+            // Only ever sent to the front worker.
+            Ok(Message::Release { .. }) => {}
             Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
                 w.shared.quiet_stop.store(false, Ordering::SeqCst);
@@ -360,9 +396,14 @@ pub fn serve(
         // own inside its thread.
         let (a, b) = (Arc::clone(&shared), Arc::clone(&shared));
         let (na, nb) = (back_tx.clone(), back_tx.clone());
+        let to_front = front_tx.clone();
         [
             std::thread::spawn(move || front(Worker::new(a, na), &front_rx)),
-            std::thread::spawn(move || back(Worker::new(b, nb), &back_rx)),
+            std::thread::spawn(move || {
+                let mut w = Worker::new(b, nb);
+                w.front = Some(to_front);
+                back(w, &back_rx);
+            }),
         ]
     });
     let mut shutdown = None;

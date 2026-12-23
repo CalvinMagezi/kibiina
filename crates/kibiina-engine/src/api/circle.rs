@@ -134,6 +134,8 @@ pub(crate) fn delete_local(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
 
 /// Delete this device's records and keys, and forget what the engine knew.
 fn empty(w: &mut Worker) -> Result<(), Failure> {
+    // Held to the end, so the front worker comes back to the new, blank home.
+    let _front = w.hold_front();
     w.close();
     super::keeper::halt(w);
     home::delete_own(&w.home()).map_err(|e| fail::file(&e))?;
