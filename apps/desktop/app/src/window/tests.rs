@@ -469,8 +469,8 @@ fn records_are_listed_added_and_corrected() {
     let mut t = Test::new("everyday", prefs(""));
     t.press("screen.nav.records");
     assert!(t.sees("Bought two bags of maize bran"));
-    t.press("screen.add_note.title");
-    t.write_in("screen.add_note.title", "Morning milk: 25 litres");
+    t.press("screen.records.add_note");
+    t.write_in("screen.add_note.label", "Morning milk: 25 litres");
     t.press("screen.add_note.save");
     assert_eq!(
         t.last("records.add").get("text").and_then(Json::as_str),
@@ -479,11 +479,12 @@ fn records_are_listed_added_and_corrected() {
     t.expect("screen.add_note.saved");
     t.press_text("Morning milk: 24 litres");
     t.press("screen.record.correct");
-    t.write_in("screen.add_note.title", "It was 23 litres");
+    t.write_in("screen.add_note.label", "It was 23 litres");
     t.press("screen.add_note.save");
     let text = t.last("records.add");
     let text = text.get("text").and_then(Json::as_str).unwrap();
-    assert!(text.starts_with("Corrects an older record ("), "{text}");
+    assert!(text.starts_with("Correction of: "), "{text}");
+    assert!(text.contains("“Morning milk: 24 litres"), "{text}");
     assert!(text.ends_with("It was 23 litres"), "{text}");
 }
 
@@ -491,7 +492,7 @@ fn records_are_listed_added_and_corrected() {
 fn every_place_in_the_side_list_opens() {
     let mut t = Test::new("everyday", prefs(""));
     for (place, then) in [
-        ("screen.nav.records", "screen.add_note.title"),
+        ("screen.nav.records", "screen.records.add_note"),
         ("screen.nav.files", "screen.files.keep_folder"),
         ("screen.nav.people", "screen.people.add"),
         ("screen.nav.more", "screen.more.group_safety"),
@@ -715,11 +716,13 @@ fn a_first_week_on_the_real_engine() {
 
     t.press("screen.nav.records");
     t.expect("screen.records.empty");
-    t.press("screen.add_note.title");
-    t.write_in("screen.add_note.title", "Morning milk: 24 litres");
+    t.press("screen.records.add_note");
+    t.write_in("screen.add_note.label", "Morning milk: 24 litres");
     t.press("screen.add_note.save");
     assert!(t.sees("Morning milk: 24 litres"));
     assert!(t.sees("Office computer"));
+    // Nothing else has it yet, so the list says so.
+    t.expect("screen.records.not_sent");
 
     t.press("screen.nav.files");
     t.picks.borrow_mut().push_back(folder.clone());

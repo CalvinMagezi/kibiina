@@ -19,6 +19,7 @@ const PREVIEW: usize = 200;
 
 #[derive(Clone)]
 struct Record {
+    id: String,
     author_id: String,
     author_name: String,
     ms: u64,
@@ -28,6 +29,7 @@ struct Record {
 impl Record {
     fn read(v: &Json) -> Self {
         Self {
+            id: text(v, "id"),
             author_id: text(v, "author_id"),
             author_name: text(v, "author_name"),
             ms: number(v, "ms"),
@@ -83,6 +85,26 @@ impl Records {
             "records"
         };
         cx.ask(what, "records.list", Json::Obj(fields));
+    }
+
+    /// This computer's records that have not left it. The engine counts them
+    /// but does not mark them (G-610), so they are taken to be its newest, as
+    /// on the phone. A filtered list cannot say which those are.
+    fn waiting_to_go(&self, cx: &Cx) -> Vec<&str> {
+        let Some(status) = &cx.status else {
+            return Vec::new();
+        };
+        let me = status.device_id.as_str();
+        let others = self.author.as_ref().is_some_and(|(id, _)| id != me);
+        if !self.query.trim().is_empty() || others {
+            return Vec::new();
+        }
+        self.records
+            .iter()
+            .filter(|r| r.author_id == me)
+            .take(usize::try_from(status.unsent).unwrap_or(usize::MAX))
+            .map(|r| r.id.as_str())
+            .collect()
     }
 
     fn reload(&mut self, cx: &mut Cx) {
@@ -179,7 +201,7 @@ impl Screen for Records {
         widgets::error(ui, self.error.as_ref().map(|e| cx.failed(e)));
         let may_write = cx.status.as_ref().is_some_and(|s| s.role != "reader");
         if may_write {
-            if widgets::main_button(ui, &cx.say("screen.add_note.title")) {
+            if widgets::main_button(ui, &cx.say("screen.records.add_note")) {
                 cx.push(AddNote::default());
             }
         } else {
@@ -203,13 +225,17 @@ impl Screen for Records {
             }
             return;
         }
+        let waiting = self.waiting_to_go(cx);
         let mut open = None;
         for record in &self.records {
             let mut preview: String = record.text.chars().take(PREVIEW).collect();
             if preview.len() < record.text.len() {
                 preview.push_str("...");
             }
-            let byline = record.byline(cx, &self.removed);
+            let mut byline = record.byline(cx, &self.removed);
+            if waiting.contains(&record.id.as_str()) {
+                byline = format!("{byline}. {}", cx.say("screen.records.not_sent"));
+            }
             if widgets::choice(ui, &preview, &byline, false) {
                 open = Some(record.clone());
             }
@@ -220,7 +246,7 @@ impl Screen for Records {
         }
         if let Some(next) = self.next.clone()
             && !cx.waiting("more")
-            && widgets::quiet_button(ui, &cx.say("screen.common.continue"))
+            && widgets::quiet_button(ui, &cx.say("screen.records.more"))
         {
             self.ask(cx, Some(next));
         }
@@ -252,6 +278,23 @@ impl Screen for RecordView {
     }
 }
 
+/// A new record that says what it corrects. There is no link between the two
+/// yet (G-611), so the old first line is quoted. The Android app writes the
+/// same words.
+fn correction(label: &str, old: &str, day: &str, text: &str) -> String {
+    let line = old.lines().next().unwrap_or_default();
+    let mut quote: String = line.chars().take(60).collect();
+    if quote.len() < line.len() {
+        quote = format!("{}…", quote.trim_end());
+    }
+    let what = if quote.is_empty() {
+        day.to_string()
+    } else {
+        format!("{day} “{quote}”")
+    };
+    format!("{label}: {what}\n{text}")
+}
+
 #[derive(Default)]
 struct AddNote {
     /// The record this one puts right, with the new text.
@@ -275,10 +318,12 @@ impl Screen for AddNote {
     }
 
     fn ui(&mut self, cx: &mut Cx, ui: &mut Ui) {
-        // For a new note the box's own label is the title.
-        if self.correcting.is_some() {
-            widgets::title(ui, &cx.say("screen.add_note.correcting"));
-        }
+        let title = if self.correcting.is_some() {
+            "screen.add_note.correcting"
+        } else {
+            "screen.add_note.title"
+        };
+        widgets::title(ui, &cx.say(title));
         if self.kept {
             widgets::note(ui, &cx.say("screen.add_note.draft"));
         }
@@ -286,19 +331,20 @@ impl Screen for AddNote {
             widgets::card(ui, |ui| widgets::line(ui, &old.text));
             widgets::note(ui, &cx.say("screen.add_note.correct_about"));
         }
-        let label = cx.say("screen.add_note.title");
+        let label = cx.say("screen.add_note.label");
         let written = match &mut self.correcting {
             Some((_, text)) => text,
             None => &mut cx.draft,
         };
         widgets::area(ui, &label, written);
-        // A correction says which record it puts right (G-631).
+        // A correction says which record it puts right, the way the phone
+        // writes it (G-611).
         let full = match &self.correcting {
-            Some((old, text)) => format!(
-                "{} ({})\n{}",
-                cx.say("screen.record.corrects"),
-                format::date(old.ms),
-                text.trim()
+            Some((old, text)) => correction(
+                &cx.say("screen.record.correction"),
+                &old.text,
+                &format::date(old.ms),
+                text.trim(),
             ),
             None => cx.draft.trim().to_string(),
         };
