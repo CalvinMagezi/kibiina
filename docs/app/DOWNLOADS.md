@@ -22,7 +22,8 @@ tool on their own machine.
 
 **These are test builds.** None is signed with a key of ours, so anyone who could
 change what you downloaded could change what runs. Take them only from this page.
-Do not put records you cannot lose in them.
+Do not put records you cannot lose in them. They cannot update themselves; real
+releases will, and [`UPDATES.md`](UPDATES.md) says how they are made.
 
 ## Android
 
@@ -57,7 +58,9 @@ keychain: allow it, or the app cannot open its records (G-583).
 
 Unzip to a folder that stays, then run `kibiina-app.exe`. It sits by the clock.
 If Windows warns that the publisher is unknown, choose **More info**, then
-**Run anyway**.
+**Run anyway**. To install it instead, rename it to `Kibiina-setup.exe` and open
+it: it copies itself to your own folder and adds a Start Menu entry. Remove it
+under Settings, Apps. Removing it keeps your records.
 
 ## Windows
 
