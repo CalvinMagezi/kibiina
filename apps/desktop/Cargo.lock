@@ -2644,6 +2644,7 @@ dependencies = [
  "kibiina-crypto",
  "kibiina-net",
  "kibiina-node",
+ "kibiina-qr",
  "kibiina-sync",
  "rustix 1.1.7",
 ]
@@ -2670,6 +2671,10 @@ dependencies = [
  "kibiina-store",
  "kibiina-sync",
 ]
+
+[[package]]
+name = "kibiina-qr"
+version = "0.0.0"
 
 [[package]]
 name = "kibiina-release"
