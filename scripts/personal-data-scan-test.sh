@@ -44,6 +44,11 @@ for bad in \
     expect_hit
     git reset -q bad.md; rm bad.md
 done
+# A publisher key file under any name: its first line gives it away.
+printf 'kibiina-app-''key/3\nargon2id 262144 3 1\n' > notes.txt
+git add notes.txt
+LEAK="argon2id" expect_hit
+git reset -q notes.txt; rm notes.txt
 
 # Private denylist: by file, and by environment variable.
 printf 'the Zebra Farm owner\n' > named.md

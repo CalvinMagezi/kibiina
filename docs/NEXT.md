@@ -41,7 +41,6 @@ are left, with one new one (G-486). `python3 -I scripts/gaps.py --open` lists th
 
 Code a cloud session can still write, most urgent first:
 
-- **G-467**, lock the publisher key file with a passphrase. Do this before the real key is made (ADR-0044).
 - **G-120**, a browser without Web Locks lets two windows write.
 - **G-326, G-327**, show which circle an invite came from, and the check number in the browser testbed.
 - **G-486, G-466**, fuzz the app delivery readers, and sign the key changes in a carried file.
@@ -78,7 +77,7 @@ the 14 day hub soak on a frozen build.
 - [ ] **From the red-team review** (`docs/RED-TEAM-2026-12.md`): G-134 is fixed (ADR-0030: two admins removing at once both hold, and a healing rotation closes the gap), G-136 (a far-future clock) and G-137 (a check number when adding a device) are fixed. G-139 is half done: move the denylist secret into an environment only `main` can use (`docs/RELEASING.md`, "Moving the denylist secret").
 - [ ] **Stop bad pushes on the server** (G-162), a repository setting.
 - [ ] **The release key** (G-166, Q32, ADR-0025), then the first tag (G-100).
-- [ ] **The publisher key** (ADR-0044): make it offline, after G-467. Write the 24 words on two papers, run `kibiina app key check`, and keep them in two buildings.
+- [ ] **The publisher key** (ADR-0044): make it offline, with a build that has the passphrase lock (ADR-0060). Six or more unrelated words for the passphrase. Write the 24 words on two papers, run `kibiina app key check`, and keep them in two buildings.
 - [ ] **Q39, where the browser app and its shared place live** (G-260, G-275, G-276), and how a first pin reaches a phone (G-230).
 - [ ] **The pilot:** who builds the gate book and where it starts (Q34, Q35, G-214), the farmer's slip (Q38, G-211), Luganda words (G-210), legal advice (G-009, G-215).
 - [ ] **Q29, where an agent's key lives** (G-056).

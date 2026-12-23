@@ -86,9 +86,10 @@ By hand:
 
 ```sh
 # The publisher, once, on a machine that is offline. Keep the file and a copy.
-# It prints the spare key on 24 words: write them on two papers, two buildings.
+# It asks for a passphrase, then prints the spare key on 24 words: write them on
+# two papers, two buildings.
 kibiina app key new publisher.key
-kibiina app key check publisher.key              # type the 24 words back
+kibiina app key check publisher.key              # passphrase, then the 24 words
 kibiina app key show publisher.key               # the fingerprint to hand out
 
 # Each release. The number goes up every time.
@@ -110,6 +111,21 @@ kibiina app clean --app dairy
 
 The pack step prints the release id. Give it to the next pack as `--prev`: a
 phone that never got a release in between then says so (it still updates).
+
+## The key file's passphrase (ADR-0060)
+
+The key file is sealed under a passphrase. `key show`, `key check`, `key change`
+and `pack` ask for it, and it is never shown as you type.
+
+- Use six or more unrelated words (at least 15 characters, plain letters). Keep
+  it apart from the key file and from the 24 words.
+- A new passphrase: `kibiina app key lock publisher.key --out publisher-new.key`.
+  Then delete the old file. Old copies still open with the old passphrase.
+- Forgotten: change keys with the 24 words and any release you packed (below).
+- A key file made before the lock signs nothing. `app key lock` locks a test
+  one. Do not use it for real: make a new key.
+- From a script the passphrase is the first line on standard input. `key change`
+  from a key file reads the old passphrase, the new one, then the words.
 
 ## Changing keys (ADR-0044)
 
@@ -210,7 +226,7 @@ Add each result to `LAB-RUN-1.md` under the device.
 ## Decided, and still open
 
 1. **Direction:** ADR-0033 to ADR-0035 accepted on 2026-12-06. Delivery half only.
-2. **The key:** the maintainer holds it offline, with a second copy elsewhere (ADR-0033, "Who holds the key"), and the spare on paper in two buildings (ADR-0044). The key file is not locked with a passphrase yet (G-467).
+2. **The key:** the maintainer holds it offline, with a second copy elsewhere (ADR-0033, "Who holds the key"), and the spare on paper in two buildings (ADR-0044). The key file is locked with a passphrase (ADR-0060).
 3. **Still open:** a second signer before more than one farm (G-239), whether the pin travels in the circle as an admin's `app.pin` entry (G-230), and the device checks above.
 
 ## Where the code is
@@ -218,6 +234,7 @@ Add each result to `LAB-RUN-1.md` under the device.
 | Path | What |
 |------|------|
 | `crates/kibiina-node/src/app/keys.rs` | the working key, the spare on 24 words, the key change (ADR-0044) |
+| `crates/kibiina-node/src/app/keyfile.rs` | the publisher's locked key file (ADR-0060) |
 | `crates/kibiina-node/src/app/release.rs` | the manifest, the two signatures, the carried file, `pack` |
 | `crates/kibiina-node/src/app/install.rs` | the pin, the rules, stage and switch, rollback, clean |
 | `crates/kibiina-node/src/app/circle.rs` | `app.release` entries, `app_put`, `app_update` |

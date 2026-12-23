@@ -5,6 +5,7 @@
 
 pub mod circle;
 pub mod install;
+pub mod keyfile;
 pub mod keys;
 pub mod page;
 pub mod release;
