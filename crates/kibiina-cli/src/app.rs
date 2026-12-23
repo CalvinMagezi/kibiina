@@ -2,6 +2,7 @@
 //! over `kibiina_node::app`. Most verbs need no circle: a release can be made
 //! on one machine, carried by any road and installed on another.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use kibiina_core::hex;
@@ -9,11 +10,13 @@ use kibiina_crypto::{OsEntropy, passlock};
 use kibiina_node::Profile;
 use kibiina_node::app::keyfile::{self, KeyFileError, leads_to};
 use kibiina_node::app::keys::MAX_CHANGES;
+use kibiina_node::app::release::Manifest;
+use kibiina_node::app::rule::Rule;
 use kibiina_node::app::serve::{Server, choose_port, remember_port, remembered_port};
 use kibiina_node::app::{
     Applied, Carried, Installer, KeyChange, Outcome, PackInput, Refusal, ReleaseKey, SpareKey,
-    UpdateReport, find_secrets, pack, parse_fingerprint, promises_to_confirm, read_folder,
-    show_fingerprint,
+    UpdateReport, file_hash, find_secrets, pack, parse_fingerprint, promises_to_confirm,
+    read_folder, show_fingerprint,
 };
 
 use super::{Args, friendly, hub};
@@ -217,6 +220,138 @@ fn show_spare(spare: &SpareKey) {
     println!("2. Keep the papers in two different buildings. No photo, no file, no message.");
 }
 
+/// Who else must approve a release, from `--witness <id>` (once each) and
+/// `--need N`. `None` when neither was said, `Some(None)` for `--witness none`.
+fn witness_flags(a: &Args) -> Result<Option<Option<Rule>>, String> {
+    let named: Vec<&str> = a
+        .app_opts
+        .iter()
+        .filter(|(k, _)| k == "--witness")
+        .map(|(_, v)| v.trim())
+        .collect();
+    let need = opt(a, "--need");
+    if named.is_empty() {
+        return match need {
+            Some(_) => Err("--need goes with --witness <id>, once for every witness".into()),
+            None => Ok(None),
+        };
+    }
+    if named == ["none"] && need.is_none() {
+        return Ok(Some(None));
+    }
+    let witnesses = named
+        .iter()
+        .map(|w| {
+            hex::decode_array::<32>(w).map_err(|_| {
+                "--witness is the 64 characters `kibiina app key witness-id` prints".to_string()
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let need = match need {
+        Some(n) => n
+            .parse()
+            .map_err(|_| "--need is how many witnesses must approve".to_string())?,
+        None if witnesses.len() == 1 => 1,
+        None => return Err("say how many of the witnesses must approve: --need <number>".into()),
+    };
+    Rule::new(need, witnesses)
+        .map(|r| Some(Some(r)))
+        .map_err(|e| friendly::plain(&e))
+}
+
+/// A witness who is the publisher, or their spare, protects nothing.
+fn not_own_witness(rule: Option<&Rule>, own: &[[u8; 32]]) -> Result<(), String> {
+    if rule.is_some_and(|r| r.witnesses().iter().any(|w| own.contains(w))) {
+        return Err("the publisher cannot be their own witness. Name a key another person keeps. Nothing was made".into());
+    }
+    Ok(())
+}
+
+fn say_rule(rule: &Rule) {
+    println!(
+        "Each release needs {} of {} witnesses to approve it before any phone runs it (kibiina app approve).",
+        rule.need(),
+        rule.witnesses().len()
+    );
+}
+
+/// Is the release exactly this folder? A witness who built or read the app says
+/// so here, because a release cannot be tried before it is approved.
+fn same_as(m: &Manifest, folder: &str) -> Result<(), String> {
+    let (files, _) = read_folder(Path::new(folder)).map_err(|e| friendly::plain(&e))?;
+    let mut here: BTreeMap<&str, [u8; 32]> = files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), file_hash(bytes)))
+        .collect();
+    let mut differ: Vec<&str> = m
+        .files
+        .iter()
+        .filter(|f| here.remove(f.path.as_str()) != Some(f.hash))
+        .map(|f| f.path.as_str())
+        .collect();
+    differ.extend(here.keys());
+    if differ.is_empty() {
+        return Ok(());
+    }
+    for path in differ {
+        println!("  differs: {path}");
+    }
+    Err(format!(
+        "the release is not the folder {folder}. Nothing was approved"
+    ))
+}
+
+/// `app approve`: a witness's yes to one release.
+fn approve(a: &Args, file: &str) -> Result<(), String> {
+    let e = |e: kibiina_core::Error| friendly::plain(&e);
+    let key_path = Path::new(need_opt(a, "--key", "key file")?);
+    let out = a.out.clone().ok_or("missing --out <file to write>")?;
+    let bytes = std::fs::read(file).map_err(|x| format!("could not read {file}: {x}"))?;
+    let mut c = Carried::decode(&bytes).map_err(e)?;
+    let opened = c
+        .release
+        .open_unapproved()
+        .map_err(e)?
+        .ok_or("the release is damaged or forged: a signature does not verify")?;
+    let m = &opened.manifest;
+    let Some(rule) = m.rule.clone() else {
+        return Err("this release asks for no approval".into());
+    };
+    if let Some(folder) = opt(a, "--same-as") {
+        same_as(m, folder)?;
+        println!("The files are the same as in {folder}.");
+    }
+    println!(
+        "{} version {}: {} files, {} bytes.",
+        m.app,
+        m.version,
+        m.files.len(),
+        m.total_bytes()
+    );
+    println!(
+        "Publisher: {}",
+        show_fingerprint(&opened.identity.fingerprint())
+    );
+    println!("Release id: {}", hex::encode(&opened.id));
+    println!(
+        "Approve only if the publisher told you this release id by another road, such as a call. If not, stop here."
+    );
+    let key = read_key(key_path)?;
+    let approval = key.approve(&c.release, &OsEntropy).map_err(e)?;
+    c.release.add_approval(approval);
+    let have = rule.approvals(&c.release.manifest_bytes, &c.release.approvals);
+    std::fs::write(&out, c.encode()).map_err(|x| x.to_string())?;
+    println!(
+        "Approved. {} now has {have} of the {} approvals it needs.",
+        out.display(),
+        rule.need()
+    );
+    if have < usize::from(rule.need()) {
+        println!("Send it to the next witness.");
+    }
+    Ok(())
+}
+
 /// The spare signs itself in as the working key and a new spare is made.
 fn change_key(a: &Args, from: &str) -> Result<(), String> {
     let e = |e: kibiina_core::Error| friendly::plain(&e);
@@ -238,18 +373,23 @@ fn change_key(a: &Args, from: &str) -> Result<(), String> {
     // The old key file, or any release it signed (if the key file or its
     // passphrase is lost).
     let bytes = std::fs::read(from).map_err(|x| format!("could not read {from}: {x}"))?;
-    let (old_keys, committed, mut changes) = if bytes.starts_with(keyfile::PREFIX.as_bytes()) {
+    let said = witness_flags(a)?;
+    let (old_keys, committed, mut changes, old_rule) = if bytes
+        .starts_with(keyfile::PREFIX.as_bytes())
+    {
         let key = unlock(&bytes, Path::new(from))?;
         (
             key.identity().keys_hash(),
             *key.spare(),
             key.changes().to_vec(),
+            key.rule().cloned(),
         )
     } else {
         let c = Carried::decode(&bytes).map_err(e)?;
+        // Only who signed is wanted here, approved or not.
         let opened = c
             .release
-            .open()
+            .open_unapproved()
             .map_err(e)?
             .ok_or("that release is damaged: a signature does not verify")?;
         if !leads_to(&c.changes, opened.identity.fingerprint()) {
@@ -259,6 +399,7 @@ fn change_key(a: &Args, from: &str) -> Result<(), String> {
             opened.identity.keys_hash(),
             opened.identity.spare,
             c.changes,
+            opened.identity.rule,
         )
     };
     if changes.len() >= MAX_CHANGES {
@@ -270,10 +411,23 @@ fn change_key(a: &Args, from: &str) -> Result<(), String> {
         return Err("those words are not the spare of that key. Nothing was made".into());
     }
     let next = SpareKey::generate(&OsEntropy);
-    let change =
-        KeyChange::sign(&spare, old_keys, next.keys_hash(), &apps, &OsEntropy).map_err(e)?;
+    // The rule stays unless something else was said. Only the spare can move it.
+    let rule = said.unwrap_or_else(|| old_rule.clone());
+    not_own_witness(rule.as_ref(), &[old_keys, committed, next.keys_hash()])?;
+    let change = KeyChange::sign_ruled(
+        &spare,
+        old_keys,
+        next.keys_hash(),
+        &apps,
+        (
+            old_rule.as_ref().map(Rule::hash),
+            rule.as_ref().map(Rule::hash),
+        ),
+        &OsEntropy,
+    )
+    .map_err(e)?;
     changes.push(change.clone());
-    let key = ReleaseKey::from_spare(&spare, next.keys_hash(), changes);
+    let key = ReleaseKey::from_spare(&spare, next.keys_hash(), changes).with_rule(rule);
     let statement = PathBuf::from(format!("{}.kibkey", out.display()));
     write_key(&out, &key, &passphrase)?;
     std::fs::write(&statement, change.encode()).map_err(|x| x.to_string())?;
@@ -286,6 +440,11 @@ fn change_key(a: &Args, from: &str) -> Result<(), String> {
         "New fingerprint, for phones installed from now on: {}",
         show_fingerprint(&key.identity().fingerprint())
     );
+    match key.rule() {
+        Some(rule) => say_rule(rule),
+        None if old_rule.is_some() => println!("No witness has to approve releases any more."),
+        None => {}
+    }
     for (app, last_good) in &change.apps {
         println!(
             "  {app}: versions above {last_good} from the old key stop running. Number the next release above {last_good}."
@@ -421,57 +580,70 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
             .ok_or_else(|| format!("missing {what}; try `kibiina app` for the list"))
     };
     match verb(a) {
-        "key" => {
-            match arg(1, "new, show, check, change or lock")?.as_str() {
-                "new" => {
-                    let path = PathBuf::from(arg(2, "a file to keep the key in")?);
-                    must_not_exist(&path)?;
-                    let passphrase = new_passphrase()?;
-                    let (key, spare) = ReleaseKey::generate(&OsEntropy);
-                    write_key(&path, &key, &passphrase)?;
-                    println!("Made the publisher key in {}.", path.display());
-                    println!(
-                        "Its fingerprint: {}",
-                        show_fingerprint(&key.identity().fingerprint())
-                    );
-                    println!(
-                        "Keep the file offline and keep a second copy somewhere else. Whoever holds it can put code on every phone that trusts this fingerprint."
-                    );
-                    println!(
-                        "Give the fingerprint to each person who installs, by a road that is not the release itself."
-                    );
-                    println!();
-                    show_spare(&spare);
-                    println!(
-                        "3. Check the paper: kibiina app key check {}",
-                        path.display()
-                    );
-                    println!(
-                        "If the key file is lost or stolen, these words change every phone to a new key. If both are lost, each phone needs a visit."
-                    );
-                    println!(
-                        "If you forget the passphrase, the words and any release you packed make a new key. Keep the passphrase apart from the key file and from the words."
-                    );
-                    Ok(())
+        "key" => match arg(1, "new, show, witness-id, check, change or lock")?.as_str() {
+            "new" => {
+                let path = PathBuf::from(arg(2, "a file to keep the key in")?);
+                must_not_exist(&path)?;
+                let rule = witness_flags(a)?.flatten();
+                let passphrase = new_passphrase()?;
+                let (key, spare) = ReleaseKey::generate(&OsEntropy);
+                not_own_witness(rule.as_ref(), &[key.identity().keys_hash(), *key.spare()])?;
+                let key = key.with_rule(rule);
+                write_key(&path, &key, &passphrase)?;
+                println!("Made the publisher key in {}.", path.display());
+                println!(
+                    "Its fingerprint: {}",
+                    show_fingerprint(&key.identity().fingerprint())
+                );
+                if let Some(rule) = key.rule() {
+                    say_rule(rule);
                 }
-                "check" => {
-                    let key = read_key(Path::new(&arg(2, "the key file")?))?;
-                    if read_spare(a.show)?.keys_hash() != *key.spare() {
-                        return Err("these words are NOT the spare of that key. Check the paper word by word".into());
-                    }
-                    println!("These words are the spare of that key.");
-                    Ok(())
-                }
-                "change" => change_key(a, &arg(2, "the old key file or a release it signed")?),
-                "lock" => lock_key(a, Path::new(&arg(2, "the key file")?)),
-                "show" => {
-                    let key = read_key(Path::new(&arg(2, "the key file")?))?;
-                    println!("{}", show_fingerprint(&key.identity().fingerprint()));
-                    Ok(())
-                }
-                _ => Err("app key new, show, check, change or lock, then <file>".into()),
+                println!(
+                    "Keep the file offline and keep a second copy somewhere else. Whoever holds it can put code on every phone that trusts this fingerprint."
+                );
+                println!(
+                    "Give the fingerprint to each person who installs, by a road that is not the release itself."
+                );
+                println!();
+                show_spare(&spare);
+                println!(
+                    "3. Check the paper: kibiina app key check {}",
+                    path.display()
+                );
+                println!(
+                    "If the key file is lost or stolen, these words change every phone to a new key. If both are lost, each phone needs a visit."
+                );
+                println!(
+                    "If you forget the passphrase, the words and any release you packed make a new key. Keep the passphrase apart from the key file and from the words."
+                );
+                Ok(())
             }
-        }
+            "check" => {
+                let key = read_key(Path::new(&arg(2, "the key file")?))?;
+                if read_spare(a.show)?.keys_hash() != *key.spare() {
+                    return Err(
+                        "these words are NOT the spare of that key. Check the paper word by word"
+                            .into(),
+                    );
+                }
+                println!("These words are the spare of that key.");
+                Ok(())
+            }
+            "change" => change_key(a, &arg(2, "the old key file or a release it signed")?),
+            "lock" => lock_key(a, Path::new(&arg(2, "the key file")?)),
+            "show" => {
+                let key = read_key(Path::new(&arg(2, "the key file")?))?;
+                println!("{}", show_fingerprint(&key.identity().fingerprint()));
+                Ok(())
+            }
+            "witness-id" => {
+                let key = read_key(Path::new(&arg(2, "the key file")?))?;
+                println!("{}", hex::encode(&key.identity().keys_hash()));
+                Ok(())
+            }
+            _ => Err("app key new, show, witness-id, check, change or lock, then <file>".into()),
+        },
+        "approve" => approve(a, &arg(1, "the app file")?),
         "pack" => {
             let folder = arg(1, "the folder with the app")?;
             let key_path = Path::new(need_opt(a, "--key", "key file")?);
@@ -516,7 +688,7 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
             .map_err(e)?;
             let opened = c
                 .release
-                .open()
+                .open_unapproved()
                 .map_err(e)?
                 .ok_or("the release did not verify after signing")?;
             std::fs::write(&out, c.encode()).map_err(|x| x.to_string())?;
@@ -531,6 +703,14 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                 "Release id (give it to the next pack as --prev): {}",
                 hex::encode(&opened.id)
             );
+            if let Some(rule) = key.rule() {
+                println!(
+                    "No phone will run it yet: it needs {} of {} witnesses. Send {} and the release id to a witness, the id by another road.",
+                    rule.need(),
+                    rule.witnesses().len(),
+                    out.display()
+                );
+            }
             for (path, why) in &skipped {
                 println!("  left out: {path} ({why})");
             }
@@ -683,6 +863,12 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
         }
         "" => {
             println!("kibiina app key new <file> | key show <file> | key check <file> [--show]");
+            println!(
+                "kibiina app key witness-id <file>       (to name a witness: key new or change --witness ID [--need N])"
+            );
+            println!(
+                "kibiina app approve <file> --key <witness key> --out <file> [--same-as <folder>]"
+            );
             println!(
                 "kibiina app key change <old key file or release> --last-good APP=N --out <new key file> [--show]"
             );

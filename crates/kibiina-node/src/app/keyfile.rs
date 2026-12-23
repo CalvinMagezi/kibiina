@@ -11,8 +11,10 @@
 //!  <sealed secret, hex>
 //! ```
 //!
-//! The sealed secret holds one line each for the seed, the spare's keys hash
-//! and every change. Version 2 held those lines in the clear. It is read only
+//! The sealed secret holds one line each for the seed, the spare's keys hash,
+//! the witness rule if there is one (ADR-0063, `rule <need> <id> ...`) and
+//! every change. A program from before rules calls such a file damaged.
+//! Version 2 held those lines in the clear. It is read only
 //! to lock it (`app key lock`), never to sign. Nothing here touches a disk.
 
 use kibiina_core::crypto::Entropy;
@@ -21,6 +23,7 @@ use kibiina_crypto::passlock::{self, Locked};
 use kibiina_crypto::recovery::Argon;
 
 use super::keys::{KeyChange, ReleaseKey};
+use super::rule::Rule;
 
 const MAGIC: &str = "kibiina-app-key/3";
 /// The same lines in the clear (before ADR-0060).
@@ -74,11 +77,28 @@ fn body(key: &ReleaseKey) -> String {
         hex::encode(key.seed()),
         hex::encode(key.spare())
     );
+    if let Some(rule) = key.rule() {
+        text.push_str(&format!("rule {}", rule.need()));
+        for w in rule.witnesses() {
+            text.push(' ');
+            text.push_str(&hex::encode(w));
+        }
+        text.push('\n');
+    }
     for c in key.changes() {
         text.push_str(&hex::encode(&c.encode()));
         text.push('\n');
     }
     text
+}
+
+fn parse_rule(line: &str) -> Option<Rule> {
+    let mut words = line.split_whitespace().skip(1);
+    let need = words.next()?.parse().ok()?;
+    let witnesses = words
+        .map(|w| hex::decode_array::<32>(w).ok())
+        .collect::<Option<Vec<_>>>()?;
+    Rule::new(need, witnesses).ok()
 }
 
 /// The changes must be signed and lead, one to the next, to `fingerprint`.
@@ -93,12 +113,17 @@ fn parse_body<'a>(mut lines: impl Iterator<Item = &'a str>) -> Result<ReleaseKey
     let mut hash = || hex::decode_array::<32>(lines.next()?.trim()).ok();
     let seed = hash().ok_or(Damaged)?;
     let spare = hash().ok_or(Damaged)?;
+    let mut lines = lines.peekable();
+    let rule = match lines.next_if(|l| l.starts_with("rule ")) {
+        Some(line) => Some(parse_rule(line).ok_or(Damaged)?),
+        None => None,
+    };
     let changes = lines
         .filter(|l| !l.trim().is_empty())
         .map(|l| KeyChange::decode(&hex::decode(l.trim()).ok()?).ok())
         .collect::<Option<Vec<_>>>()
         .ok_or(Damaged)?;
-    let key = ReleaseKey::new(seed, spare, changes);
+    let key = ReleaseKey::new(seed, spare, changes).with_rule(rule);
     leads_to(key.changes(), key.identity().fingerprint())
         .then_some(key)
         .ok_or(Damaged)
@@ -258,6 +283,20 @@ mod tests {
         }
         // Moved through a Windows machine it still opens.
         assert!(open(f.replace('\n', "\r\n").as_bytes(), PASS).is_ok());
+    }
+
+    #[test]
+    fn the_witness_rule_is_kept_with_the_key() {
+        let rule = Rule::new(1, vec![[7; 32], [8; 32]]).unwrap();
+        let spare = SpareKey::from_seed([2; 32]).keys_hash();
+        let k = ReleaseKey::new([1; 32], spare, Vec::new()).with_rule(Some(rule));
+        let f = lock(&k, PASS, TEST_ONLY_WEAK, &OsEntropy).unwrap();
+        let back = open(f.as_bytes(), PASS).unwrap();
+        assert_eq!(back.rule(), k.rule());
+        assert_eq!(back.identity().fingerprint(), k.identity().fingerprint());
+        // A damaged rule is refused, never dropped.
+        let bad = format!("{PLAIN_MAGIC}\n{}", body(&k).replace("rule 1", "rule 3"));
+        assert!(read_unlocked(bad.as_bytes()).is_err());
     }
 
     #[test]

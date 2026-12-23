@@ -73,6 +73,7 @@ pub fn pack(
         prev: input.prev,
         entry: input.entry.to_string(),
         spare: *key.spare(),
+        rule: key.rule().cloned(),
         files: entries,
     };
     // Refuse here what a device would refuse later, so a bad release is never signed.
