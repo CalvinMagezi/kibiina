@@ -63,6 +63,9 @@ def contract():
         "error": errors,
         "attention": set(re.findall(r"`([a-z_]+)`", section("Attention codes"))),
         "step": set(re.findall(r"`([a-z_]+)`", section("Progress steps"))),
+        "skip": set(re.findall(r"`([a-z_]+)`", section("Why a file was left out"))),
+        "check": set(re.findall(r"`([a-z_]+)`", section("Doctor checks"))),
+        "fix": set(re.findall(r"`([a-z_]+)`", section("Doctor fixes"))),
     }
 
 
@@ -163,7 +166,7 @@ def main():
     for k, where in sorted(keys.items()):
         if k not in en:
             problems.append(f"{where}: no words for {k}")
-    for prefix in ("error", "attention", "step"):
+    for prefix in ("error", "attention", "step", "skip", "check", "fix"):
         for code in sorted(engine[prefix]):
             if f"{prefix}.{code}" not in en:
                 problems.append(f"en.json lacks {prefix}.{code} from the engine contract")
