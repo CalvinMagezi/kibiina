@@ -45,11 +45,11 @@ fn count(p: &Profile) -> Result<usize, Failure> {
 
 /// A whole `.circle` file, within the size the engine takes.
 pub(crate) fn read_bundle(from: &Path) -> Result<Vec<u8>, Failure> {
-    let f = std::fs::File::open(from).map_err(|e| fail::file(&e))?;
+    let f = std::fs::File::open(from).map_err(|e| fail::reading(&e))?;
     let mut bytes = Vec::new();
     f.take(MAX_BUNDLE + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| fail::file(&e))?;
+        .map_err(|e| fail::reading(&e))?;
     if bytes.len() as u64 > MAX_BUNDLE {
         return Err(Failure::new("file.too_large"));
     }

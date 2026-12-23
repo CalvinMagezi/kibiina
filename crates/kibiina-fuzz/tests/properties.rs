@@ -22,12 +22,16 @@ fn cases() -> u32 {
 /// No single input may take long. A parser that is slow on a small input is a
 /// way to stall a phone with one file.
 const SLOW: Duration = Duration::from_secs(3);
+/// A whole session of a dozen commands against a real engine.
+const SESSION: &str = "engine_session";
+const SLOW_SESSION: Duration = Duration::from_secs(60);
 
 fn run(name: &str, f: fn(&[u8]), bytes: &[u8]) {
     let t = Instant::now();
     f(bytes);
+    let slow = if name == SESSION { SLOW_SESSION } else { SLOW };
     assert!(
-        t.elapsed() < SLOW,
+        t.elapsed() < slow,
         "{name} took {:?} on {} bytes: {}",
         t.elapsed(),
         bytes.len(),
@@ -111,7 +115,9 @@ fn seeds_and_vectors_through_every_target() {
         }
     }
     for (_, bytes) in &inputs {
-        for (name, f) in TARGETS {
+        // A session reads bytes as a program: foreign bytes add nothing and
+        // each run costs a real engine.
+        for (name, f) in TARGETS.iter().filter(|(n, _)| *n != SESSION) {
             run(name, *f, bytes);
         }
     }
@@ -194,6 +200,15 @@ macro_rules! per_target {
             }
         }
     )*};
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: cases() / 10, failure_persistence: None, ..ProptestConfig::default() })]
+
+    #[test]
+    fn engine_sessions(program in proptest::collection::vec(any::<u8>(), 1..160)) {
+        run(SESSION, target(SESSION), &program);
+    }
 }
 
 per_target! {

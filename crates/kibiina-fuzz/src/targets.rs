@@ -37,6 +37,9 @@ pub type Target = (&'static str, fn(&[u8]));
 
 /// Every target, in one list, so the tests and the script cannot miss one.
 pub const TARGETS: &[Target] = &[
+    ("engine_line", crate::engine::engine_line),
+    ("engine_session", crate::engine::engine_session),
+    ("find_packet", crate::engine::find_packet),
     ("cbor", cbor),
     ("header", header),
     ("entry", entry),

@@ -71,18 +71,37 @@ fn storage(why: &str) -> &'static str {
         "home.in_use"
     } else if low.contains("permission") || low.contains("denied") {
         "file.not_allowed"
+    } else if low.contains("is already there") {
+        "file.exists"
+    } else if low.contains("there is no version")
+        || low.contains("was removed")
+        || low.contains("no such file")
+        || low.contains("not a directory")
+    {
+        "file.not_found"
     } else {
         "internal"
+    }
+}
+
+/// A file the person asked to read could not be read. A folder given where a
+/// file is wanted is a file that is not there.
+pub(crate) fn reading(e: &io::Error) -> Failure {
+    match e.kind() {
+        io::ErrorKind::IsADirectory => Failure::new("file.not_found"),
+        _ => file(e),
     }
 }
 
 /// A file the person named could not be read or written.
 pub(crate) fn file(e: &io::Error) -> Failure {
     match e.kind() {
-        io::ErrorKind::NotFound => Failure::new("file.not_found"),
-        io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem => {
-            Failure::new("file.not_allowed")
-        }
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => Failure::new("file.not_found"),
+        // A folder, or something else, holds the name the person chose.
+        io::ErrorKind::IsADirectory | io::ErrorKind::AlreadyExists => Failure::new("file.exists"),
+        io::ErrorKind::PermissionDenied
+        | io::ErrorKind::ReadOnlyFilesystem
+        | io::ErrorKind::InvalidInput => Failure::new("file.not_allowed"),
         io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => {
             Failure::with("disk.full", "needed_bytes", Json::Int(0))
         }

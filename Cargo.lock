@@ -967,6 +967,7 @@ dependencies = [
  "kibiina-backup",
  "kibiina-core",
  "kibiina-crypto",
+ "kibiina-engine",
  "kibiina-net",
  "kibiina-node",
  "kibiina-sync",

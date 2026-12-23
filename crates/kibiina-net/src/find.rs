@@ -361,6 +361,36 @@ impl Drop for Responder {
     }
 }
 
+/// What a hub does with a packet that came from `from`, for the fuzzers. The
+/// secret and key are fixed; `forge` builds a right question for them.
+#[cfg(feature = "fuzzing")]
+pub mod fuzzing {
+    use std::net::IpAddr;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+
+    use super::{ASK_LEN, Answering, Guard, ask, key};
+    use crate::secrets::Secrets;
+
+    const HUB: [u8; 32] = [7; 32];
+    const SECRET: [u8; 32] = [1; 32];
+
+    pub fn answers(packet: &[u8], from: IpAddr) -> Option<Vec<u8>> {
+        let hub = Answering {
+            hub_public: HUB,
+            secrets: Arc::new(Secrets::in_memory(SECRET)),
+            port: 8787,
+            guard: Mutex::new(Guard::default()),
+            stop: AtomicBool::new(false),
+        };
+        hub.answer_to(packet, from).map(|a| a.to_vec())
+    }
+
+    pub fn forge(nonce: [u8; 16]) -> [u8; ASK_LEN] {
+        ask(&key(&HUB, &SECRET), &nonce)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

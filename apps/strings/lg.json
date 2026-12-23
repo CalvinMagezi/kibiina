@@ -562,6 +562,7 @@
   "error.file.not_found": "Fayiro oba folda teriiwo.",
   "error.file.not_allowed": "Essimu egaanye app okukozesa fayiro oba folda eyo.",
   "error.file.too_large": "Fayiro eno nnene nnyo.",
+  "error.file.exists": "Waliwo dda ekintu ekirina erinnya eryo. Londa erinnya eddala.",
   "error.clock.wrong": "Olunaku oba essaawa ku ssimu eno nkyamu. Gitereeze oddemu ogezeeko.",
   "error.confirm.needed": "Kino kikozesa {bytes}. Tweyongere?",
   "error.cancelled": "Kiyimiriziddwa.",
