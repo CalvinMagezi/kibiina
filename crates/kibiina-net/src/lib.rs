@@ -21,6 +21,6 @@ pub mod wire;
 
 pub use client::{HttpStore, Notice, Retry, Stats};
 pub use roster::{Level, Roster, RosterError};
-pub use server::{Hub, HubConfig, HubHandle, MAX_OBJECT, SecureConfig};
+pub use server::{Hub, HubConfig, HubHandle, MAX_OBJECT, MIN_EXPECT, SecureConfig};
 pub use url::HubUrl;
 pub use wire::Link;
