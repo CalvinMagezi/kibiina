@@ -11,11 +11,15 @@ use std::io::{self, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kibiina_crypto::channel::{self, MAX_PLAIN, Receiver, Sender, Session};
 
 use crate::client::Stats;
+
+/// How long, and how much, a closing hub reads of what a caller is still sending.
+const LINGER: Duration = Duration::from_secs(1);
+const LINGER_BYTES: usize = 1 << 20;
 
 /// Sent first on the secure road. A plain HTTP request never starts with it.
 pub const MAGIC: &[u8; 4] = b"KBN1";
@@ -130,8 +134,27 @@ impl Wire {
         self.tcp().set_write_timeout(d)
     }
 
-    pub fn shutdown(&self) -> io::Result<()> {
-        self.tcp().shutdown(Shutdown::Both)
+    /// Close so that the other end gets what was last said. A close with
+    /// bytes still waiting to be read resets the connection, and on Windows a
+    /// reset throws away an answer the caller has not read yet (G-523). So:
+    /// say we are done, then read what is still coming, for a moment.
+    pub fn close_gently(&self) {
+        let tcp = self.tcp();
+        let _ = tcp.shutdown(Shutdown::Write);
+        let until = Instant::now() + LINGER;
+        let mut sink = [0u8; 4096];
+        let mut room = LINGER_BYTES;
+        while room > 0 {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() || tcp.set_read_timeout(Some(left)).is_err() {
+                break;
+            }
+            match (&mut &*tcp).read(&mut sink) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => room = room.saturating_sub(n),
+            }
+        }
+        let _ = tcp.shutdown(Shutdown::Both);
     }
 
     /// A second handle for writing, while this one is kept for reading. On the

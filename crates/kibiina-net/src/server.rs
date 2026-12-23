@@ -23,7 +23,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -314,10 +314,19 @@ impl HubHandle {
     fn shut(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
         self.responder = None;
-        // Wake the accept calls.
-        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1));
+        // Wake the accept calls. A hub listening on every address is reached on
+        // this machine's own: Windows refuses a connection to `0.0.0.0`, and
+        // the wait for the accept would then never end (G-517).
+        let mut wake = self.addr;
+        if wake.ip().is_unspecified() {
+            wake.set_ip(match wake {
+                SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+                SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+            });
+        }
+        let _ = TcpStream::connect_timeout(&wake, Duration::from_secs(1));
         if self.beside {
-            let v6 = SocketAddr::new(std::net::Ipv6Addr::LOCALHOST.into(), self.addr.port());
+            let v6 = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), self.addr.port());
             let _ = TcpStream::connect_timeout(&v6, Duration::from_secs(1));
         }
         for t in self.threads.drain(..) {
@@ -649,7 +658,7 @@ fn handle(sh: &Arc<Shared>, stream: TcpStream) {
             "this hub speaks only the secure road: link with the khub:// line it printed",
             true,
         );
-        let _ = writer.shutdown();
+        writer.close_gently();
         return;
     }
     for n in 0..1000 {
@@ -674,7 +683,7 @@ fn handle(sh: &Arc<Shared>, stream: TcpStream) {
             Ok(false) | Err(_) => break,
         }
     }
-    let _ = writer.shutdown();
+    writer.close_gently();
 }
 
 /// The secure hello. A device that cannot get through the handshake, or is not
@@ -1076,7 +1085,11 @@ fn sweep_parts(sh: &Shared) {
         if !name.starts_with(".part-") && !name.starts_with(".tmp-") {
             continue;
         }
-        let Ok(m) = it.metadata() else { continue };
+        // Asked of the file itself: on Windows the entry from the listing can
+        // hold the size and time from before the file was last written.
+        let Ok(m) = fs::symlink_metadata(it.path()) else {
+            continue;
+        };
         let age = m
             .modified()
             .ok()

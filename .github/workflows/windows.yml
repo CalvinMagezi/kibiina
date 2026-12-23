@@ -1,0 +1,44 @@
+name: windows
+# The whole test suite on Windows (G-261). Kept apart from `check`, and not a required check:
+# nothing here may hold back the binaries that already ship. A red mark still says something is
+# broken on Windows and should be fixed.
+on:
+  pull_request:
+    paths: ['crates/**', 'conformance/**', 'spec/**', 'Cargo.toml', 'Cargo.lock', '.gitattributes', '.github/workflows/windows.yml']
+  push:
+    branches: [main]
+    paths: ['crates/**', 'conformance/**', 'spec/**', 'Cargo.toml', 'Cargo.lock', '.gitattributes', '.github/workflows/windows.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
+
+jobs:
+  test:
+    name: Test suite on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Lint the code that only Windows compiles
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked --no-fail-fast
+      - name: Doc tests
+        run: cargo test --workspace --doc --locked
+      - name: Conformance vectors, second reader
+        run: python -I conformance/check_vectors.py

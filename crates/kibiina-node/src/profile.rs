@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(feature = "native")]
 use std::fs;
-#[cfg(feature = "native")]
+#[cfg(all(feature = "native", unix))]
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};

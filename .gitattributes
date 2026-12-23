@@ -1,0 +1,4 @@
+# Files are byte exact everywhere. Without this, git on Windows writes CRLF
+# line ends on checkout, which breaks the conformance vectors, the shell
+# scripts and anything that hashes a text file (G-516).
+* text=auto eol=lf
