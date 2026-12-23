@@ -224,3 +224,116 @@ fn a_key_file_with_no_passphrase_signs_nothing_until_it_is_locked() {
     let (good, said) = run(&t, &["app", "key", "show", "newer.key"], PASS);
     assert!(!good, "{said}");
 }
+
+#[test]
+fn a_release_waits_for_the_witness_and_only_the_spare_drops_one() {
+    let t = Tmp(std::env::temp_dir().join(format!("kibiina-cli-witness-{}", std::process::id())));
+    std::fs::create_dir_all(t.0.join("site")).unwrap();
+    std::fs::write(t.0.join("site/index.html"), "<!doctype html>dairy").unwrap();
+
+    ok(&t, &["app", "key", "new", "witness.key"], PASS);
+    let id = ok(&t, &["app", "key", "witness-id", "witness.key"], PASS);
+    let id = id.trim();
+
+    let (good, said) = run(&t, &["app", "key", "new", "no.key", "--need", "1"], PASS);
+    assert!(!good && said.contains("--witness"), "{said}");
+    assert!(!t.0.join("no.key").exists());
+
+    let made = ok(&t, &["app", "key", "new", "one.key", "--witness", id], PASS);
+    assert!(made.contains("needs 1 of 1 witnesses"), "{made}");
+    let paper = words(&made);
+
+    let pack = |key: &str, version: &str, out: &str| {
+        ok(
+            &t,
+            &[
+                "app",
+                "pack",
+                "site",
+                "--app",
+                "dairy",
+                "--version",
+                version,
+                "--key",
+                key,
+                "--out",
+                out,
+            ],
+            PASS,
+        )
+    };
+    let approve = |file: &str, key: &str, out: &str| {
+        run(
+            &t,
+            &["app", "approve", file, "--key", key, "--out", out],
+            PASS,
+        )
+    };
+
+    let said = pack("one.key", "1", "v1.kibapp");
+    assert!(said.contains("No phone will run it yet"), "{said}");
+    let fingerprint = ok(&t, &["app", "key", "show", "one.key"], PASS);
+    let install = ["app", "install", "v1a.kibapp", "--pin", fingerprint.trim()];
+    let (good, said) = run(
+        &t,
+        &["app", "install", "v1.kibapp", "--pin", fingerprint.trim()],
+        "",
+    );
+    assert!(!good && said.contains("must approve"), "{said}");
+
+    // The publisher's own key is not a witness.
+    let (good, said) = approve("v1.kibapp", "one.key", "v1a.kibapp");
+    assert!(!good && said.contains("does not ask this key"), "{said}");
+    let (good, said) = approve("v1.kibapp", "witness.key", "v1a.kibapp");
+    assert!(good && said.contains("1 of the 1"), "{said}");
+    ok(&t, &install, "");
+
+    // A new working key keeps the witness, also when only a release is left and
+    // that release was never approved.
+    std::fs::remove_file(t.0.join("one.key")).unwrap();
+    let changed = ok(
+        &t,
+        &[
+            "app",
+            "key",
+            "change",
+            "v1.kibapp",
+            "--last-good",
+            "dairy=1",
+            "--out",
+            "two.key",
+        ],
+        &format!("{PASS}{paper}"),
+    );
+    assert!(changed.contains("needs 1 of 1 witnesses"), "{changed}");
+    let next_paper = words(&changed);
+    pack("two.key", "2", "v2.kibapp");
+    let (good, said) = run(&t, &["app", "install", "v2.kibapp"], "");
+    assert!(!good && said.contains("must approve"), "{said}");
+    let (good, said) = approve("v2.kibapp", "witness.key", "v2a.kibapp");
+    assert!(good, "{said}");
+    let said = ok(&t, &["app", "install", "v2a.kibapp"], "");
+    assert!(said.contains("version 2"), "{said}");
+
+    // The spare drops the witness, and the phone follows.
+    let dropped = ok(
+        &t,
+        &[
+            "app",
+            "key",
+            "change",
+            "two.key",
+            "--witness",
+            "none",
+            "--last-good",
+            "dairy=2",
+            "--out",
+            "three.key",
+        ],
+        &format!("{PASS}{PASS}{next_paper}"),
+    );
+    assert!(dropped.contains("No witness has to approve"), "{dropped}");
+    pack("three.key", "3", "v3.kibapp");
+    let said = ok(&t, &["app", "install", "v3.kibapp"], "");
+    assert!(said.contains("version 3"), "{said}");
+}

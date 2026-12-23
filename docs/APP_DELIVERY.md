@@ -53,6 +53,7 @@ Each row is a test in `crates/kibiina-node/tests/app_delivery.rs` or `app_safety
 | Re-sign with a forged Ed25519 key but keep the old ML-DSA half (what a quantum computer could do) | Refused: the second signature covers the first key |
 | Publish with another key, with a higher number | Refused: not the pinned publisher |
 | Use a stolen working key with their own spare key | Refused: the spare is part of the pin |
+| Use a stolen working key of a publisher who has a witness | Refused: not approved, and the witness rule is part of the pin (ADR-0063) |
 | Publish a huge version number with a stolen key | Taken, until the publisher changes keys. Then it stops running and the number is forgotten (ADR-0044) |
 | Move phones to a key of their own | Refused: only the spare named in the pin can sign a key change |
 | Hand over the real, signed, older release (a hostile store, an old card) | Refused: a version never goes down |
@@ -68,8 +69,8 @@ Each row is a test in `crates/kibiina-node/tests/app_delivery.rs` or `app_safety
 | Reach the local server by a web page (DNS rebinding) or with a path outside the list | 421 or 404 |
 
 What it does **not** stop: a stolen publisher key before the key change reaches
-a phone, code from a thief that already ran (G-464), two keys' worth of safety
-(G-239), a hidden newer release (G-234), a first pin taken from a wrong place
+a phone, code from a thief that already ran (G-464), a single key where no
+witness was named (G-239), a hidden newer release (G-234), a first pin taken from a wrong place
 (G-230), a malicious app that was signed on purpose.
 
 ## Try it
@@ -151,6 +152,39 @@ change keys, so check the paper now and then with `app key check`.
 A phone or a test machine that installed a release made before spare keys must
 install again, with the new fingerprint.
 
+## A second signer: witnesses (ADR-0063)
+
+One stolen laptop should not be enough to put code on every farm. A publisher
+can name up to eight **witnesses**, each a person with a key of their own, and
+say how many of them must approve a release. Phones and the browser guard then
+run nothing with fewer approvals. It is off until a witness is named.
+
+```sh
+# The witness, once, on their own machine:
+kibiina app key new witness.key
+kibiina app key witness-id witness.key           # send this to the publisher
+
+# The publisher, when the key is made (or later with `key change`):
+kibiina app key new publisher.key --witness <id>                        # one of one
+kibiina app key new publisher.key --witness <id> --witness <id> --need 1 # one of two
+
+# Each release:
+kibiina app pack ./site --app dairy --version 1 --key publisher.key --out v1.kibapp
+# send v1.kibapp to a witness, and tell them the release id by phone
+kibiina app approve v1.kibapp --key witness.key --out v1.kibapp
+```
+
+- Name the witness when you make the key. Adding, changing or dropping one later
+  (`key change ... --witness <id>`, or `--witness none`) costs a key change and
+  the 24 words. The working key alone cannot do it.
+- A witness's 24 words are not needed. If they lose their key, the publisher
+  uses their own words to name another.
+- Name two and need one if a release must not wait for one person's phone or
+  travel.
+- A witness should look at the app, or build it, before they approve. The
+  release id shows it is the publisher's release, not that the release is good.
+- Each approval adds about 5.4 KB to what a phone downloads.
+
 ## The secure context (measured)
 
 BRIEF-04 worried that a page served from the hub on the local network is not a
@@ -230,13 +264,14 @@ Add each result to `LAB-RUN-1.md` under the device.
 
 1. **Direction:** ADR-0033 to ADR-0035 accepted on 2026-12-06. Delivery half only.
 2. **The key:** the maintainer holds it offline, with a second copy elsewhere (ADR-0033, "Who holds the key"), and the spare on paper in two buildings (ADR-0044). The key file is locked with a passphrase (ADR-0060).
-3. **Still open:** a second signer before more than one farm (G-239), whether the pin travels in the circle as an admin's `app.pin` entry (G-230), and the device checks above.
+3. **Still open:** naming a witness before more than one farm (G-239, built, ADR-0063), whether the pin travels in the circle as an admin's `app.pin` entry (G-230), and the device checks above.
 
 ## Where the code is
 
 | Path | What |
 |------|------|
 | `crates/kibiina-release/src/keys.rs` | the working key, the spare on 24 words, the key change (ADR-0044) |
+| `crates/kibiina-release/src/rule.rs` | witnesses and approvals (ADR-0063) |
 | `crates/kibiina-node/src/app/keyfile.rs` | the publisher's locked key file (ADR-0060) |
 | `crates/kibiina-release/src/release.rs` | the manifest, the two signatures, the carried file |
 | `crates/kibiina-release/src/rules.rs`, `trial.rs` | who may publish, which version runs, did it start |

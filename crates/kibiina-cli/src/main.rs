@@ -70,7 +70,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "app",
-        "host an app in your circle: app key|pack|put|install|update|status|rollback|serve|clean (docs/APP_DELIVERY.md)",
+        "host an app in your circle: app key|pack|approve|put|install|update|status|rollback|serve|clean (docs/APP_DELIVERY.md)",
         "",
     ),
     (
@@ -281,7 +281,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--out" => a.out = Some(value()?.into()),
             "--pin" => a.pin = Some(value()?),
             "--allow-secret" => a.allow_secrets.push(value()?),
-            "--app" | "--version" | "--key" | "--entry" | "--port" | "--prev" | "--last-good" => {
+            "--app" | "--version" | "--key" | "--entry" | "--port" | "--prev" | "--last-good"
+            | "--witness" | "--need" => {
                 a.app_opts.push((flag.to_string(), value()?));
             }
             "--role" => a.role = value()?,

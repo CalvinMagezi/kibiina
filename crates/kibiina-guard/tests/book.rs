@@ -18,6 +18,7 @@ fn signed(key: &ReleaseKey, version: u64) -> SignedRelease {
         prev: None,
         entry: "index.html".into(),
         spare: *key.spare(),
+        rule: key.rule().cloned(),
         files: vec![FileEntry {
             path: "index.html".into(),
             size: page.len() as u64,
