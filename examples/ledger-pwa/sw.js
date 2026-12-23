@@ -39,12 +39,15 @@ self.addEventListener("fetch", (event) => {
   if (url.searchParams.has("fresh")) return;
   event.respondWith(
     (async () => {
-      const cached = await caches.match(req, { ignoreSearch: true, ignoreVary: true });
+      // This version's files only. A new version still waiting has its own cache,
+      // and the page it has not been accepted by must not be served from it (G-178).
+      const cache = await caches.open(CACHE);
+      const cached = await cache.match(req, { ignoreSearch: true, ignoreVary: true });
       if (cached) return cached;
       try {
         return await fetch(req);
       } catch {
-        if (req.mode === "navigate") return (await caches.match("./")) ?? Response.error();
+        if (req.mode === "navigate") return (await cache.match("./")) ?? Response.error();
         return Response.error();
       }
     })(),
