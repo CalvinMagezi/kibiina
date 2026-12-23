@@ -29,7 +29,7 @@ use std::time::{Duration, SystemTime};
 pub const STALE_CLAIM: Duration = Duration::from_secs(30);
 
 /// How long a writer that lost the claim waits for the winner to finish.
-const WAIT_FOR_WINNER: Duration = Duration::from_millis(500);
+const WAIT_FOR_WINNER: Duration = Duration::from_secs(3);
 const WAIT_STEP: Duration = Duration::from_millis(10);
 
 /// Whether to try a hard link first.
@@ -52,7 +52,7 @@ pub enum Links {
 /// the same file system. The parent folder of `target` must exist.
 ///
 /// An error of kind `WouldBlock` means another writer is placing this name
-/// right now and did not finish in half a second: send it again.
+/// right now and did not finish in three seconds: send it again.
 pub fn place_new(tmp: &Path, target: &Path, links: Links) -> io::Result<bool> {
     place_with(tmp, target, links, &|a, b| fs::hard_link(a, b))
 }
