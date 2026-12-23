@@ -85,6 +85,35 @@ impl Default for Search {
     }
 }
 
+/// One question of a search.
+struct Question {
+    key: [u8; 32],
+    nonce: [u8; 16],
+    packet: [u8; ASK_LEN],
+    v4: bool,
+}
+
+/// What a search asks: for each secret, one question over IPv4 and another
+/// over IPv6. A hub answers a question once, so with one for both, whichever
+/// arrived first was the only one answered (G-512).
+fn questions(hub_public: &[u8; 32], secrets: &[[u8; 32]]) -> Vec<Question> {
+    secrets
+        .iter()
+        .flat_map(|s| [(s, true), (s, false)])
+        .map(|(s, v4)| {
+            let k = key(hub_public, s);
+            let mut nonce = [0; 16];
+            OsEntropy.fill(&mut nonce);
+            Question {
+                key: k,
+                nonce,
+                packet: ask(&k, &nonce),
+                v4,
+            }
+        })
+        .collect()
+}
+
 /// Ask for the hub with this public key, with every secret this device holds,
 /// on the given ports. Returns the addresses that answered, the steadiest first
 /// ([`unsteadiness`]) and otherwise in the order they did. Ends soon after the
@@ -108,23 +137,15 @@ pub fn search(
         Some(t) => t.clone(),
         None => ports.iter().flat_map(|p| lan::search_targets(*p)).collect(),
     };
-    let asks: Vec<([u8; 32], [u8; 16], [u8; ASK_LEN])> = secrets
-        .iter()
-        .map(|s| {
-            let k = key(hub_public, s);
-            let mut nonce = [0; 16];
-            OsEntropy.fill(&mut nonce);
-            (k, nonce, ask(&k, &nonce))
-        })
-        .collect();
+    let asks = questions(hub_public, secrets);
     let send = || {
         for t in &targets {
             let sock = if t.is_ipv4() { &v4 } else { &v6 };
             let Some(sock) = sock else { continue };
-            for (_, _, packet) in &asks {
+            for q in asks.iter().filter(|q| q.v4 == t.is_ipv4()) {
                 // A network that is down or refuses broadcast is not an error:
                 // another may answer.
-                let _ = sock.send_to(packet, t);
+                let _ = sock.send_to(&q.packet, t);
             }
         }
     };
@@ -152,7 +173,7 @@ pub fn search(
             let port = u16::from_be_bytes([buf[16], buf[17]]);
             let ours = asks
                 .iter()
-                .any(|(k, nonce, _)| ct_eq(&answer(k, nonce, port)[..16], &buf[..16]));
+                .any(|q| ct_eq(&answer(&q.key, &q.nonce, port)[..16], &buf[..16]));
             if !ours || port == 0 {
                 continue;
             }
@@ -402,6 +423,24 @@ mod tests {
         });
         assert!(search(&HUB, &[[2; 32]], &[], &how(at)).is_empty());
         t.join().unwrap();
+    }
+
+    #[test]
+    fn a_hub_answers_over_both_families_of_one_search() {
+        let a = Answering {
+            hub_public: HUB,
+            secrets: Arc::new(Secrets::in_memory([1; 32])),
+            port: 8787,
+            guard: Mutex::new(Guard::default()),
+            stop: AtomicBool::new(false),
+        };
+        let asked = questions(&HUB, &[[1; 32]]);
+        assert_eq!(asked.len(), 2);
+        assert_ne!(asked[0].v4, asked[1].v4);
+        let near: IpAddr = "192.168.1.9".parse().unwrap();
+        for q in &asked {
+            assert!(a.answer_to(&q.packet, near).is_some());
+        }
     }
 
     #[test]
