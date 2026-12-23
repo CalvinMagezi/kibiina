@@ -22,6 +22,21 @@ fn nibble(c: u8) -> Option<u8> {
     }
 }
 
+/// Decode any number of bytes from lowercase hex.
+pub fn decode(s: &str) -> Result<Vec<u8>, Error> {
+    let b = s.as_bytes();
+    if b.len() % 2 != 0 {
+        return Err(Error::BadEncoding("hex has the wrong length"));
+    }
+    b.chunks_exact(2)
+        .map(|pair| Ok((digit(pair[0])? << 4) | digit(pair[1])?))
+        .collect()
+}
+
+fn digit(c: u8) -> Result<u8, Error> {
+    nibble(c).ok_or(Error::BadEncoding("hex has a bad digit"))
+}
+
 /// Decode exactly `N` bytes from lowercase hex. Uppercase is rejected on
 /// purpose: one spelling per value keeps names and vectors comparable.
 pub fn decode_array<const N: usize>(s: &str) -> Result<[u8; N], Error> {
@@ -31,9 +46,7 @@ pub fn decode_array<const N: usize>(s: &str) -> Result<[u8; N], Error> {
     }
     let mut out = [0u8; N];
     for (i, slot) in out.iter_mut().enumerate() {
-        let hi = nibble(b[2 * i]).ok_or(Error::BadEncoding("hex has a bad digit"))?;
-        let lo = nibble(b[2 * i + 1]).ok_or(Error::BadEncoding("hex has a bad digit"))?;
-        *slot = (hi << 4) | lo;
+        *slot = (digit(b[2 * i])? << 4) | digit(b[2 * i + 1])?;
     }
     Ok(out)
 }
@@ -48,6 +61,9 @@ mod tests {
         let s = encode(&bytes);
         assert_eq!(s, "00017f80ff");
         assert_eq!(decode_array::<5>(&s).unwrap(), bytes);
+        assert_eq!(decode(&s).unwrap(), bytes);
+        assert!(decode("0").is_err());
+        assert!(decode("0g").is_err());
     }
 
     #[test]

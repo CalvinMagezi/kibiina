@@ -7,15 +7,19 @@ use std::path::{Path, PathBuf};
 use kibiina_core::hex;
 use kibiina_crypto::OsEntropy;
 use kibiina_node::Profile;
+use kibiina_node::app::keys::MAX_CHANGES;
 use kibiina_node::app::serve::{Server, choose_port, remember_port, remembered_port};
 use kibiina_node::app::{
-    Carried, Installer, Outcome, PackInput, Refusal, ReleaseKey, UpdateReport, find_secrets, pack,
-    parse_fingerprint, promises_to_confirm, read_folder, show_fingerprint,
+    Applied, Carried, Installer, KeyChange, Outcome, PackInput, Refusal, ReleaseKey, SpareKey,
+    UpdateReport, find_secrets, pack, parse_fingerprint, promises_to_confirm, read_folder,
+    show_fingerprint,
 };
 
 use super::{Args, friendly, hub};
 
-const KEY_MAGIC: &str = "kibiina-app-key/1";
+const KEY_MAGIC: &str = "kibiina-app-key/2";
+/// Key files from before spare keys (ADR-0044).
+const OLD_KEY_MAGIC: &str = "kibiina-app-key/1";
 const MISSED: &str =
     "Note: at least one release between the one you had and this one never reached this device.";
 
@@ -42,13 +46,206 @@ pub fn needs_no_circle(a: &Args) -> bool {
 fn read_key(path: &Path) -> Result<ReleaseKey, String> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| format!("could not read the key file {}: {e}", path.display()))?;
+    parse_key(&text)
+}
+
+fn parse_key(text: &str) -> Result<ReleaseKey, String> {
+    let damaged = || "the key file is damaged".to_string();
     let mut lines = text.lines();
-    if lines.next() != Some(KEY_MAGIC) {
-        return Err("that file is not a kibiina app key".into());
+    match lines.next() {
+        Some(KEY_MAGIC) => {}
+        Some(OLD_KEY_MAGIC) => {
+            return Err("that key file was made before spare keys. Make a new one with `kibiina app key new`".into());
+        }
+        _ => return Err("that file is not a kibiina app key".into()),
     }
-    let seed = hex::decode_array::<32>(lines.next().unwrap_or("").trim())
-        .map_err(|_| "the key file is damaged".to_string())?;
-    Ok(ReleaseKey::from_seed(seed))
+    let mut hash = || hex::decode_array::<32>(lines.next()?.trim()).ok();
+    let seed = hash().ok_or_else(damaged)?;
+    let spare = hash().ok_or_else(damaged)?;
+    let changes = lines
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| KeyChange::decode(&hex::decode(l.trim()).ok()?).ok())
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(damaged)?;
+    let key = ReleaseKey::new(seed, spare, changes);
+    leads_to(key.changes(), key.identity().fingerprint())
+        .then_some(key)
+        .ok_or_else(damaged)
+}
+
+fn key_text(key: &ReleaseKey) -> String {
+    let mut text = format!(
+        "{KEY_MAGIC}\n{}\n{}\n",
+        hex::encode(key.seed()),
+        hex::encode(key.spare())
+    );
+    for c in key.changes() {
+        text.push_str(&hex::encode(&c.encode()));
+        text.push('\n');
+    }
+    text
+}
+
+fn read_spare(show: bool) -> Result<SpareKey, String> {
+    let words = super::read_secret(show, "24", |s| SpareKey::from_words(s).map(|_| ()))?;
+    SpareKey::from_words(&words)
+}
+
+/// The 24 words, numbered, and what to do with them.
+fn show_spare(spare: &SpareKey) {
+    println!("The spare key, on 24 words. They are shown now and kept nowhere:");
+    println!();
+    for (row, four) in spare.words().chunks(4).enumerate() {
+        let line: String = four
+            .iter()
+            .enumerate()
+            .map(|(i, w)| format!("{:>2}. {w:<10}", row * 4 + i + 1))
+            .collect();
+        println!("  {}", line.trim_end());
+    }
+    println!();
+    println!("1. Write them on two papers, with their numbers. Seal them.");
+    println!("2. Keep the papers in two different buildings. No photo, no file, no message.");
+}
+
+/// The changes must be signed and lead, one to the next, to this key.
+fn leads_to(changes: &[KeyChange], fingerprint: [u8; 32]) -> bool {
+    changes.iter().all(KeyChange::verify)
+        && changes.windows(2).all(|w| w[0].to_pin() == w[1].from_pin())
+        && changes.last().is_none_or(|c| c.to_pin() == fingerprint)
+}
+
+/// The spare signs itself in as the working key and a new spare is made.
+fn change_key(a: &Args, from: &str) -> Result<(), String> {
+    let e = |e: kibiina_core::Error| friendly::plain(&e);
+    let out = a.out.clone().ok_or("missing --out <new key file>")?;
+    let apps = a
+        .app_opts
+        .iter()
+        .filter(|(k, _)| k == "--last-good")
+        .map(|(_, v)| {
+            v.split_once('=')
+                .and_then(|(app, n)| Some((app.to_string(), n.parse::<u64>().ok()?)))
+                .ok_or_else(|| "--last-good is <app>=<version>, for example dairy=12".to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if apps.is_empty() {
+        return Err("say which versions are still good: --last-good <app>=<version>, once for every app this key publishes".into());
+    }
+    // The old key file, or any release it signed (if the key file is lost).
+    let bytes = std::fs::read(from).map_err(|x| format!("could not read {from}: {x}"))?;
+    let (old_keys, committed, mut changes) = if bytes.starts_with(b"kibiina-app-key/") {
+        let key = parse_key(&String::from_utf8(bytes).map_err(|_| "the key file is damaged")?)?;
+        (
+            key.identity().keys_hash(),
+            *key.spare(),
+            key.changes().to_vec(),
+        )
+    } else {
+        let c = Carried::decode(&bytes).map_err(e)?;
+        let opened = c
+            .release
+            .open()
+            .map_err(e)?
+            .ok_or("that release is damaged: a signature does not verify")?;
+        if !leads_to(&c.changes, opened.identity.fingerprint()) {
+            return Err("the key changes in that release are damaged: use one you packed".into());
+        }
+        (
+            opened.identity.keys_hash(),
+            opened.identity.spare,
+            c.changes,
+        )
+    };
+    if changes.len() >= MAX_CHANGES {
+        return Err("this key has been changed as often as a release can carry".into());
+    }
+    if out.exists() {
+        return Err(format!("{} exists already", out.display()));
+    }
+    let spare = read_spare(a.show)?;
+    if spare.keys_hash() != committed {
+        return Err("those words are not the spare of that key. Nothing was made".into());
+    }
+    let next = SpareKey::generate(&OsEntropy);
+    let change =
+        KeyChange::sign(&spare, old_keys, next.keys_hash(), &apps, &OsEntropy).map_err(e)?;
+    changes.push(change.clone());
+    let key = ReleaseKey::from_spare(&spare, next.keys_hash(), changes);
+    let statement = PathBuf::from(format!("{}.kibkey", out.display()));
+    write_private(&out, &key_text(&key))?;
+    std::fs::write(&statement, change.encode()).map_err(|x| x.to_string())?;
+    println!("Changed keys. The new key file is {}.", out.display());
+    println!(
+        "The key change is in {}. Send it to every farm: `kibiina app put` or `app install`. Releases made with the new key carry it too.",
+        statement.display()
+    );
+    println!(
+        "New fingerprint, for phones installed from now on: {}",
+        show_fingerprint(&key.identity().fingerprint())
+    );
+    for (app, last_good) in &change.apps {
+        println!(
+            "  {app}: versions above {last_good} from the old key stop running. Number the next release above {last_good}."
+        );
+    }
+    println!(
+        "Run this once. A second run from the old file makes a second, different change, and phones cannot tell which to follow. Destroy the old key file and the old words."
+    );
+    println!();
+    show_spare(&next);
+    println!(
+        "3. Check the paper: kibiina app key check {}",
+        out.display()
+    );
+    Ok(())
+}
+
+fn say_applied(app: &str, a: &Applied) {
+    if a.forked {
+        println!(
+            "Warning: the publisher of {app} signed two different key changes. This device kept the key it had. Tell the publisher."
+        );
+    }
+    let Some(m) = &a.moved else { return };
+    println!(
+        "The publisher of {app} changed keys. This device now trusts {}.",
+        show_fingerprint(&m.to)
+    );
+    if let Some(v) = m.took_out {
+        println!(
+            "Version {v} was taken out: nothing above version {} from the old key counts.",
+            m.last_good
+        );
+        match m.runs {
+            Some(v) => println!("Version {v} runs again."),
+            None => println!("No version is installed until the next update."),
+        }
+    }
+}
+
+/// `app install` of a key change file: every app here that it names.
+fn install_change(home: &Path, change: &KeyChange) -> Result<(), String> {
+    if !change.verify() {
+        return Err("the key change is damaged or forged: a signature does not verify".into());
+    }
+    let apps = home.join("apps");
+    let mut moved = false;
+    for (name, _) in &change.apps {
+        if !apps.join(name).is_dir() {
+            continue;
+        }
+        let inst = Installer::open(&apps, name).map_err(|x| x.to_string())?;
+        let applied = inst
+            .apply_changes(std::slice::from_ref(change))
+            .map_err(|x| x.to_string())?;
+        moved |= applied.moved.is_some();
+        say_applied(name, &applied);
+    }
+    if !moved {
+        println!("Nothing changed: no app here trusts the key this change replaces.");
+    }
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -115,34 +312,51 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
             .ok_or_else(|| format!("missing {what}; try `kibiina app` for the list"))
     };
     match verb(a) {
-        "key" => match arg(1, "new or show")?.as_str() {
-            "new" => {
-                let path = PathBuf::from(arg(2, "a file to keep the key in")?);
-                let key = ReleaseKey::generate(&OsEntropy);
-                write_private(
-                    &path,
-                    &format!("{KEY_MAGIC}\n{}\n", hex::encode(key.seed())),
-                )?;
-                println!("Made the publisher key in {}.", path.display());
-                println!(
-                    "Its fingerprint: {}",
-                    show_fingerprint(&key.identity().fingerprint())
-                );
-                println!(
-                    "Keep the file offline and keep a second copy somewhere else. Whoever holds it can put code on every phone that trusts this fingerprint, and if it is lost the phones must be told a new one (G-231)."
-                );
-                println!(
-                    "Give the fingerprint to each person who installs, by a road that is not the release itself."
-                );
-                Ok(())
+        "key" => {
+            match arg(1, "new, show, check or change")?.as_str() {
+                "new" => {
+                    let path = PathBuf::from(arg(2, "a file to keep the key in")?);
+                    let (key, spare) = ReleaseKey::generate(&OsEntropy);
+                    write_private(&path, &key_text(&key))?;
+                    println!("Made the publisher key in {}.", path.display());
+                    println!(
+                        "Its fingerprint: {}",
+                        show_fingerprint(&key.identity().fingerprint())
+                    );
+                    println!(
+                        "Keep the file offline and keep a second copy somewhere else. Whoever holds it can put code on every phone that trusts this fingerprint."
+                    );
+                    println!(
+                        "Give the fingerprint to each person who installs, by a road that is not the release itself."
+                    );
+                    println!();
+                    show_spare(&spare);
+                    println!(
+                        "3. Check the paper: kibiina app key check {}",
+                        path.display()
+                    );
+                    println!(
+                        "If the key file is lost or stolen, these words change every phone to a new key. If both are lost, each phone needs a visit."
+                    );
+                    Ok(())
+                }
+                "check" => {
+                    let key = read_key(Path::new(&arg(2, "the key file")?))?;
+                    if read_spare(a.show)?.keys_hash() != *key.spare() {
+                        return Err("these words are NOT the spare of that key. Check the paper word by word".into());
+                    }
+                    println!("These words are the spare of that key.");
+                    Ok(())
+                }
+                "change" => change_key(a, &arg(2, "the old key file or a release it signed")?),
+                "show" => {
+                    let key = read_key(Path::new(&arg(2, "the key file")?))?;
+                    println!("{}", show_fingerprint(&key.identity().fingerprint()));
+                    Ok(())
+                }
+                _ => Err("app key new <file>, show <file>, check <file> or change <file>".into()),
             }
-            "show" => {
-                let key = read_key(Path::new(&arg(2, "the key file")?))?;
-                println!("{}", show_fingerprint(&key.identity().fingerprint()));
-                Ok(())
-            }
-            _ => Err("app key new <file>, or app key show <file>".into()),
-        },
+        }
         "pack" => {
             let folder = arg(1, "the folder with the app")?;
             let key = read_key(Path::new(need_opt(a, "--key", "key file")?))?;
@@ -204,6 +418,15 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
             for (path, why) in &skipped {
                 println!("  left out: {path} ({why})");
             }
+            if key
+                .changes()
+                .last()
+                .is_some_and(|c| c.last_good(app).is_none())
+            {
+                println!(
+                    "Note: the last key change does not name {app}. Phones that had it before that change will refuse this release."
+                );
+            }
             if !promises {
                 println!(
                     "Note: {entry} does not say when it has started, so a phone cannot put a broken version of it aside by itself. If an earlier release did say so, phones will put this one aside. See docs/APP_DELIVERY.md, \"Writing an app for this\"."
@@ -213,6 +436,9 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
         }
         "install" => {
             let bytes = std::fs::read(arg(1, "the app file")?).map_err(|x| x.to_string())?;
+            if KeyChange::looks_like(&bytes) {
+                return install_change(home, &KeyChange::decode(&bytes).map_err(e)?);
+            }
             let c = Carried::decode(&bytes).map_err(e)?;
             let opened = c
                 .release
@@ -227,6 +453,10 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                     show_fingerprint(&opened.identity.fingerprint())
                 );
             }
+            say_applied(
+                &name,
+                &inst.apply_changes(&c.changes).map_err(|x| x.to_string())?,
+            );
             let s = inst
                 .install_carried(&c, pin_arg(a)?)
                 .map_err(|x| x.to_string())?;
@@ -267,10 +497,23 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                             ),
                             _ => String::new(),
                         },
-                        show_fingerprint(&i.opened.identity.fingerprint())
+                        show_fingerprint(&inst.pin().unwrap_or_default())
                     ),
                     Ok(None) => println!("{name}: nothing installed yet."),
                     Err(x) => println!("{name}: PROBLEM: {x}"),
+                }
+                if let Some(v) = inst.taken_out() {
+                    println!(
+                        "  version {v} was taken out when the publisher changed keys. Update the app."
+                    );
+                }
+                if inst
+                    .current()
+                    .ok()
+                    .flatten()
+                    .is_some_and(|i| Some(i.opened.identity.fingerprint()) != inst.pin())
+                {
+                    println!("  this version was signed with the publisher's earlier key.");
                 }
                 if let Ok(Some(v)) = inst.failed_to_start() {
                     println!(
@@ -323,12 +566,15 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
             Ok(())
         }
         "" => {
-            println!("kibiina app key new <file> | key show <file>");
+            println!("kibiina app key new <file> | key show <file> | key check <file> [--show]");
+            println!(
+                "kibiina app key change <old key file or release> --last-good APP=N --out <new key file> [--show]"
+            );
             println!(
                 "kibiina app pack <folder> --app NAME --version N --key FILE --out FILE [--entry index.html] [--prev ID] [--allow-secret PATH]"
             );
             println!(
-                "kibiina app put <file>                  (in a circle: send it to every device)"
+                "kibiina app put <file>                  (in a circle: send a release or key change)"
             );
             println!("kibiina app install <file> [--pin FP]    (from a file, any road)");
             println!("kibiina app update --app NAME [--pin FP] (from the circle)");
@@ -345,6 +591,13 @@ pub fn run_circle(p: &mut Profile, home: &Path, a: &Args) -> Result<(), String> 
         "put" => {
             let file = a.positional.get(1).ok_or("missing the app file")?;
             let bytes = std::fs::read(file).map_err(|x| x.to_string())?;
+            if KeyChange::looks_like(&bytes) {
+                p.app_put_change(&KeyChange::decode(&bytes).map_err(e)?)
+                    .map_err(e)?;
+                println!("Put the publisher's key change in the circle.");
+                println!("Run `kibiina sync` to send it. Phones check it before they follow it.");
+                return Ok(());
+            }
             let c = Carried::decode(&bytes).map_err(e)?;
             p.app_put(&c).map_err(e)?;
             let m = c.release.open().map_err(e)?.map(|o| o.manifest);
@@ -362,6 +615,12 @@ pub fn run_circle(p: &mut Profile, home: &Path, a: &Args) -> Result<(), String> 
             // The folder first: it costs no data. Then the hub for the rest.
             roads.sort_by_key(|r| r.stats.is_some());
             let pin = pin_arg(a)?;
+            say_applied(
+                inst.app(),
+                &inst
+                    .apply_changes(&p.app_changes().map_err(e)?)
+                    .map_err(|x| x.to_string())?,
+            );
             let mut roads = roads.iter().peekable();
             let r = loop {
                 let road = roads.next();

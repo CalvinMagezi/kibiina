@@ -6,6 +6,7 @@
 //! ```text
 //! app.release   [ "kibiina-app-entry/1", signed release bytes,
 //!                 [ [epoch, size, content hash, [chunk hash ...]] ... ] ]
+//! app.key       a publisher's key change, as `keys.rs` encodes it
 //! ```
 //!
 //! The blob references are in manifest order and carry no signature. They say
@@ -24,12 +25,16 @@ use kibiina_crypto::Suite;
 use kibiina_sync::BlindStore;
 
 use super::install::{Checked, Installer, Refusal};
+use super::keys::{KeyChange, MAX_CHANGES, follow};
 use super::release::{Carried, Manifest, SignedRelease};
 use crate::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, chunk_size};
 use crate::keep::write_atomic;
 use crate::profile::{Profile, io};
 
 pub const KIND_RELEASE: &str = "app.release";
+/// A publisher's key change (ADR-0044). Like a release, carrying it proves
+/// nothing: it proves itself against each phone's pin.
+pub const KIND_KEY_CHANGE: &str = "app.key";
 const MAGIC: &str = "kibiina-app-entry/1";
 /// Entries are at most 1 MiB (spec 03). A release leaves room for the signatures.
 const MAX_PAYLOAD: usize = 900 << 10;
@@ -179,6 +184,9 @@ impl Profile {
         carried
             .check_files(&opened)
             .map_err(|_| bad("a file does not match the signed list"))?;
+        for change in &carried.changes {
+            self.app_put_change(change)?;
+        }
         let mut blobs = Vec::with_capacity(carried.files.len());
         for bytes in &carried.files {
             if bytes.is_empty() {
@@ -207,6 +215,47 @@ impl Profile {
         }
         self.write_entry(EntryClass::Data, KIND_RELEASE, &payload)?;
         Ok(())
+    }
+
+    /// Put a publisher's key change into the circle, once.
+    pub fn app_put_change(&mut self, change: &KeyChange) -> Result<(), Error> {
+        if !change.verify() {
+            return Err(bad("a signature of the key change does not verify"));
+        }
+        if self.app_changes()?.contains(change) {
+            return Ok(());
+        }
+        self.write_entry(EntryClass::Data, KIND_KEY_CHANGE, &change.encode())?;
+        Ok(())
+    }
+
+    /// The key changes the circle carries, not yet checked. No device can add
+    /// more than a handful, so junk cannot bury a real one.
+    pub fn app_changes(&self) -> Result<Vec<KeyChange>, Error> {
+        let c = self.need_circle()?;
+        let mut by: BTreeMap<DeviceId, usize> = BTreeMap::new();
+        let mut out: Vec<KeyChange> = Vec::new();
+        for e in c.valid_replay() {
+            if e.header.class != EntryClass::Data || e.header.kind != KIND_KEY_CHANGE {
+                continue;
+            }
+            let count = by.entry(e.header.author).or_default();
+            if *count >= MAX_CHANGES {
+                continue;
+            }
+            let Some(change) = c
+                .log()
+                .payload(&e.id)
+                .and_then(|p| KeyChange::decode(p).ok())
+            else {
+                continue;
+            };
+            *count += 1;
+            if !out.contains(&change) {
+                out.push(change);
+            }
+        }
+        Ok(out)
     }
 
     /// Every release the circle carries, in replay order. Entries that do not
@@ -250,6 +299,12 @@ impl Profile {
         store: Option<&dyn BlindStore>,
         pin: Option<[u8; 32]>,
     ) -> Result<UpdateReport, Refusal> {
+        // A key change comes first: it decides which releases count.
+        let changes = self
+            .app_changes()
+            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
+        inst.apply_changes(&changes)?;
+        let pin = pin.map(|p| follow(p, inst.app(), &changes).pin);
         let (offers, unreadable) = self
             .app_offers()
             .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
@@ -283,7 +338,10 @@ impl Profile {
                 continue;
             }
             if let Some(want) = trusted {
-                let got = o.release.identity().fingerprint();
+                let got = o.release.identity(&manifest).fingerprint();
+                if want != got && inst.replaced(got) {
+                    continue; // left behind by a key change, not junk
+                }
                 if want != got {
                     reasons.push(Refusal::WrongPublisher { want, got }.to_string());
                     continue;

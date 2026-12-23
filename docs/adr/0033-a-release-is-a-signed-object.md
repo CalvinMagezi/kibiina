@@ -2,6 +2,10 @@
 
 Status: accepted 2026-12-06 by the maintainer (direction only: the prototype has not run on a real phone). Answers the signing half of BRIEF-04 phase D and Q27's "how does a release reach a phone".
 
+Amended 2026-12-23 by ADR-0044: the pin also names a spare key, a change signed
+by that spare moves a pin, and only such a change lowers a device's highest
+version.
+
 ## Context
 
 BRIEF-04 phase D says a release is "an entry that carries a manifest of file

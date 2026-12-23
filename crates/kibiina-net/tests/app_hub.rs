@@ -7,7 +7,7 @@ use common::*;
 use kibiina_core::role::Role;
 use kibiina_crypto::OsEntropy;
 use kibiina_node::Profile;
-use kibiina_node::app::{Installer, Outcome, PackInput, Refusal, ReleaseKey, pack};
+use kibiina_node::app::{Installer, Outcome, PackInput, Refusal, ReleaseKey, SpareKey, pack};
 
 #[test]
 fn a_release_reaches_a_second_device_through_a_hub() {
@@ -24,7 +24,11 @@ fn a_release_reaches_a_second_device_through_a_hub() {
     phone.join(&invite, None).unwrap();
     let phone_store = client(h.addr());
 
-    let k = ReleaseKey::from_seed([21; 32]);
+    let k = ReleaseKey::new(
+        [21; 32],
+        SpareKey::from_seed([121; 32]).keys_hash(),
+        Vec::new(),
+    );
     let release = |version: u64, style: &str| {
         let big: Vec<u8> = (0..700_000u32).map(|i| (i % 251) as u8).collect();
         pack(

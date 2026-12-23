@@ -2,7 +2,8 @@
 # The app road in miniature (docs/APP_DELIVERY.md): a publisher key signs a
 # release, a circle carries it to a second device, the second device checks it
 # against the pinned publisher, serves it on loopback, takes a small update,
-# refuses an older copy and goes back one version. Under a minute, touches
+# refuses an older copy and goes back one version. Then the publisher changes
+# keys with the 24 words and the phone follows. Under a minute, touches
 # only a temporary folder, needs no network.
 #
 #   sh scripts/lab/app-smoke.sh [path to the kibiina command]
@@ -24,8 +25,13 @@ b() { c="$1"; shift; "$K" "$c" "$@" --home "$T/b"; }
 say() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAILED: $*" >&2; exit 1; }
 
-say "the publisher makes a key (offline, in a file)"
-"$K" app key new "$T/publisher.key"
+say "the publisher makes a key (offline, in a file) and its spare on 24 words"
+# The words are shown once. A person writes them on paper; here they go to a
+# throwaway file in the temporary folder.
+"$K" app key new "$T/publisher.key" | tee "$T/made.txt"
+words() { grep -E '^ *[0-9]+\. ' "$1" | grep -oE '[0-9]+\. +[a-z]+' | awk '{print $2}' | tr '\n' ' '; }
+words "$T/made.txt" > "$T/paper"
+"$K" app key check "$T/publisher.key" < "$T/paper"
 FP="$("$K" app key show "$T/publisher.key")"
 
 say "A and B are in one circle"
@@ -85,5 +91,23 @@ if command -v curl >/dev/null 2>&1; then
   curl -fsS "http://127.0.0.1:$PORT/style.css" | grep -q 18px || fail "the step back was not served"
 fi
 b app status
+
+say "the working key is stolen: the thief publishes a number nobody can pass"
+"$K" app pack "$T/site" --app dairy --version 1000000 --key "$T/publisher.key" --out "$T/thief.kibapp" >/dev/null
+b app install "$T/thief.kibapp"
+
+say "the publisher changes keys with the paper, and the phone follows by itself"
+"$K" app key change "$T/publisher.key" --last-good dairy=2 --out "$T/next.key" < "$T/paper" >/dev/null
+printf 'body{font:22px sans-serif}\n' > "$T/site/style.css"
+"$K" app pack "$T/site" --app dairy --version 3 --key "$T/next.key" --out "$T/v3.kibapp" >/dev/null
+a app put "$T/v3.kibapp"
+a sync >/dev/null
+b sync >/dev/null
+b app update --app dairy
+b app status
+if command -v curl >/dev/null 2>&1; then
+  curl -fsS "http://127.0.0.1:$PORT/style.css" | grep -q 22px || fail "the release of the new key was not served"
+fi
+if b app install "$T/thief.kibapp" 2>&1; then fail "the old key must be refused now"; fi
 
 say "all good"

@@ -28,7 +28,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::install::{Installed, Installer, Refusal};
-use super::page::{START_PATH, WORKER_PATH, start_script, worker_script};
+use super::page::{START_PATH, WORKER_PATH, remove_worker_script, start_script, worker_script};
 use super::trial::Opening;
 use crate::keep::write_atomic;
 
@@ -333,14 +333,26 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
     let mut inst = match running(s) {
         Ok(Some(i)) => i,
         Ok(None) => {
-            return reply(
-                &mut conn,
-                503,
-                "Service Unavailable",
-                &[],
-                b"no version is installed",
-                head_only,
-            );
+            let taken_out = Installer::open(&s.root, &s.app)
+                .ok()
+                .and_then(|i| i.taken_out());
+            if taken_out.is_some() && path == WORKER_PATH {
+                return reply(
+                    &mut conn,
+                    200,
+                    "OK",
+                    &[("Content-Type", content_type(WORKER_PATH).to_string())],
+                    remove_worker_script().as_bytes(),
+                    head_only,
+                );
+            }
+            let why: &[u8] = match taken_out {
+                Some(_) => {
+                    b"the publisher changed keys and this version no longer counts. Update the app."
+                }
+                None => b"no version is installed",
+            };
+            return reply(&mut conn, 503, "Service Unavailable", &[], why, head_only);
         }
         Err(e) => return fail(&mut conn, &e, head_only),
     };

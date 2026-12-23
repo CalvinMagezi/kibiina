@@ -50,6 +50,21 @@ pub fn start_script(release: &str) -> String {
     )
 }
 
+/// The worker served when a key change took the running version out and
+/// nothing is left to run: it empties the browser's copy and removes itself, so
+/// the version taken out stops opening from the cache.
+pub fn remove_worker_script() -> &'static str {
+    r#"// Made by kibiina app serve: no version is installed.
+self.addEventListener("install", () => self.skipWaiting());
+self.addEventListener("activate", (event) => event.waitUntil((async () => {
+  for (const name of await caches.keys()) {
+    if (name.startsWith("kibiina-")) await caches.delete(name);
+  }
+  await self.registration.unregister();
+})()));
+"#
+}
+
 /// `kibiina-sw.js`: holds every file of one release and answers only from
 /// that set, so one page load never mixes two versions. A newer release makes
 /// a new worker, which waits until every page of the old one is closed.

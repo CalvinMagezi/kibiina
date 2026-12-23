@@ -52,6 +52,9 @@ Each row is a test in `crates/kibiina-node/tests/app_delivery.rs` or `app_safety
 | Change one byte of the list, a key or a signature | Refused: the release does not verify |
 | Re-sign with a forged Ed25519 key but keep the old ML-DSA half (what a quantum computer could do) | Refused: the second signature covers the first key |
 | Publish with another key, with a higher number | Refused: not the pinned publisher |
+| Use a stolen working key with their own spare key | Refused: the spare is part of the pin |
+| Publish a huge version number with a stolen key | Taken, until the publisher changes keys. Then it stops running and the number is forgotten (ADR-0044) |
+| Move phones to a key of their own | Refused: only the spare named in the pin can sign a key change |
 | Hand over the real, signed, older release (a hostile store, an old card) | Refused: a version never goes down |
 | Make two different releases with one number | Both refused, and said so |
 | Write an older release into the circle after the newer one | Ignored: order of writing does not matter |
@@ -64,9 +67,10 @@ Each row is a test in `crates/kibiina-node/tests/app_delivery.rs` or `app_safety
 | Swap the stored release for another publisher's | `current` fails, the pin is checked at every load |
 | Reach the local server by a web page (DNS rebinding) or with a path outside the list | 421 or 404 |
 
-What it does **not** stop: a stolen publisher key (G-231), two keys' worth of
-safety (G-239), a hidden newer release (G-234), a first pin taken from a
-wrong place (G-230), a malicious app that was signed on purpose.
+What it does **not** stop: a stolen publisher key before the key change reaches
+a phone, code from a thief that already ran (G-464), two keys' worth of safety
+(G-239), a hidden newer release (G-234), a first pin taken from a wrong place
+(G-230), a malicious app that was signed on purpose.
 
 ## Try it
 
@@ -81,8 +85,10 @@ node scripts/lab/app-browser-check.mjs # opt in: needs Playwright and a browser
 By hand:
 
 ```sh
-# The publisher, once. Keep the file offline and keep a copy.
+# The publisher, once, on a machine that is offline. Keep the file and a copy.
+# It prints the spare key on 24 words: write them on two papers, two buildings.
 kibiina app key new publisher.key
+kibiina app key check publisher.key              # type the 24 words back
 kibiina app key show publisher.key               # the fingerprint to hand out
 
 # Each release. The number goes up every time.
@@ -104,6 +110,30 @@ kibiina app clean --app dairy
 
 The pack step prints the release id. Give it to the next pack as `--prev`: a
 phone that never got a release in between then says so (it still updates).
+
+## Changing keys (ADR-0044)
+
+Do this when the key file is lost, stolen or may have been copied. You need the
+24 words, and the old key file or any `.kibapp` you packed with it.
+
+```sh
+kibiina app key change publisher.key --last-good dairy=12 --out publisher2.key
+kibiina app key check publisher2.key             # the new words, on new paper
+kibiina app pack ./site --app dairy --version 13 --key publisher2.key --out v13.kibapp
+```
+
+- `--last-good` is the highest version you know you made. Give it once for every app the key publishes (G-465). Number the next release above it.
+- The change goes out as `publisher2.key.kibkey` (`app put` or `app install` take it) and also inside every release packed with the new key. Phones follow it by themselves. No one has to visit them or type anything.
+- A phone running a version above the last good one goes back to the one before, or serves nothing until the next release.
+- Run it once. Two runs from the same old key make two different changes, and phones then follow neither.
+- Then destroy the old key file and the old words.
+
+If the key file **and** the words are both lost, each phone needs a person, as
+before. If only the words are lost you can still publish, but you can no longer
+change keys, so check the paper now and then with `app key check`.
+
+A phone or a test machine that installed a release made before spare keys must
+install again, with the new fingerprint.
 
 ## The secure context (measured)
 
@@ -180,13 +210,14 @@ Add each result to `LAB-RUN-1.md` under the device.
 ## Decided, and still open
 
 1. **Direction:** ADR-0033 to ADR-0035 accepted on 2026-12-06. Delivery half only.
-2. **The key:** the maintainer holds it offline, with a second copy elsewhere (ADR-0033, "Who holds the key"). Rotation and backup steps are in G-231.
+2. **The key:** the maintainer holds it offline, with a second copy elsewhere (ADR-0033, "Who holds the key"), and the spare on paper in two buildings (ADR-0044). The key file is not locked with a passphrase yet (G-467).
 3. **Still open:** a second signer before more than one farm (G-239), whether the pin travels in the circle as an admin's `app.pin` entry (G-230), and the device checks above.
 
 ## Where the code is
 
 | Path | What |
 |------|------|
+| `crates/kibiina-node/src/app/keys.rs` | the working key, the spare on 24 words, the key change (ADR-0044) |
 | `crates/kibiina-node/src/app/release.rs` | the manifest, the two signatures, the carried file, `pack` |
 | `crates/kibiina-node/src/app/install.rs` | the pin, the rules, stage and switch, rollback, clean |
 | `crates/kibiina-node/src/app/circle.rs` | `app.release` entries, `app_put`, `app_update` |
@@ -196,6 +227,7 @@ Add each result to `LAB-RUN-1.md` under the device.
 | `crates/kibiina-node/src/app/secrets.rs` | what `pack` refuses |
 | `crates/kibiina-crypto/src/pq_sign.rs` | the release key's ML-DSA functions, with their own label and context |
 | `crates/kibiina-cli/src/app.rs` | `kibiina app` |
-| `crates/kibiina-node/tests/app_delivery.rs`, `app_safety.rs` | real files and sockets |
+| `crates/kibiina-node/tests/app_delivery.rs`, `app_safety.rs`, `app_keys.rs` | real files and sockets |
 | `crates/kibiina-net/tests/app_hub.rs` | a release through a real hub on loopback |
+| `crates/kibiina-cli/tests/app_keys.rs` | a key change typed as a publisher would |
 | `scripts/lab/app-smoke.sh`, `app-browser-check.mjs` | the story end to end, and the browser check |

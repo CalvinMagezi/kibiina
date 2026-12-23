@@ -1,7 +1,8 @@
 # ADR-0044: A sleeping next key, so a lost or stolen publisher key is not the end
 
-Status: proposed. Not accepted and not built. It answers G-231, G-234 and G-239,
-names G-395, and would amend ADR-0033.
+Status: accepted 2026-12-23 by the maintainer. Part 1 (the next key) is built.
+Parts 2 and 3 wait, as recommended. It answers G-231 and G-395, leaves G-234 and
+G-239 open, and amends ADR-0033. Nothing has run on a real phone (G-463).
 
 ## The problem
 
@@ -78,4 +79,29 @@ post-quantum signature choice (ADR-0019).
 ## Question for the maintainer
 
 Should every pin include a sleeping next key, kept as 24 words on paper, built
-before the first farm phone pins anything?
+before the first farm phone pins anything? **Answer (2026-12-23): yes.**
+
+## What was built
+
+* Release list `kibiina-app/2` carries the hash of the spare's public keys, and
+  the pin is a hash over the working keys and that hash. Version 1 lists are not
+  read. No real phone had pinned a key.
+* The change is `kibiina-app-newkey/1` (`crates/kibiina-node/src/app/keys.rs`):
+  for each app a last good version, the hash of the old keys, the spare's public
+  keys and the hash of the next spare, signed with both schemes under their own
+  labels. It can be checked with the pin alone, so a new phone given an old,
+  printed fingerprint still finds the publisher.
+* It travels three ways: a small `.kibkey` file, a circle entry of kind
+  `app.key`, and inside every `.kibapp` file packed after the change.
+* The 24 words are 256 bits of key and an 8 bit check made with our own label,
+  so a wrong word is caught and the words are no wallet phrase.
+
+## Choices made while building, open to change
+
+* **A version above the last good one stops running.** The phone goes back to
+  the version before if that one still counts, and otherwise serves nothing
+  until the next release. The served worker then removes the browser's copy.
+  The other choice, leaving it running, would keep a thief's code running.
+* **Two different changes from one spare move nothing.** A phone says so and
+  keeps its key. Picking one would leave farms split with no one knowing.
+* A change names each app it speaks for, because version numbers are per app.

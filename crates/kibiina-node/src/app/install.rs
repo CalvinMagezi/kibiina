@@ -1,8 +1,9 @@
 //! One app on one device (ADR-0034): verify, stage, switch, and go back.
 //!
 //! ```text
-//! <root>/<app>/pin              64 hex characters: the publisher this device trusts
-//! <root>/<app>/state            highest / current / previous / rolled back, as text
+//! <root>/<app>/state            highest / current / previous / rolled back, the
+//!                               publisher this device trusts and the keys it
+//!                               left behind, as text
 //! <root>/<app>/trial            did the current version start (ADR-0048, `trial.rs`)
 //! <root>/<app>/newest           id of the newest release this device ran
 //! <root>/<app>/port             the port it is served on (`serve.rs`)
@@ -24,9 +25,8 @@ use std::path::{Path, PathBuf};
 use kibiina_core::hex;
 use kibiina_crypto::Suite;
 
-use super::release::{
-    Carried, FileEntry, Identity, Opened, SignedRelease, check_app_name, show_fingerprint,
-};
+use super::keys::{Identity, KeyChange, follow};
+use super::release::{Carried, FileEntry, Opened, SignedRelease, check_app_name, show_fingerprint};
 use super::trial::Verdict;
 use crate::blob::content_hash;
 use crate::keep::write_atomic;
@@ -38,6 +38,8 @@ pub enum Refusal {
     NoPin,
     /// Not made by the publisher this device trusts.
     WrongPublisher { want: [u8; 32], got: [u8; 32] },
+    /// Signed with a key the publisher has since replaced (ADR-0044).
+    ReplacedKey,
     /// A signature did not verify, or the release list is not valid.
     Damaged(String),
     /// Older than what this device already ran.
@@ -76,6 +78,10 @@ impl fmt::Display for Refusal {
                 "this was not made by the publisher this device trusts (trusted {}, this one {})",
                 show_fingerprint(want),
                 show_fingerprint(got)
+            ),
+            Self::ReplacedKey => write!(
+                f,
+                "this was signed with a key the publisher has since replaced. Nothing new is taken from it"
             ),
             Self::Damaged(why) => write!(f, "the release is damaged or forged: {why}"),
             Self::OlderThanSeen { have, got } => write!(
@@ -132,6 +138,14 @@ pub(super) struct State {
     pub(super) current: Option<[u8; 32]>,
     pub(super) previous: Option<[u8; 32]>,
     put_aside: BTreeSet<u64>,
+    /// The publisher this device trusts. It is in this file, not one of its
+    /// own, so a key change lands in one step with what it removes.
+    pin: Option<[u8; 32]>,
+    /// Keys the publisher replaced, each with the highest version of its that
+    /// this device may still run.
+    retired: Vec<([u8; 32], u64)>,
+    /// A version a key change took out, until the next update.
+    pub(super) taken_out: Option<u64>,
 }
 
 impl State {
@@ -139,16 +153,33 @@ impl State {
         self.put_aside.iter().any(|v| *v > version)
     }
 
+    /// May a release by this publisher, at this version, run here?
+    fn trusts(&self, fingerprint: [u8; 32], version: u64) -> bool {
+        self.pin == Some(fingerprint)
+            || self
+                .retired
+                .iter()
+                .any(|(k, last_good)| *k == fingerprint && version <= *last_good)
+    }
+
     fn encode(&self) -> String {
         let id = |o: &Option<[u8; 32]>| o.map_or("-".to_string(), |i| hex::encode(&i));
         let aside: Vec<String> = self.put_aside.iter().map(u64::to_string).collect();
-        format!(
-            "highest {}\ncurrent {}\nprevious {}\naside {}\n",
+        let mut out = format!(
+            "highest {}\ncurrent {}\nprevious {}\naside {}\npin {}\n",
             self.highest,
             id(&self.current),
             id(&self.previous),
-            aside.join(" ")
-        )
+            aside.join(" "),
+            id(&self.pin),
+        );
+        for (key, last_good) in &self.retired {
+            out.push_str(&format!("retired {} {last_good}\n", hex::encode(key)));
+        }
+        if let Some(v) = self.taken_out {
+            out.push_str(&format!("taken-out {v}\n"));
+        }
+        out
     }
 
     fn decode(text: &str) -> Option<Self> {
@@ -169,14 +200,29 @@ impl State {
         for n in aside_text.split_whitespace() {
             put_aside.insert(n.parse().ok()?);
         }
-        if lines.next().is_some() {
-            return None;
+        let mut pin = None;
+        let mut retired = Vec::new();
+        let mut taken_out = None;
+        for line in lines {
+            let (name, rest) = line.split_once(' ')?;
+            match name {
+                "pin" => pin = id(rest)?,
+                "retired" => {
+                    let (key, last_good) = rest.split_once(' ')?;
+                    retired.push((id(key)??, last_good.parse().ok()?));
+                }
+                "taken-out" => taken_out = Some(rest.parse().ok()?),
+                _ => return None,
+            }
         }
         Some(Self {
             highest,
             current,
             previous,
             put_aside,
+            pin,
+            retired,
+            taken_out,
         })
     }
 }
@@ -196,6 +242,26 @@ pub struct Switched {
     /// This release does not follow the one this device had: at least one in
     /// between never arrived here (G-244).
     pub missed: bool,
+}
+
+/// A device that followed the publisher to a new key (ADR-0044).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moved {
+    pub to: [u8; 32],
+    /// The highest version of the old key that still counts.
+    pub last_good: u64,
+    /// A version that ran here and was taken out, because it was above that.
+    pub took_out: Option<u64>,
+    /// The version that runs now, if any.
+    pub runs: Option<u64>,
+}
+
+/// What [`Installer::apply_changes`] found.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Applied {
+    pub moved: Option<Moved>,
+    /// The publisher's spare signed two different changes. Neither was taken.
+    pub forked: bool,
 }
 
 /// Bytes freed by `clean`.
@@ -265,8 +331,73 @@ impl Installer {
 
     /// The fingerprint this device trusts for the app, if any.
     pub fn pin(&self) -> Option<[u8; 32]> {
-        let t = fs::read_to_string(self.dir.join("pin")).ok()?;
-        hex::decode_array::<32>(t.trim()).ok()
+        self.state_on_disk().ok()?.pin
+    }
+
+    /// Was this a key of the publisher that a change has since replaced?
+    pub(super) fn replaced(&self, fingerprint: [u8; 32]) -> bool {
+        self.state_on_disk()
+            .is_ok_and(|s| s.retired.iter().any(|(k, _)| *k == fingerprint))
+    }
+
+    /// Follow the publisher to a new key, if these changes lead on from the one
+    /// this device trusts (ADR-0044). No person is asked: the pin named the
+    /// spare from the start, and only the spare can sign the change. In one
+    /// step the pin moves, the highest version becomes the last good one (so a
+    /// huge number from a stolen key is forgotten) and any version of the old
+    /// key above it stops running. A device with no pin yet has nothing to
+    /// move: see [`follow`] for the fingerprint it was given.
+    pub fn apply_changes(&self, changes: &[KeyChange]) -> Result<Applied, Refusal> {
+        let mut s = self.state()?;
+        let Some(pin) = s.pin else {
+            return Ok(Applied::default());
+        };
+        let followed = follow(pin, &self.app, changes);
+        let Some(&(_, last_good)) = followed.steps.last() else {
+            return Ok(Applied {
+                moved: None,
+                forked: followed.forked,
+            });
+        };
+        for &(old, good) in &followed.steps {
+            // A later change can only narrow what an earlier key may still run.
+            for (_, was) in &mut s.retired {
+                *was = (*was).min(good);
+            }
+            s.retired.push((old, good));
+        }
+        s.pin = Some(followed.pin);
+        s.highest = last_good;
+        s.put_aside.retain(|v| *v <= last_good);
+        let ran = self.load_under(&s, s.current);
+        let lost = s.current.filter(|_| ran.is_none());
+        let took_out = lost
+            .and_then(|id| self.signed_release(id))
+            .map(|o| o.manifest.version);
+        if self.load_under(&s, s.previous).is_none() {
+            s.previous = None;
+        }
+        if lost.is_some() {
+            s.current = s.previous.take();
+            s.taken_out = took_out;
+        }
+        self.save_state(&s)?;
+        let runs = self.load(s.current).map(|i| i.opened.manifest.version);
+        let _ = self.clean();
+        Ok(Applied {
+            moved: Some(Moved {
+                to: followed.pin,
+                last_good,
+                took_out,
+                runs,
+            }),
+            forked: followed.forked,
+        })
+    }
+
+    /// The version a key change took out, until another is installed.
+    pub fn taken_out(&self) -> Option<u64> {
+        self.state_on_disk().ok()?.taken_out
     }
 
     /// The highest version number this device has ever run.
@@ -292,6 +423,9 @@ impl Installer {
         let kept = self.pin();
         let want = kept.or(pin).ok_or(Refusal::NoPin)?;
         let got = opened.identity.fingerprint();
+        if want != got && self.replaced(got) {
+            return Err(Refusal::ReplacedKey);
+        }
         if want != got {
             return Err(Refusal::WrongPublisher { want, got });
         }
@@ -362,20 +496,18 @@ impl Installer {
         if missing > 0 {
             return Err(Refusal::MissingFiles(missing));
         }
-        // A pin is written once, and only with a release that passed it.
-        if c.new_pin {
-            write_atomic(
-                &self.dir.join("pin"),
-                hex::encode(&c.opened.identity.fingerprint()).as_bytes(),
-            )
-            .map_err(|e| Refusal::Disk(format!("{e:?}")))?;
-        }
         write_atomic(
             &self.dir.join("releases").join(hex::encode(&c.opened.id)),
             &c.signed.encode(),
         )
         .map_err(|e| Refusal::Disk(format!("{e:?}")))?;
         let mut s = self.state()?;
+        // A pin is written once, and only with a release that passed it. After
+        // that only a key change moves it.
+        if c.new_pin {
+            s.pin = Some(c.opened.identity.fingerprint());
+        }
+        s.taken_out = None;
         let was = self.load(s.current).map(|i| i.opened.manifest.version);
         let newest = fs::read_to_string(self.dir.join("newest"))
             .ok()
@@ -410,12 +542,16 @@ impl Installer {
         })
     }
 
-    /// Install a release that arrived as a file, from start to end.
+    /// Install a release that arrived as a file, from start to end. Key changes
+    /// in the file are applied first, and a fingerprint from before them still
+    /// finds the publisher.
     pub fn install_carried(
         &self,
         carried: &Carried,
         pin: Option<[u8; 32]>,
     ) -> Result<Switched, Refusal> {
+        self.apply_changes(&carried.changes)?;
+        let pin = pin.map(|p| follow(p, &self.app, &carried.changes).pin);
         let c = self.check(&carried.release, pin)?;
         carried
             .check_files(&c.opened)
@@ -428,14 +564,25 @@ impl Installer {
         self.activate(&c)
     }
 
+    /// A kept release whose signatures verify, whoever made it.
+    fn signed_release(&self, id: [u8; 32]) -> Option<Opened> {
+        let bytes = fs::read(self.dir.join("releases").join(hex::encode(&id))).ok()?;
+        let opened = SignedRelease::decode(&bytes).ok()?.open().ok()??;
+        (opened.id == id).then_some(opened)
+    }
+
     pub(super) fn load(&self, id: Option<[u8; 32]>) -> Option<Installed> {
+        self.load_under(&self.state_on_disk().ok()?, id)
+    }
+
+    fn load_under(&self, s: &State, id: Option<[u8; 32]>) -> Option<Installed> {
         let id = id?;
         let bytes = fs::read(self.dir.join("releases").join(hex::encode(&id))).ok()?;
         let signed = SignedRelease::decode(&bytes).ok()?;
         let opened = signed.open().ok()??;
-        // The pin is checked again at every load, so a swapped file on the
-        // disk is not taken for the publisher's release.
-        if opened.id != id || self.pin() != Some(opened.identity.fingerprint()) {
+        // The publisher is checked again at every load, so a swapped file on
+        // the disk is not taken for the publisher's release.
+        if opened.id != id || !s.trusts(opened.identity.fingerprint(), opened.manifest.version) {
             return None;
         }
         Some(Installed { opened, signed })

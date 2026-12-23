@@ -273,7 +273,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--out" => a.out = Some(value()?.into()),
             "--pin" => a.pin = Some(value()?),
             "--allow-secret" => a.allow_secrets.push(value()?),
-            "--app" | "--version" | "--key" | "--entry" | "--port" | "--prev" => {
+            "--app" | "--version" | "--key" | "--entry" | "--port" | "--prev" | "--last-good" => {
                 a.app_opts.push((flag.to_string(), value()?));
             }
             "--role" => a.role = value()?,
@@ -385,6 +385,19 @@ fn short(d: &DeviceId) -> String {
 /// stay hidden unless `--show` asks, because a screen is looked at and keeps
 /// its scroll-back (G-035).
 fn read_words(show: bool) -> Result<String, String> {
+    read_secret(show, "eight", |s| {
+        kibiina_backup::words::decode(s)
+            .map(|_| ())
+            .map_err(|why| why.to_string())
+    })
+}
+
+/// Secret words from the keyboard or a pipe, checked as they are typed.
+fn read_secret(
+    show: bool,
+    how_many: &str,
+    check: impl Fn(&str) -> Result<(), String>,
+) -> Result<String, String> {
     use std::io::{BufRead, IsTerminal, Read};
     let e = |e: std::io::Error| e.to_string();
     if !std::io::stdin().is_terminal() {
@@ -400,7 +413,7 @@ fn read_words(show: bool) -> Result<String, String> {
     let mut tries = 3;
     loop {
         eprintln!(
-            "Type the eight words, then press Enter ({}):",
+            "Type the {how_many} words, then press Enter ({}):",
             if show {
                 "they will show on the screen"
             } else {
@@ -421,7 +434,7 @@ fn read_words(show: bool) -> Result<String, String> {
             rpassword::read_password().map_err(e)?
         };
         tries -= 1;
-        match kibiina_backup::words::decode(&s) {
+        match check(&s) {
             Err(why) if tries > 0 && !s.is_empty() => eprintln!("{why}."),
             _ => return Ok(s),
         }
