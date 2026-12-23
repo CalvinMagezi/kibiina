@@ -2,9 +2,15 @@ package org.kibiina.app
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Bundle
 import org.json.JSONObject
 import org.kibiina.app.engine.Reply
+import org.kibiina.app.logic.Device
+import org.kibiina.app.logic.Record
+import org.kibiina.app.screens.*
+import org.kibiina.app.ui.Screen
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -12,7 +18,8 @@ import java.util.concurrent.TimeUnit
 /**
  * The steps `scripts/android-emulator-test.sh` runs inside the app on an emulator, with nothing
  * but the platform: no test libraries. `step=make` makes a circle and a record, `step=check`
- * finds them again after the phone restarted.
+ * finds them again after the phone restarted. `step=walk` draws every screen on a real Android,
+ * so that one that cannot be drawn fails here; `-e shots 1` also saves a picture of each.
  */
 class SmokeInstrumentation : Instrumentation() {
     private lateinit var arguments: Bundle
@@ -32,7 +39,8 @@ class SmokeInstrumentation : Instrumentation() {
             when (arguments.getString("step")) {
                 "make" -> make(app)
                 "check" -> check(app)
-                else -> error("say -e step make or check")
+                "walk" -> walk(app)
+                else -> error("say -e step make, check or walk")
             }
             finish(Activity.RESULT_OK, out)
         } catch (e: Throwable) {
@@ -61,6 +69,96 @@ class SmokeInstrumentation : Instrumentation() {
         check(app.hasCircle) { "the app forgot the circle" }
         val total = ask(app, "records.list").getInt("total")
         check(total == 1) { "records after the restart: $total" }
+    }
+
+    private fun walk(app: KibiinaApp) {
+        app.chooseLanguage(arguments.getString("language") ?: "en")
+        Setup.set(app, Setup.DONE)
+        val open = Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = startActivitySync(open) as MainActivity
+        val shots = arguments.getString("shots") != null
+        val folder = File(app.filesDir, "shots")
+        folder.deleteRecursively()
+        folder.mkdirs()
+        val end = System.currentTimeMillis() + 60_000
+        while (app.nav.status == null || app.nav.stack.isEmpty()) {
+            check(System.currentTimeMillis() < end) { "the first screen never came" }
+            Thread.sleep(200)
+        }
+        val record = Record("e1", "d1", "Test phone", System.currentTimeMillis(), "app.note", "Morning milk", null)
+        val device = Device("d2", "Office laptop", "writer", false, false, null, "office")
+        val screens: List<Pair<String, () -> Screen>> = listOf(
+            "welcome" to { WelcomeScreen() },
+            "name_device" to { NameDeviceScreen {} },
+            "name_circle" to { NameCircleScreen("Test phone") },
+            "words_show" to { WordsShowScreen {} },
+            "words_check" to { WordsCheckScreen({}, {}) },
+            "place" to { PlaceScreen(null) {} },
+            "keep_running" to { KeepRunningScreen {} },
+            "language" to { LanguageScreen(fromMore = true) },
+            "join" to { JoinScreen("Test phone") },
+            "join_file" to { JoinFileScreen("Test phone") },
+            "restore_words" to { RestoreWordsScreen("Test phone") },
+            "restore_from" to { RestoreFromScreen(List(8) { "able" }, null) },
+            "home" to { HomeScreen() },
+            "problems" to { ProblemsScreen() },
+            "records" to { RecordsScreen() },
+            "person_filter" to { PersonFilterScreen(listOf(device), null) {} },
+            "record" to { RecordScreen(record) },
+            "add_note" to { AddNoteScreen(null) },
+            "correct_note" to { AddNoteScreen(record) },
+            "add_photo" to { AddPhotoScreen() },
+            "files" to { FilesScreen() },
+            "free_space" to { FreeSpaceScreen() },
+            "sweep" to { SweepScreen() },
+            "people" to { PeopleScreen() },
+            "remove" to { RemoveScreen(device) },
+            "lost" to { LostScreen {} },
+            "invite" to { InviteScreen() },
+            "invite_file" to { InviteFileScreen("writer") },
+            "keeper" to { KeeperScreen() },
+            "keeper_code" to { KeeperCodeScreen() },
+            "link" to { LinkScreen() },
+            "more" to { MoreScreen() },
+            "data" to { DataScreen() },
+            "lock" to { LockScreen() },
+            "words" to { WordsScreen() },
+            "carry" to { CarryScreen() },
+            "carry_in" to { CarryInScreen(null, "Test") },
+            "export" to { ExportScreen() },
+            "updates" to { UpdatesScreen() },
+            "doctor" to { DoctorScreen() },
+            "report" to { ReportScreen() },
+            "leave" to { LeaveScreen() },
+            "delete" to { DeleteScreen() },
+            "about" to { AboutScreen() },
+            "licences" to { LicencesScreen() },
+            "damaged" to { DamagedScreen() },
+        )
+        for ((name, make) in screens) {
+            runOnMainSync { app.nav.reset(HomeScreen(), make()) }
+            waitForIdleSync()
+            // Give the engine's answers time to be drawn too.
+            Thread.sleep(arguments.getString("wait")?.toLong() ?: 700)
+            waitForIdleSync()
+            if (shots) save(File(folder, "$name.png"))
+        }
+        runOnMainSync {
+            app.nav.locked = true
+            app.nav.render()
+        }
+        waitForIdleSync()
+        runOnMainSync {
+            app.nav.locked = false
+            app.nav.reset()
+            activity.finish()
+        }
+    }
+
+    private fun save(to: File) {
+        val picture = uiAutomation.takeScreenshot() ?: return
+        to.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        picture.recycle()
     }
 
     private fun ask(app: KibiinaApp, cmd: String, params: JSONObject = JSONObject()): JSONObject {
