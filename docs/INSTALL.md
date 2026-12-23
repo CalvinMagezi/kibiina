@@ -60,7 +60,8 @@ curl -fsSL https://github.com/<owner>/<repo>/releases/latest/download/install.sh
 Replace `<owner>/<repo>` with this repository. It puts `kibiina` and
 `kibiina-device-check` in `~/.local/bin` (in Termux, in `$PREFIX/bin`). No root.
 
-It downloads `SHA256SUMS` and `SHA256SUMS.sig`, checks the maintainer's signature
+It downloads `SHA256SUMS` and `SHA256SUMS.sig` (on a Mac `SHA256SUMS-macos` and
+`SHA256SUMS-macos.sig`), checks the maintainer's signature
 with `ssh-keygen` (on a Mac and most Linux it is already there; in Termux run
 `pkg install openssh` first), then checks the download against the signed
 checksum, and stops if anything differs. A release with no signature is refused.
@@ -97,7 +98,8 @@ sh install.sh --file kibiina-<version>-<target>.tar.gz \
 ```
 
 `SHA256SUMS` and `SHA256SUMS.sig` are two tiny files (about 1 KB together): carry
-them with the tarball. Or, with only the tarball, pass `--sha256 <checksum>` that
+them with the tarball. For a Mac tarball carry `SHA256SUMS-macos` and
+`SHA256SUMS-macos.sig` and name those instead. Or, with only the tarball, pass `--sha256 <checksum>` that
 the maintainer sent you.
 
 The `<target>` is `x86_64-unknown-linux-musl`, `aarch64-unknown-linux-musl`,

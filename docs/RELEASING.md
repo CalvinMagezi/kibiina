@@ -15,8 +15,9 @@ registry package, no store listing and no support promise (ADR-0007, ADR-0011).
 | `kibiina-<version>-aarch64-apple-darwin.tar.gz` | Mac with an Apple chip |
 | `kibiina-<version>-x86_64-apple-darwin.tar.gz` | Mac with an Intel chip. Cross-built, so the release run does not execute it |
 | `<each tarball>.sha256` | one checksum each, for a person with a single tarball |
-| `SHA256SUMS` | the checksum of every tarball and of `install.sh` |
-| `SHA256SUMS.sig` | the maintainer's signature on `SHA256SUMS` (ADR-0025). Added by hand, after the draft is checked |
+| `SHA256SUMS` | the checksum of each Linux tarball and of `install.sh` |
+| `SHA256SUMS-macos` | the checksum of each Mac tarball. Arrives later when Mac runners are busy (below) |
+| `SHA256SUMS.sig`, `SHA256SUMS-macos.sig` | the maintainer's signature on each list (ADR-0025). Added by hand, after the draft is checked |
 | `install.sh` | the installer from this repository, with the repository, version and release key filled in |
 
 Each tarball holds the command, `kibiina-device-check` (the device check), the lab
@@ -38,6 +39,14 @@ scripts in `lab/`, both licences and `docs/INSTALL.md`.
    git tag v0.0.0-lab.1 && git push origin v0.0.0-lab.1
    ```
 
+**Linux never waits for the Macs** (G-488). Linux and macOS are two separate
+roads in the workflow. When the Linux files and `SHA256SUMS` are on the draft you
+may sign and publish them, even if the Mac jobs are still queued. A published
+release takes no more files (the Mac jobs stop with a message), so choose: wait
+and publish all four, or publish Linux now and give Mac users the next tag.
+Until a release holds Mac files, the install command says it has no signed list
+for a Mac.
+
 4. The `release` workflow builds each target with `scripts/package.sh`,
    installs the result through `scripts/install.sh`, runs the device check on it
    (except the cross-built Intel Mac file), and uploads to a **draft** release.
@@ -51,9 +60,10 @@ scripts in `lab/`, both licences and `docs/INSTALL.md`.
    ./scripts/sign-sums.sh --tag v0.0.0-lab.1 --repo <owner>/<repo> --key ~/path/to/release_key
    ```
 
-   It checks every downloaded file against `SHA256SUMS`, shows you the list,
-   asks you to type the tag, signs, checks its signature against
-   `release/allowed_signers`, and uploads `SHA256SUMS.sig` to the draft.
+   It checks every downloaded file against the lists, shows them to you, asks you
+   to type the tag, signs each list, checks its signatures against
+   `release/allowed_signers`, and uploads the `.sig` files to the draft. If Mac
+   files are there but `SHA256SUMS-macos` is not yet, it stops and says so.
 7. Publish the draft. Only then do the install commands in `docs/INSTALL.md`
    work for anyone else. A draft published without a good `SHA256SUMS.sig` is put
    back to draft by the `release guard` workflow (G-169; `sh scripts/check-release.sh
