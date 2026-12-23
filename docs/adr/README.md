@@ -49,6 +49,7 @@ says it supersedes the old one.
 | 0047 | The hub slows a wrong try and shuts nobody out, takes a short owner number, and lets an admin raise a level | proposed |
 | 0048 | An update that fails safely | proposed |
 | 0049 | Kept files: old versions, changes made apart, and a sweep that does not trust dates | accepted |
+| 0050 | Our own Kibiina app for Android, Windows and macOS | accepted |
 | 0060 | The publisher key file is locked with a passphrase | accepted |
 
 Format: Context, Decision, Consequences, and what would make us revisit.
