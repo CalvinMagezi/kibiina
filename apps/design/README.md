@@ -31,6 +31,29 @@ person: a farmer's relative on a cheap phone, with a poor connection.
 Words are in [`../strings`](../strings/README.md). Colours and sizes are in
 `tokens.json` and `tokens.css`. Icon drafts (vectors) are in [`icon/`](icon/).
 
+## Colour
+
+The app uses the MTS design system, the same colours as Agent HQ. The values are
+the ones in [`brand/tokens.css`](../../brand/tokens.css). `check.py` fails on any
+other colour, and on a pair that is too faint to read.
+
+| State | Token | Shape and word as well |
+|-------|-------|------------------------|
+| Fine | `ok` | tick |
+| Needs a look | `warn` | triangle |
+| Act now | `danger` | stop sign |
+| Waiting | `text_muted` | dotted circle |
+
+- The main button is green (`primary`) with black words and a `primary_border`
+  edge. In the light theme the edge is black, because green on white cannot be
+  seen in sun.
+- Never write green or bright blue text on a light ground. `ok` and `link` hold
+  the darker values for that.
+- The app follows the phone's light or dark setting. Light reads better
+  outdoors. Agent HQ itself starts dark.
+- Type is Clear Sans, then the system font. The font files are not in this
+  repository, so bundling them is a job for the app builds.
+
 ## Rules every screen follows
 
 1. **One main action.** One filled button, at the bottom, within thumb reach. Everything else is quieter.
@@ -119,7 +142,7 @@ no tray, closing the window asks whether to keep running.
 
 ## Not settled
 
-- Colours and the final icon are the owner's choice. The repository already has a brand (`brand/`), which these neutral greys do not use yet (G-538).
+- The icon files are drafts and have not been seen on a device.
 - Luganda has not been read by a native speaker (G-539).
 - Whether "circle" or "kibiina" is the word people see (Q21).
 - Nothing here has been tried with a person or on a device.

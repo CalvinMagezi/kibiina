@@ -14,7 +14,7 @@ keys.
 **Luganda is a draft. A native speaker has to read every line before anyone
 relies on it** ([G-539](../../docs/gaps/G-539.md)).
 
-To check the files against the specs, and the grey tokens' contrast:
+To check the files against the specs, and the colours and their contrast:
 
 ```sh
 python3 -I apps/strings/check.py          # --list prints every key the specs name

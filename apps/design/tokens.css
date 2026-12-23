@@ -1,27 +1,43 @@
-/* Made from tokens.json. Neutral greys until the owner picks colours. */
+/* Made from tokens.json: the MTS design system (brand/tokens.css). */
 :root {
-  --kb-bg: #f7f7f7;
-  --kb-surface: #ffffff;
-  --kb-text: #111111;
-  --kb-text-muted: #4a4a4a;
-  --kb-line: #6e6e6e;
-  --kb-hairline: #d6d6d6;
-  --kb-primary: #1f1f1f;
-  --kb-on-primary: #ffffff;
-  --kb-disabled: #e0e0e0;
-  --kb-on-disabled: #5c5c5c;
+  --kb-bg: #F9F9F9;
+  --kb-surface: #FFFFFF;
+  --kb-surface-2: #F1F2F2;
+  --kb-text: #000000;
+  --kb-text-muted: #555555;
+  --kb-line: #767676;
+  --kb-hairline: #D0D2D3;
+  --kb-primary: #22FF37;
+  --kb-on-primary: #000000;
+  --kb-primary-border: #000000;
+  --kb-link: #00668F;
+  --kb-ok: #006B1A;
+  --kb-warn: #8A5A00;
+  --kb-danger: #C4001A;
+  --kb-on-danger: #FFFFFF;
+  --kb-focus: #00668F;
+  --kb-disabled: #F1F2F2;
+  --kb-on-disabled: #767676;
 }
 @media (prefers-color-scheme: dark) {
 :root {
   --kb-bg: #000000;
-  --kb-surface: #1c1c1c;
-  --kb-text: #ffffff;
-  --kb-text-muted: #cfcfcf;
-  --kb-line: #8c8c8c;
-  --kb-hairline: #444444;
-  --kb-primary: #eeeeee;
-  --kb-on-primary: #111111;
-  --kb-disabled: #333333;
-  --kb-on-disabled: #b0b0b0;
+  --kb-surface: #231F20;
+  --kb-surface-2: #322E2F;
+  --kb-text: #FFFFFF;
+  --kb-text-muted: #D0D2D3;
+  --kb-line: #8A8687;
+  --kb-hairline: #4A4647;
+  --kb-primary: #22FF37;
+  --kb-on-primary: #000000;
+  --kb-primary-border: #22FF37;
+  --kb-link: #00ADEE;
+  --kb-ok: #22FF37;
+  --kb-warn: #FFB300;
+  --kb-danger: #FF6B6B;
+  --kb-on-danger: #000000;
+  --kb-focus: #00ADEE;
+  --kb-disabled: #322E2F;
+  --kb-on-disabled: #8A8687;
 }
 }

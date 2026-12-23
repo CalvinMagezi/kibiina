@@ -7,7 +7,7 @@
   words exist for a code that is not in it.
 - Every engine command and event a spec names is in the contract.
 - No engine jargon in anything a person reads.
-- The grey tokens keep their contrast.
+- The tokens use brand colours only and keep their contrast.
 
 Run with: python3 -I apps/strings/check.py
 """
@@ -118,11 +118,14 @@ def contrast(a, b):
 def check_tokens(problems):
     tokens = json.loads((DESIGN / "tokens.json").read_text(encoding="utf-8"))
     css = (DESIGN / "tokens.css").read_text(encoding="utf-8").lower()
+    brand = (HERE.parent.parent / "brand" / "tokens.css").read_text(encoding="utf-8").lower()
+    known = set(re.findall(r"#[0-9a-f]{6}\b", brand))
     for theme, colours in tokens["colour"].items():
         for name, value in colours.items():
-            r, g, b = value[1:3], value[3:5], value[5:7]
-            if not r == g == b:
-                problems.append(f"tokens {theme}.{name}: {value} is not a grey")
+            if value.lower() not in known:
+                problems.append(
+                    f"tokens {theme}.{name}: {value} is not in brand/tokens.css"
+                )
             if f"--kb-{name.replace('_', '-')}: {value.lower()};" not in css:
                 problems.append(f"tokens.css lacks {theme}.{name} {value}")
         for fg, bg, least in tokens["contrast"]:
