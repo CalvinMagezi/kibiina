@@ -5,8 +5,8 @@ the **joiner** (the new device). The joiner scans one code. Both screens then
 show the same number, and both people confirm it. This stops a stranger who
 saw the code, or a swapped message, from getting in.
 
-The engine pairs by QR (ADR-0053). Until an app scans (G-540), the joiner pastes
-the code. The network in the room carries the rest; "by file or paste" needs none.
+The engine pairs by QR (ADR-0053). The Android app scans the code; a computer, or
+a phone with no camera, pastes it. The network in the room carries the rest; "by file or paste" needs none.
 
 ## Invite `invite` (secret)
 
@@ -40,6 +40,7 @@ scan?" at the bottom.
 | Not one of ours | `screen.scan.wrong_code` |
 | An invite that expired | `error.code.expired` |
 | Camera refused | `screen.permission.camera`, then paste and file |
+| Camera broken or held by another app | `screen.scan.no_camera` |
 | Cannot scan | Sheet: `screen.scan.{paste,file}` |
 
 No signal: scanning works; connecting needs the same Wi-Fi or hotspot (`screen.common.same_network`). Engine: `join.start` with the scanned ticket, event `pair.check_number`.

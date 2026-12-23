@@ -1,5 +1,6 @@
 package org.kibiina.app.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -39,7 +40,9 @@ class AddPhotoScreen : Screen() {
         when {
             working -> page.state(Sign.WAIT, words["screen.add_photo.shrinking"])
             picture == null -> {
-                page.choice(words["screen.add_photo.take"], "") { take() }
+                // The app declares the camera (to scan), so Android lets it open the camera
+                // app only once it has been allowed.
+                page.choice(words["screen.add_photo.take"], "") { nav.permission(Manifest.permission.CAMERA) { take() } }
                 page.choice(words["screen.add_photo.choose"], "") { choose() }
             }
             else -> {

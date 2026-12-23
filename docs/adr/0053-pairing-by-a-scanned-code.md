@@ -1,8 +1,8 @@
 # ADR-0053: Pairing by a scanned code
 
-Status: proposed 2026-12-23 and built in the engine and the command. Camera
-scanning in the apps is not built yet (G-540). Changes no spec and no circle
-format: what is written to the log is the same `member.add` as before.
+Status: proposed 2026-12-23 and built in the engine, the command and the
+Android app, whose camera has not been tried on a real phone (G-545). Changes
+no spec and no circle format: what is written to the log is the same `member.add` as before.
 
 ## The problem
 
@@ -70,9 +70,15 @@ each:
 | OpenCV | 288 | Megabytes, not an option on a phone |
 | zbar | 257 | C library |
 
-**Android uses ZXing core** (already allowed in `DEPENDENCIES.md`). A camera
-reads many pictures a second, so one miss in twenty is not felt. A reader of our
-own would be worse for months and saves 113 KB at most.
+**Android uses ZXing core** (`DEPENDENCIES.md`). A camera reads many pictures a
+second, so one miss in twenty is not felt. A reader of our own would be worse for
+months. We ship the library as published: it adds about 230 KB to the download.
+Cutting it down to the 113 KB of its QR part needs the code shrinker, which we do
+not run yet.
+
+The camera screen uses the platform's camera and no other library. It reads the
+grey levels of a 1280 by 720 frame on its own thread, keeps no picture, says
+when it is dark or the code is not one of ours, and takes a keeper's line too.
 
 ## Consequences
 

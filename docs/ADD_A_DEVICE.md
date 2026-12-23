@@ -18,9 +18,9 @@ other, no file is needed (ADR-0053).
 2. On the new device: `kibiina pair <the code> --label "Field phone"`.
 3. Both show the same number. Read it to each other and say `y` on both.
 
-The new device is in, with the records and the keeper's line. A camera on a
-phone will read the code once the app has its scan screen (G-540). Far apart,
-or no shared network: use the files below.
+The new device is in, with the records and the keeper's line. In the Android
+app, choose to join and point the camera at the code. Far apart, or no shared
+network: use the files below.
 
 ## The five steps
 

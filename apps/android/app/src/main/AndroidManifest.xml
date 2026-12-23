@@ -16,6 +16,15 @@
     <uses-permission
         android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
         tools:ignore="BatteryLife" />
+    <!-- Reading a code off another screen. Asked only when the scan screen opens. A phone with
+         no camera still installs: it pastes the code or takes a file. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera.autofocus"
+        android:required="false" />
     <!-- Keeping a folder: asked only when a person first keeps one (ADR-0054). -->
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
@@ -63,6 +72,13 @@
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
         </activity>
+
+        <!-- Portrait, so that a turn of the phone does not restart the camera. -->
+        <activity
+            android:name=".ScanActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            tools:ignore="LockedOrientationActivity,DiscouragedApi" />
 
         <service
             android:name=".system.KeepService"
