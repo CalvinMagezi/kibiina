@@ -6,6 +6,7 @@ mod completions;
 mod doctor;
 mod fetch;
 mod friendly;
+mod kept;
 mod setup;
 
 use std::path::{Path, PathBuf};
@@ -77,7 +78,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "fetch",
-        "write the circle's files into a folder: fetch <folder> [--yes] (--yes skips the question before a large read from a hub)",
+        "write the circle's files into a folder: fetch <folder> [--yes] [--ignore-space] (--yes skips the question before a large read from a hub)",
         "",
     ),
     (
@@ -88,6 +89,16 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "sweep",
         "free the space of old versions of kept files in a store you own: sweep [--dir <folder>] [--keep N] [--days D] [--yes]",
+        "",
+    ),
+    (
+        "versions",
+        "show the kept files, or every version of one: versions [<path>]",
+        "",
+    ),
+    (
+        "bring-back",
+        "write an old version of a kept file to a new file: bring-back <path> <version> <new file>",
         "",
     ),
     ("add", "write a record: add <kind> <text>", ""),
@@ -197,6 +208,7 @@ struct Args {
     days: Option<u64>,
     keep: Option<usize>,
     yes: bool,
+    ignore_space: bool,
     show: bool,
     take_over: bool,
     every: Option<u64>,
@@ -224,6 +236,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         days: None,
         keep: None,
         yes: false,
+        ignore_space: false,
         show: false,
         take_over: false,
         every: None,
@@ -271,6 +284,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
                     })?);
             }
             "--yes" => a.yes = true,
+            "--ignore-space" => a.ignore_space = true,
             "--hub" if next.is_none_or(|v| v.starts_with("--")) => a.hub_check = true,
             "--show" => a.show = true,
             "--take-over" => a.take_over = true,
@@ -1130,18 +1144,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             println!("Run `kibiina sync` to send and fetch.");
         }
         "app" => app::run_circle(&mut p, &home, a)?,
-        "keep" => {
-            let root = need(0, "the folder to keep")?;
-            let r = p.keep_folder(Path::new(&root), a.prune).map_err(e)?;
-            println!(
-                "Kept. {} new, {} changed, {} removed, {} unchanged ({} bytes sealed).",
-                r.added, r.changed, r.removed, r.unchanged, r.bytes_sealed
-            );
-            for (path, why) in &r.skipped {
-                println!("  left out: {path} ({why})");
-            }
-            println!("Run `kibiina sync` to send them.");
-        }
+        "keep" => kept::keep(&mut p, Path::new(&need(0, "the folder to keep")?), a.prune)?,
         "tidy" => {
             let roads = hub::roads(&p, &home)?;
             if roads.is_empty() {
@@ -1172,69 +1175,18 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             }
             println!("Your files in their folders are untouched.");
         }
-        "sweep" => {
-            // The store is a folder this device owns: the hub's, or the shared one.
-            let dir = match (&a.hub_opts.dir, p.folder()) {
-                (Some(d), _) => d.clone(),
-                (None, _) if hub::store_dir(&home, &a.hub_opts).is_dir() => {
-                    hub::store_dir(&home, &a.hub_opts)
-                }
-                (None, Some(f)) => f.to_path_buf(),
-                (None, None) => {
-                    return Err(
-                        "no store folder to sweep: pass --dir <the folder the store lives in>"
-                            .into(),
-                    );
-                }
-            };
-            let o = kibiina_node::keep_sweep::SweepOptions {
-                keep_versions: a.keep.unwrap_or(3),
-                keep_days: a.days.unwrap_or(14),
-                apply: a.yes,
-                ..Default::default()
-            };
-            let r = p.keep_sweep(&dir, &o).map_err(e)?;
-            if !r.blocked.is_empty() {
-                for why in &r.blocked {
-                    println!("Nothing was removed: {why}.");
-                }
-                return Err("the sweep stopped, so no file was touched".into());
-            }
-            println!(
-                "{} versions stay (the newest {} of each file, and anything from the last {} days). {} are older.",
-                r.versions_kept, o.keep_versions, o.keep_days, r.versions_retired
-            );
-            if r.applied {
-                println!(
-                    "Removed {} pieces ({}) from {}.",
-                    r.pieces,
-                    hub::human_bytes(r.bytes),
-                    dir.display()
-                );
-            } else {
-                println!(
-                    "Dry run: {} pieces ({}) in {} are only needed by older versions. Nothing was removed. To remove them, run the same command with --yes.",
-                    r.pieces,
-                    hub::human_bytes(r.bytes),
-                    dir.display()
-                );
-            }
-            if r.too_new > 0 {
-                println!("{} pieces stay: they are newer than 7 days.", r.too_new);
-            }
-            if r.unlisted > 0 {
-                println!(
-                    "{} older versions have no readable list of parts (retired before, or not here yet): left alone.",
-                    r.unlisted
-                );
-            }
-            println!(
-                "The log still lists every version. Other stores need the same command where they live."
-            );
-        }
+        "sweep" => kept::sweep(&mut p, &home, a)?,
         "fetch" => {
             let root = need(0, "the folder to write into")?;
-            fetch::run(&p, &home, Path::new(&root), a.yes)?;
+            fetch::run(&p, &home, Path::new(&root), a.yes, a.ignore_space)?;
+        }
+        "versions" => kept::versions(&p, a.positional.first().map(String::as_str))?,
+        "bring-back" => {
+            let path = need(0, "the kept file, as `kibiina versions` shows it")?;
+            let version = need(1, "the version, as `kibiina versions <path>` shows it")?;
+            let dest = need(2, "a new file to write it to")?;
+            let dest = Path::new(&dest);
+            fetch::bring_back(&p, &home, &path, &version, dest, a.yes, a.ignore_space)?;
         }
         "add" => {
             let kind = need(0, "a kind, for example farm.note")?;
@@ -1245,22 +1197,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             p.add(&kind, &text).map_err(e)?;
             println!("Saved.");
         }
-        "list" => {
-            let rows = p.list().map_err(e)?;
-            for r in &rows {
-                println!(
-                    "{}  #{}  {}  {}",
-                    short(&r.author),
-                    r.seq,
-                    clean(&r.kind),
-                    clean(&r.text)
-                );
-            }
-            if rows.is_empty() {
-                println!("No records yet.");
-                friendly::next(&["kibiina add farm.note \"my first note\""]);
-            }
-        }
+        "list" => kept::list(&p)?,
         "members" => {
             for (d, label, role) in p.members().map_err(e)? {
                 println!("{}  {:<10} {}", short(&d), role, clean(&label));
