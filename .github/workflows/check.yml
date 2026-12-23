@@ -1,6 +1,8 @@
 name: check
 on:
-  # Every branch: the repository is public, so a pushed branch is already published.
+  # Every branch: the repository is public, so a pushed branch is already published. A push to a
+  # branch other than main runs only the scans and the number check. The build, test and lint jobs
+  # run on the pull request, on main and on tags, so nothing is run twice.
   push:
     branches: ['**']
     tags: ['**']
@@ -168,6 +170,8 @@ jobs:
           "$RUNNER_TEMP/gitleaks" git . --config "$config" --redact --no-banner --log-opts="${SCAN_REVS:---all}"
 
   supply-chain:
+    # Skipped on a branch push: the pull request runs it.
+    if: github.event_name == 'pull_request' || github.ref_type == 'tag' || github.ref == 'refs/heads/main'
     name: Supply chain (audit, deny)
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -182,6 +186,8 @@ jobs:
       - run: cargo deny check
 
   workflow-lint:
+    # Skipped on a branch push: the pull request runs it.
+    if: github.event_name == 'pull_request' || github.ref_type == 'tag' || github.ref == 'refs/heads/main'
     name: Workflows (actionlint, zizmor)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -204,6 +210,8 @@ jobs:
       - run: '"$RUNNER_TEMP/zizmor-venv/bin/zizmor" .github/'
 
   gates:
+    # Skipped on a branch push: the pull request runs it.
+    if: github.event_name == 'pull_request' || github.ref_type == 'tag' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -225,6 +233,8 @@ jobs:
   # tarball, refuse a damaged copy, and run the device check from the installed copy.
   # The same script a person can run on a lab machine (docs/INSTALL.md).
   packaging:
+    # Skipped on a branch push: the pull request runs it.
+    if: github.event_name == 'pull_request' || github.ref_type == 'tag' || github.ref == 'refs/heads/main'
     name: Install road (pack, install, device check)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -245,6 +255,8 @@ jobs:
 
   # The browser scenarios. Needs the wasm tools and Chromium, so it is the slowest job.
   web:
+    # Skipped on a branch push: the pull request runs it.
+    if: github.event_name == 'pull_request' || github.ref_type == 'tag' || github.ref == 'refs/heads/main'
     name: Browser scenarios
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -271,7 +283,9 @@ jobs:
   # Coverage guided fuzzing, a few seconds per target. The long runs are local
   # (docs/FUZZING.md). Nightly Rust is needed only here and only for this job.
   fuzz:
-    name: Fuzz smoke (every parser, 15 s each)
+    # Skipped on a branch push: the pull request runs it.
+    if: github.event_name == 'pull_request' || github.ref_type == 'tag' || github.ref == 'refs/heads/main'
+    name: Fuzz smoke (every parser)
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -289,7 +303,10 @@ jobs:
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-fuzz
-      - run: ./scripts/fuzz.sh smoke 15
+      # Short on a pull request, so it is not what everyone waits for. Longer once on main.
+      - run: ./scripts/fuzz.sh smoke "$FUZZ_SECONDS"
+        env:
+          FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '5' || '15' }}
 
   all-green:
     # Named by event, so the push run (the branch's own scanner) cannot satisfy the required check.
@@ -303,9 +320,14 @@ jobs:
       - name: Every needed job passed
         env:
           NEEDS: ${{ toJSON(needs) }}
+          BRANCH_PUSH: ${{ github.event_name == 'push' && github.ref_type == 'branch' && github.ref != 'refs/heads/main' }}
         run: |
           echo "$NEEDS" | jq -r 'to_entries[] | "\(.value.result)  \(.key)"'
-          # Only the denylist job may be skipped: for forks, Dependabot, or once main runs it.
-          if ! echo "$NEEDS" | jq -e 'all(to_entries[]; .value.result == "success" or (.key == "personal-data-denylist" and .value.result == "skipped"))' > /dev/null; then
+          # The denylist job may be skipped: for forks, Dependabot, or once main runs it. On a
+          # branch push, so may the jobs that the pull request runs. Nothing else, ever.
+          if ! echo "$NEEDS" | jq -e --argjson branch_push "$BRANCH_PUSH" '
+            def may_skip: . == "personal-data-denylist" or
+              ($branch_push and IN("supply-chain", "workflow-lint", "gates", "packaging", "web", "fuzz"));
+            all(to_entries[]; .value.result == "success" or (.value.result == "skipped" and (.key | may_skip)))' > /dev/null; then
             echo "a needed job did not pass"; exit 1
           fi

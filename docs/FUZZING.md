@@ -73,7 +73,7 @@ It needs nightly Rust and `cargo-fuzz`, both free:
 rustup toolchain install nightly --profile minimal
 cargo install cargo-fuzz
 ./scripts/fuzz.sh list                  # the targets
-./scripts/fuzz.sh smoke 15              # every target, 15 s each (what CI runs)
+./scripts/fuzz.sh smoke 15              # every target, 15 s each (what CI runs on main)
 ./scripts/fuzz.sh run ingest 3600       # one target for an hour
 ./scripts/fuzz.sh all 600               # every target, ten minutes each
 ```
@@ -83,8 +83,9 @@ Work files (the growing corpus, crashes) go to `$KIBIINA_FUZZ_DIR`, by default
 checks and debug assertions on, so an arithmetic overflow is a crash here even
 though a release build would wrap quietly.
 
-The CI job `Fuzz smoke` runs the smoke command on every pull request. Fifteen
-seconds per target only catches what is shallow. The long runs are for a
+The CI job `Fuzz smoke` runs the smoke command on every pull request with 5 s
+per target, and on `main` and tags with 15 s. A branch push with no pull request
+does not run it. A smoke run only catches what is shallow. The long runs are for a
 laptop that is plugged in overnight: `./scripts/fuzz.sh all 1800` is about
 twelve hours.
 
