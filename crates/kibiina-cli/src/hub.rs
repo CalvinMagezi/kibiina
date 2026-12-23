@@ -31,6 +31,48 @@ pub struct HubOpts {
     /// The hub key (64 hex digits, printed by `kibiina link`) of the device that owns this hub. With
     /// none, the first device to link becomes the owner.
     pub owner: Option<String>,
+    /// The start of the number (`hub_number`) of the only device that may claim
+    /// a hub with no owner yet. Short enough to type from one screen to another.
+    pub expect: Option<String>,
+}
+
+/// The fewest hex digits `--expect` takes.
+const EXPECT_DIGITS: usize = kibiina_net::MIN_EXPECT * 2;
+
+/// The number a person reads off one screen and types on the hub: the first 16
+/// hex digits of the device's channel key, in fours.
+pub fn hub_number(channel_public: &[u8; 32]) -> String {
+    let h = kibiina_core::hex::encode(&channel_public[..kibiina_net::MIN_EXPECT]);
+    h.as_bytes()
+        .chunks(4)
+        .map(String::from_utf8_lossy)
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// The bytes of a number as typed: hex, with any dashes, colons or spaces.
+fn parse_expect(text: &str) -> Result<Vec<u8>, String> {
+    let digits: String = text
+        .chars()
+        .filter(|c| !matches!(c, '-' | ':' | ' '))
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let bad = || {
+        format!(
+            "--expect needs the number `kibiina status` shows on the owner's device: at least {EXPECT_DIGITS} of the digits 0-9 and a-f"
+        )
+    };
+    if digits.len() < EXPECT_DIGITS
+        || digits.len() > 64
+        || digits.len() % 2 != 0
+        || !digits.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(bad());
+    }
+    (0..digits.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&digits[i..i + 2], 16).map_err(|_| bad()))
+        .collect()
 }
 
 /// A secret kept in a file only its owner can read.
@@ -266,6 +308,14 @@ pub fn serve(
     // A hub that is also a member lets its own circle decide who may call.
     // A blind hub belongs to the first device through, unless told whose it is.
     let member = every.is_some();
+    let expect = o.expect.as_deref().map(parse_expect).transpose()?;
+    if expect.is_some() && (member || o.owner.is_some()) {
+        return Err(
+            "--expect is for a hub that waits for its owner. Do not give it with --owner or --every"
+                .into(),
+        );
+    }
+    let had_owner = !roster.is_empty();
     if let Some(o) = &o.owner {
         let key = kibiina_core::hex::decode_array::<32>(o).map_err(
             |_| "--owner needs the 64 hex digits `kibiina link` printed on the owner's device",
@@ -291,6 +341,7 @@ pub fn serve(
         psk,
         roster: roster.clone(),
         claim_open: !member && o.owner.is_none(),
+        expect: expect.clone(),
     });
     // The old road sends nothing a watcher can use against a device, but it
     // does show names, sizes and times. Off the network it is only for the
@@ -343,6 +394,12 @@ pub fn serve(
         );
     } else if o.owner.is_some() {
         println!("The owner you named is the only device that may add the others.");
+    } else if expect.is_some() && had_owner {
+        println!("This hub already has an owner, so --expect changes nothing.");
+    } else if expect.is_some() {
+        println!(
+            "Only the device with the number you gave can become the owner. Its `kibiina sync` then tells this hub which devices the circle has."
+        );
     } else {
         println!(
             "The first device to link becomes the owner. Its `kibiina sync` then tells this hub which devices the circle has. Link your own device first."
@@ -525,7 +582,21 @@ fn send_roster(p: &Profile, home: &Path, secret: &[u8; 32], restoring: bool) -> 
     let hub_public = url.hub_public?;
     let r = p.hub_roster().ok()?;
     let mark = home.join("hub-roster.sent");
-    let tag = format!("{} {}", kibiina_core::hex::encode(&hub_public), r.version);
+    let devices: Vec<_> = r
+        .devices
+        .iter()
+        .map(|(k, a)| (*k, if *a { Level::Admin } else { Level::Member }))
+        .collect();
+    // The mark holds the list as well as its version: a newer command can give
+    // a different list for the same circle, and the hub must hear it (G-298).
+    let tag = format!(
+        "{} {} {}",
+        kibiina_core::hex::encode(&hub_public),
+        r.version,
+        kibiina_core::hex::encode(&kibiina_crypto::mac::sha256(
+            kibiina_net::roster::render_devices(&devices).as_bytes()
+        ))
+    );
     if read_secret(&mark).as_deref() == Some(tag.as_str()) {
         return None;
     }
@@ -540,11 +611,6 @@ fn send_roster(p: &Profile, home: &Path, secret: &[u8; 32], restoring: bool) -> 
         },
     );
     crate::usage::track(client.stats());
-    let devices: Vec<_> = r
-        .devices
-        .iter()
-        .map(|(k, a)| (*k, if *a { Level::Admin } else { Level::Member }))
-        .collect();
     match client.send_roster(r.version, &devices) {
         Ok(true) => {
             let _ = write_secret(&mark, &tag);
@@ -582,7 +648,7 @@ fn not_listed_note() -> String {
     "This device is not on the hub's list yet, so `kibiina sync` will be refused. \
      A device of the circle that is an admin runs `kibiina sync` once and the hub learns it. \
      If every other device is lost, stop the hub, move its `hub.roster` file aside, start it again \
-     and run `kibiina sync` here first: an empty hub belongs to the first device that gets through."
+     with `--expect` and the number `kibiina status` shows here, then run `kibiina sync` here."
         .into()
 }
 
@@ -728,5 +794,22 @@ mod tests {
         std::thread::sleep(Duration::from_millis(30));
         drop(t);
         assert!(said.lock().unwrap().is_empty());
+    }
+
+    /// G-142: the number is short enough to type, comes back as typed, and
+    /// anything too short to be safe is refused.
+    #[test]
+    fn a_hub_number_reads_back_as_typed() {
+        let mut key = [0u8; 32];
+        key[..8].copy_from_slice(&[0x1a, 0x2b, 0x3c, 0x4d, 0x5e, 0x6f, 0x70, 0x81]);
+        let shown = hub_number(&key);
+        assert_eq!(shown, "1a2b-3c4d-5e6f-7081");
+        for typed in [shown.as_str(), "1A2B 3C4D 5E6F 7081", "1a2b3c4d5e6f7081"] {
+            assert_eq!(parse_expect(typed).unwrap(), key[..8], "{typed}");
+        }
+        assert_eq!(parse_expect(&kibiina_core::hex::encode(&key)).unwrap(), key);
+        for bad in ["", "1a2b-3c4d", "1a2b-3c4d-5e6f-708", "zz2b-3c4d-5e6f-7081"] {
+            assert!(parse_expect(bad).is_err(), "{bad}");
+        }
     }
 }

@@ -41,8 +41,6 @@ fn the_roster_follows_the_circle_and_a_removed_device_is_cut_off() {
     let h = hub_with(t.path("hub"), |c| {
         c.secure = Some(s.config(true));
         c.allow_plain = false;
-        // Every device is on 127.0.0.1 here, so the lock-out would catch them all.
-        c.max_fails = 1_000;
     });
     let mut owner = Profile::open(&t.path("owner"), "owner laptop").unwrap();
     // The recovery words cost a second or more to work out on purpose. A test
