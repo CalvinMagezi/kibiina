@@ -227,7 +227,13 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Build the engine and the app for the emulator
         run: KIBIINA_ABIS=x86_64 ./scripts/build-android-engine.sh
-      - run: ./scripts/gradle.sh --no-daemon -p apps/android -Pkibiina.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
+      # Two builds: 1 is installed, and updates itself to 2 through Android's installer.
+      - name: The app as build 2, to update to, then as build 1
+        run: |
+          gradle() { ./scripts/gradle.sh --no-daemon -p apps/android -Pkibiina.abis=x86_64 "$@"; }
+          KIBIINA_BUILD_NUMBER=2 gradle :app:assembleDebug
+          cp apps/android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/app-next.apk"
+          gradle :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Start the emulator
         timeout-minutes: 15
         run: |
@@ -249,7 +255,7 @@ jobs:
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           out=apps/android/app/build/outputs/apk
-          ./scripts/android-emulator-test.sh "$out/debug/app-debug.apk" "$out/androidTest/debug/app-debug-androidTest.apk"
+          ./scripts/android-emulator-test.sh "$out/debug/app-debug.apk" "$out/androidTest/debug/app-debug-androidTest.apk" "$RUNNER_TEMP/app-next.apk" 2
 
   # One Mac runner makes all three downloads: GitHub is often short of them.
   macos:
