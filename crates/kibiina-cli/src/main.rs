@@ -206,6 +206,7 @@ struct Args {
     out: Option<PathBuf>,
     pin: Option<String>,
     app_opts: Vec<(String, String)>,
+    allow_secrets: Vec<String>,
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -230,6 +231,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         out: None,
         pin: None,
         app_opts: Vec::new(),
+        allow_secrets: Vec::new(),
     };
     let mut i = 0;
     while i < args.len() {
@@ -246,6 +248,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--card" => a.card = Some(value()?.into()),
             "--out" => a.out = Some(value()?.into()),
             "--pin" => a.pin = Some(value()?),
+            "--allow-secret" => a.allow_secrets.push(value()?),
             "--app" | "--version" | "--key" | "--entry" | "--port" | "--prev" => {
                 a.app_opts.push((flag.to_string(), value()?));
             }

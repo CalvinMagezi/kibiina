@@ -12,16 +12,25 @@
 //! reach it through DNS rebinding, as in G-060), serves a path only if the
 //! signed list names it, and hashes each file again before it sends it. A file
 //! changed on the disk is refused with a 500, never served.
+//!
+//! Beside the release it serves `kibiina-start.js` and `kibiina-sw.js`
+//! (`page.rs`) and takes two words from the page on this device, both POSTs
+//! under `/.kibiina/` that name the release: "opening" and "started"
+//! (`trial.rs`). They need a header of our own, which a page from another
+//! origin cannot send without a preflight this server refuses.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
 use super::install::{Installed, Installer, Refusal};
+use super::page::{START_PATH, WORKER_PATH, start_script, worker_script};
+use super::trial::Opening;
+use crate::keep::write_atomic;
 
 const MAX_HEAD: usize = 16 << 10;
 const MAX_CONNECTIONS: usize = 16;
@@ -34,6 +43,50 @@ const CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; \
 style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' http: https:; \
 object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 
+/// The first port tried for an app.
+pub const FIRST_PORT: u16 = 8787;
+
+/// The port this app was last served on.
+pub fn remembered_port(root: &Path, app: &str) -> Option<u16> {
+    let text = std::fs::read_to_string(root.join(app).join("port")).ok()?;
+    text.trim().parse().ok()
+}
+
+fn owner_of(root: &Path, port: u16, but: &str) -> Option<String> {
+    std::fs::read_dir(root)
+        .ok()?
+        .flatten()
+        .filter_map(|d| d.file_name().into_string().ok())
+        .find(|name| name != but && remembered_port(root, name) == Some(port))
+}
+
+/// Which port to serve `app` on. A browser takes each port for a separate
+/// site, so two apps on one port would share their cached pages and their
+/// saved records (G-375). An app keeps the port it had.
+pub fn choose_port(root: &Path, app: &str, asked: Option<u16>) -> Result<u16, Refusal> {
+    if let Some(port) = asked {
+        return match owner_of(root, port, app) {
+            Some(other) if port != 0 => Err(Refusal::PortTaken(port, other)),
+            _ => Ok(port),
+        };
+    }
+    if let Some(port) = remembered_port(root, app) {
+        return Ok(port);
+    }
+    Ok((FIRST_PORT..=u16::MAX)
+        .find(|p| owner_of(root, *p, app).is_none())
+        .unwrap_or(FIRST_PORT))
+}
+
+/// Keep the port for next time, once it is known to work.
+pub fn remember_port(root: &Path, app: &str, port: u16) -> Result<(), Refusal> {
+    if port == 0 {
+        return Ok(());
+    }
+    write_atomic(&root.join(app).join("port"), port.to_string().as_bytes())
+        .map_err(|e| Refusal::Disk(format!("{e:?}")))
+}
+
 struct Shared {
     root: PathBuf,
     app: String,
@@ -41,6 +94,8 @@ struct Shared {
     stop: AtomicBool,
     open: AtomicUsize,
     cache: Mutex<Option<(Vec<u8>, Installed)>>,
+    /// Openings and "started" words are read, changed and written one at a time.
+    trial: Mutex<()>,
 }
 
 /// A running server. Dropping it stops it.
@@ -63,6 +118,7 @@ impl Server {
             stop: AtomicBool::new(false),
             open: AtomicUsize::new(0),
             cache: Mutex::new(None),
+            trial: Mutex::new(()),
         });
         let s = Arc::clone(&shared);
         let handle = std::thread::spawn(move || {
@@ -158,7 +214,8 @@ fn reply(
 /// The running version, read again only when the `state` file changed.
 fn running(s: &Shared) -> Result<Option<Installed>, Refusal> {
     let inst = Installer::open(&s.root, &s.app)?;
-    let state = std::fs::read(s.root.join(&s.app).join("state")).unwrap_or_default();
+    let mut state = std::fs::read(s.root.join(&s.app).join("state")).unwrap_or_default();
+    state.extend(std::fs::read(s.root.join(&s.app).join("trial")).unwrap_or_default());
     let mut cache = s.cache.lock().unwrap_or_else(|p| p.into_inner());
     if let Some((seen, i)) = cache.as_ref() {
         if *seen == state {
@@ -206,8 +263,23 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
     if !version.starts_with("HTTP/1.") || parts.next().is_some() {
         return reply(&mut conn, 400, "Bad Request", &[], b"bad request", false);
     }
+    let headers: Vec<(String, String)> = lines
+        .take_while(|l| !l.is_empty())
+        .filter_map(|l| l.split_once(':'))
+        .map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_string()))
+        .collect();
+    let header = |name: &str| {
+        headers
+            .iter()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+    };
     let head_only = method == "HEAD";
-    if method != "GET" && !head_only {
+    let word = match target {
+        "/.kibiina/started" | "/.kibiina/starting" if method == "POST" => Some(target),
+        _ => None,
+    };
+    if method != "GET" && !head_only && word.is_none() {
         return reply(
             &mut conn,
             405,
@@ -217,13 +289,7 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
             false,
         );
     }
-    let host = lines
-        .find_map(|l| {
-            let (k, v) = l.split_once(':')?;
-            k.eq_ignore_ascii_case("host")
-                .then(|| v.trim().to_ascii_lowercase())
-        })
-        .unwrap_or_default();
+    let host = header("host").unwrap_or_default().to_ascii_lowercase();
     let ok_host =
         host == format!("127.0.0.1:{}", s.port) || host == format!("localhost:{}", s.port);
     if !ok_host {
@@ -236,11 +302,35 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
             false,
         );
     }
-    let path = target.split(['?', '#']).next().unwrap_or("");
-    if !path.starts_with('/') || path.contains(['%', '\\']) {
-        return reply(&mut conn, 404, "Not Found", &[], b"not found", head_only);
+    if let Some(word) = word {
+        let foreign = header("origin").is_some_and(|o| o != format!("http://{host}"));
+        let id =
+            header("x-kibiina-release").and_then(|t| kibiina_core::hex::decode_array::<32>(t).ok());
+        let (Some(id), false) = (id, foreign) else {
+            return reply(
+                &mut conn,
+                403,
+                "Forbidden",
+                &[],
+                b"not from this app",
+                false,
+            );
+        };
+        return match take_word(s, word == "/.kibiina/started", id) {
+            Ok(true) => reply(&mut conn, 204, "No Content", &[], b"", false),
+            Ok(false) => reply(&mut conn, 409, "Conflict", &[], b"another version", false),
+            Err(e) => fail(&mut conn, &e, false),
+        };
     }
-    let inst = match running(s) {
+    let path = target.split(['?', '#']).next().unwrap_or("");
+    let Some(path) = path
+        .strip_prefix('/')
+        .and_then(percent_decode)
+        .filter(|p| !p.contains('\\'))
+    else {
+        return reply(&mut conn, 404, "Not Found", &[], b"not found", head_only);
+    };
+    let mut inst = match running(s) {
         Ok(Some(i)) => i,
         Ok(None) => {
             return reply(
@@ -252,58 +342,114 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
                 head_only,
             );
         }
-        Err(e) => {
-            return reply(
-                &mut conn,
-                500,
-                "Internal Server Error",
-                &[],
-                e.to_string().as_bytes(),
-                head_only,
-            );
-        }
-    };
-    let rel = if path == "/" {
-        inst.opened.manifest.entry.as_str()
-    } else {
-        &path[1..]
+        Err(e) => return fail(&mut conn, &e, head_only),
     };
     let installer = match Installer::open(&s.root, &s.app) {
         Ok(i) => i,
-        Err(e) => {
-            return reply(
-                &mut conn,
-                500,
-                "Internal Server Error",
-                &[],
-                e.to_string().as_bytes(),
-                head_only,
-            );
-        }
+        Err(e) => return fail(&mut conn, &e, head_only),
     };
-    match installer.read(&inst, rel) {
+    // A person opening the first page (not the worker filling its cache, not a
+    // browser guessing ahead). It may be the opening that goes back.
+    let opening = method == "GET"
+        && (path.is_empty() || path == inst.opened.manifest.entry)
+        && header("sec-fetch-mode").is_none_or(|m| m == "navigate")
+        && header("x-kibiina-precache").is_none()
+        && header("sec-purpose").is_none();
+    if opening {
+        let _one = s.trial.lock().unwrap_or_else(|p| p.into_inner());
+        if matches!(installer.note_opening(now_ms()), Ok(Opening::WentBack)) {
+            inst = match running(s) {
+                Ok(Some(i)) => i,
+                Ok(None) => return fail(&mut conn, &Refusal::NothingBefore, head_only),
+                Err(e) => return fail(&mut conn, &e, head_only),
+            };
+        }
+    }
+    let rel = if path.is_empty() {
+        inst.opened.manifest.entry.clone()
+    } else {
+        path
+    };
+    let release = kibiina_core::hex::encode(&inst.opened.id);
+    let made = match rel.as_str() {
+        START_PATH => Some(start_script(&release)),
+        WORKER_PATH => {
+            let back = installer.went_back(&inst).unwrap_or(false);
+            Some(worker_script(&inst, &release, back))
+        }
+        _ => None,
+    };
+    let found = match made {
+        Some(text) => Ok(Some(text.into_bytes())),
+        None => installer.read(&inst, &rel),
+    };
+    match found {
         Ok(Some(bytes)) => {
             let mut extra = vec![
-                ("Content-Type", content_type(rel).to_string()),
+                ("Content-Type", content_type(&rel).to_string()),
                 (
                     "X-Kibiina-Version",
                     inst.opened.manifest.version.to_string(),
                 ),
+                ("X-Kibiina-Release", release),
             ];
-            if content_type(rel).starts_with("text/html") {
+            if content_type(&rel).starts_with("text/html") {
                 extra.push(("Content-Security-Policy", CSP.to_string()));
             }
             // A HEAD answer says the file's length and sends no body.
             reply(&mut conn, 200, "OK", &extra, &bytes, head_only)
         }
         Ok(None) => reply(&mut conn, 404, "Not Found", &[], b"not found", head_only),
-        Err(e) => reply(
-            &mut conn,
-            500,
-            "Internal Server Error",
-            &[],
-            e.to_string().as_bytes(),
-            head_only,
-        ),
+        Err(e) => fail(&mut conn, &e, head_only),
     }
+}
+
+fn fail(conn: &mut TcpStream, e: &Refusal, head_only: bool) -> std::io::Result<()> {
+    reply(
+        conn,
+        500,
+        "Internal Server Error",
+        &[],
+        e.to_string().as_bytes(),
+        head_only,
+    )
+}
+
+/// The device's clock, for spacing openings.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// A word from the page about release `id`. False if that is not the release
+/// it can be about.
+fn take_word(s: &Shared, started: bool, id: [u8; 32]) -> Result<bool, Refusal> {
+    let installer = Installer::open(&s.root, &s.app)?;
+    let _one = s.trial.lock().unwrap_or_else(|p| p.into_inner());
+    if started {
+        return installer.note_started(id);
+    }
+    if running(s)?.map(|i| i.opened.id) != Some(id) {
+        return Ok(false);
+    }
+    installer.note_opening(now_ms())?;
+    Ok(true)
+}
+
+/// `%20` and friends, so a name with a space or a letter outside ASCII is
+/// found (G-373). The result is only ever compared with the signed list.
+fn percent_decode(path: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(path.len());
+    let mut bytes = path.bytes();
+    while let Some(b) = bytes.next() {
+        if b == b'%' {
+            let digit = |c: Option<u8>| (c? as char).to_digit(16);
+            let (hi, lo) = (digit(bytes.next())?, digit(bytes.next())?);
+            out.push((hi * 16 + lo) as u8);
+        } else {
+            out.push(b);
+        }
+    }
+    String::from_utf8(out).ok()
 }

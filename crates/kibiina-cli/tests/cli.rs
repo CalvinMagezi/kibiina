@@ -1062,16 +1062,17 @@ fn a_closed_pipe_ends_quietly() {
     let home = base.join("a").to_string_lossy().into_owned();
     kibiina(&["init", "farm", "--home", &home]);
     for args in [vec!["help"], vec!["status", "--home", &home]] {
-        // The reader is gone before the command starts. Closing it after the start was a race:
-        // on a busy machine the command had already written everything and ended well (G-365).
+        // The reader is gone before the command starts, so it cannot finish
+        // writing first however busy the machine is (G-379).
         let (reader, writer) = UnixStream::pair().unwrap();
         drop(reader);
-        let out = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+        let child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
             .args(&args)
             .stdout(Stdio::from(OwnedFd::from(writer)))
             .stderr(Stdio::piped())
-            .output()
+            .spawn()
             .expect("the kibiina binary runs");
+        let out = child.wait_with_output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
             !err.contains("panicked") && !err.contains("Broken pipe") && err.is_empty(),
