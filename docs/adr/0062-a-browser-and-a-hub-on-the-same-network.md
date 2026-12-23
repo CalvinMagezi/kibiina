@@ -1,6 +1,7 @@
 # ADR-0062: A browser and a hub on the same network
 
-Status: proposed 2026-12-23. Designs a way to close G-083. Nothing is built.
+Status: proposed 2026-12-23. Designs a way to close G-083. Nothing is built: we
+wait for Safari, which can be changed later.
 
 ## Context
 
