@@ -60,7 +60,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "hub",
-        "serve sealed files to your other devices: hub [--lan] [--plain] [--expect NUMBER] [--owner KEY] [--dir D] [--max-bytes N] [--share-pictures N] [--share-records N] [--no-share NUMBER] [--records-room N] [--every SECONDS] [--new-secret]",
+        "serve sealed files to your other devices: hub [--lan] [--plain] [--expect NUMBER] [--owner KEY] [--dir D] [--max-bytes N] [--share-pictures N] [--share-records N] [--no-share NUMBER] [--records-room N] [--every SECONDS] [--new-secret] [--address HOST] [--hidden]",
         "",
     ),
     (
@@ -70,7 +70,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "app",
-        "host an app in your circle: app key|pack|put|install|update|status|rollback|serve|clean (docs/APP_DELIVERY.md)",
+        "host an app in your circle: app key|pack|approve|put|install|update|status|rollback|serve|clean (docs/APP_DELIVERY.md)",
         "",
     ),
     (
@@ -160,6 +160,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "verify",
         "check a checkpoint and its proof: verify <code or @file> <file> [--pin KEY]",
+        "",
+    ),
+    (
+        "engine",
+        "for the Kibiina app, which talks to it in JSON lines: engine run",
         "",
     ),
     (
@@ -281,7 +286,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--out" => a.out = Some(value()?.into()),
             "--pin" => a.pin = Some(value()?),
             "--allow-secret" => a.allow_secrets.push(value()?),
-            "--app" | "--version" | "--key" | "--entry" | "--port" | "--prev" | "--last-good" => {
+            "--app" | "--version" | "--key" | "--entry" | "--port" | "--prev" | "--last-good"
+            | "--witness" | "--need" | "--same-as" => {
                 a.app_opts.push((flag.to_string(), value()?));
             }
             "--role" => a.role = value()?,
@@ -314,6 +320,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--owner" => a.hub_opts.owner = Some(value()?),
             "--expect" => a.hub_opts.expect = Some(value()?),
             "--new-secret" => a.hub_opts.new_secret = true,
+            "--address" => a.hub_opts.addresses.push(value()?),
+            "--hidden" => a.hub_opts.hidden = true,
             "--allow-host" => a.hub_opts.allow_hosts.push(value()?),
             "--max-bytes" => a.hub_opts.max_bytes = Some(bytes_arg(flag, &value()?)?),
             "--records-room" => a.hub_opts.records_room = Some(bytes_arg(flag, &value()?)?),
@@ -723,6 +731,15 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     }
     let home = home_dir(a)?;
     friendly::make_home_private(&home)?;
+    if cmd == "engine" {
+        // The engine opens the home itself, when a request needs it (ADR-0051).
+        if a.positional.first().map(String::as_str) != Some("run") {
+            return Err("try `kibiina engine run`".into());
+        }
+        let options = kibiina_engine::serve::Options::new(&home, VERSION);
+        return kibiina_engine::serve::serve(options, std::io::stdin().lock(), std::io::stdout())
+            .map_err(|x| format!("the engine stopped: {x}"));
+    }
     if cmd == "app" && app::needs_no_circle(a) {
         return app::run_offline(&home, a);
     }
@@ -1283,6 +1300,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         "add" => {
             let kind = need(0, "a kind, for example farm.note")?;
             let text = a.positional.get(1..).unwrap_or(&[]).join(" ");
+            // A record the circle would not count must not look saved (G-504).
+            if p.circle().is_some() && !p.may_write(&kind) {
+                return Err("this device may not write records of this kind, so it would never count. An admin can change that".into());
+            }
             if let Some(file) = &a.from {
                 if !text.is_empty() {
                     return Err("give the text or --from <file>, not both".into());

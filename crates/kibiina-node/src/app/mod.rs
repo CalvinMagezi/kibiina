@@ -5,20 +5,24 @@
 
 pub mod circle;
 pub mod install;
-pub mod keys;
+pub mod keyfile;
+mod pack;
 pub mod page;
-pub mod release;
 pub mod secrets;
 pub mod serve;
 pub mod trial;
 
 pub use circle::{KIND_KEY_CHANGE, KIND_RELEASE, Offer, Outcome, UpdateReport};
 pub use install::{Applied, Checked, Installed, Installer, Moved, Refusal, Switched};
-pub use keys::{Followed, Identity, KeyChange, ReleaseKey, SpareKey, follow};
-pub use release::{
-    Carried, FileEntry, Manifest, PackInput, SignedRelease, pack, parse_fingerprint,
-    show_fingerprint,
+pub use kibiina_release::keys::{Followed, Identity, KeyChange, ReleaseKey, SpareKey, follow};
+pub use kibiina_release::release::{
+    Carried, FileEntry, Manifest, SignedRelease, parse_fingerprint, show_fingerprint,
 };
+// The format and the rules live in their own crate, shared with the browser
+// guard (ADR-0061). The old paths still work.
+pub use kibiina_release::rule::{Approval, Rule};
+pub use kibiina_release::{file_hash, keys, release, rule};
+pub use pack::{PackInput, pack};
 pub use secrets::find_secrets;
 pub use trial::{Opening, promises_to_confirm};
 

@@ -12,92 +12,13 @@
 
 use std::fs;
 
-use kibiina_core::hex;
+pub use kibiina_release::trial::{
+    Opening, START_GAP_MS, START_PROMISE, START_SCRIPT, STARTS_ALLOWED, promises_to_confirm,
+};
+use kibiina_release::trial::{Trial, Verdict, count_opening, started, unproven};
 
 use super::install::{Installed, Installer, Refusal};
 use crate::keep::write_atomic;
-
-/// Both words must be in the first page: the script that lets it say it
-/// started, and the attribute that asks to be held to it.
-pub const START_SCRIPT: &str = "kibiina-start.js";
-pub const START_PROMISE: &str = "data-confirms-start";
-/// Openings a new version gets to say it started.
-pub const STARTS_ALLOWED: u32 = 2;
-/// Openings closer together than this count once, so a slow phone and a quick
-/// finger on reload do not use up both.
-pub const START_GAP_MS: u64 = 20_000;
-
-/// True when this first page promises to say it has started.
-pub fn promises_to_confirm(page: &[u8]) -> bool {
-    let has = |w: &str| page.windows(w.len()).any(|x| x == w.as_bytes());
-    has(START_SCRIPT) && has(START_PROMISE)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Verdict {
-    Waiting,
-    Started,
-    Failed,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Trial {
-    pub release: [u8; 32],
-    pub version: u64,
-    pub starts: u32,
-    pub last_ms: u64,
-    pub verdict: Verdict,
-}
-
-impl Trial {
-    fn encode(&self) -> String {
-        format!(
-            "release {}\nversion {}\nstarts {}\nlast {}\nresult {}\n",
-            hex::encode(&self.release),
-            self.version,
-            self.starts,
-            self.last_ms,
-            match self.verdict {
-                Verdict::Waiting => "waiting",
-                Verdict::Started => "started",
-                Verdict::Failed => "failed",
-            }
-        )
-    }
-
-    fn decode(text: &str) -> Option<Self> {
-        let mut lines = text.strip_suffix('\n')?.split('\n');
-        let mut field = |name: &str| lines.next()?.strip_prefix(name)?.strip_prefix(' ');
-        let release = hex::decode_array::<32>(field("release")?).ok()?;
-        let version = field("version")?.parse().ok()?;
-        let starts = field("starts")?.parse().ok()?;
-        let last_ms = field("last")?.parse().ok()?;
-        let verdict = match field("result")? {
-            "waiting" => Verdict::Waiting,
-            "started" => Verdict::Started,
-            "failed" => Verdict::Failed,
-            _ => return None,
-        };
-        lines.next().is_none().then_some(Self {
-            release,
-            version,
-            starts,
-            last_ms,
-            verdict,
-        })
-    }
-}
-
-/// What one opening of the first page did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Opening {
-    /// Nothing to watch: no promise, no earlier version, or it already started.
-    NotWatched,
-    /// Counted, or too close to the last one to count.
-    Watched,
-    /// This version used up its openings. The one before runs now.
-    WentBack,
-}
 
 impl Installer {
     /// A damaged record is no record: it can then neither confirm nor condemn.
@@ -117,17 +38,12 @@ impl Installer {
         )
     }
 
-    /// The current version still has to show that it starts. A release is held
-    /// to that if it promises, or if the one before it did (a release whose
-    /// page is too broken to carry the promise must not escape it).
+    /// The current version still has to show that it starts (see [`unproven`]).
     pub(super) fn unproven(&self, cur: [u8; 32], prev: [u8; 32]) -> bool {
         let (Some(c), Some(p)) = (self.load(Some(cur)), self.load(Some(prev))) else {
             return false;
         };
-        let started = self
-            .trial()
-            .is_some_and(|t| t.release == cur && t.verdict == Verdict::Started);
-        !started && (self.asks(&c) || self.asks(&p))
+        unproven(self.trial().as_ref(), cur, self.asks(&c), self.asks(&p))
     }
 
     /// The first page is being opened. `now_ms` is the device's clock.
@@ -139,31 +55,14 @@ impl Installer {
         if !self.unproven(cur, prev) {
             return Ok(Opening::NotWatched);
         }
-        let mut t = match self.trial() {
-            Some(t) if t.release == cur => t,
-            _ => Trial {
-                release: cur,
-                version: self
-                    .load(Some(cur))
-                    .map_or(0, |i| i.opened.manifest.version),
-                starts: 0,
-                last_ms: 0,
-                verdict: Verdict::Waiting,
-            },
-        };
-        // Either way round: a phone's clock can jump back.
-        if t.starts > 0 && now_ms.abs_diff(t.last_ms) < START_GAP_MS {
-            return Ok(Opening::Watched);
-        }
-        if t.starts >= STARTS_ALLOWED {
-            t.verdict = Verdict::Failed;
+        let version = self
+            .load(Some(cur))
+            .map_or(0, |i| i.opened.manifest.version);
+        let (record, what) = count_opening(self.trial(), cur, version, now_ms);
+        if let Some(t) = record {
             self.save_trial(&t)?;
-            return Ok(Opening::WentBack);
         }
-        t.starts += 1;
-        t.last_ms = now_ms;
-        self.save_trial(&t)?;
-        Ok(Opening::Watched)
+        Ok(what)
     }
 
     /// The page of release `id` says it started. False if that release is not
@@ -174,17 +73,9 @@ impl Installer {
             return Ok(false);
         }
         let version = self.load(Some(id)).map_or(0, |i| i.opened.manifest.version);
-        let t = self.trial().filter(|t| t.release == id);
-        if t.is_some_and(|t| t.verdict == Verdict::Started) {
-            return Ok(true);
+        if let Some(t) = started(self.trial(), id, version) {
+            self.save_trial(&t)?;
         }
-        self.save_trial(&Trial {
-            release: id,
-            version,
-            starts: t.map_or(0, |t| t.starts),
-            last_ms: t.map_or(0, |t| t.last_ms),
-            verdict: Verdict::Started,
-        })?;
         Ok(true)
     }
 

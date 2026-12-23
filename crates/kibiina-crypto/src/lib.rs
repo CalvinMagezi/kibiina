@@ -14,6 +14,7 @@ pub mod channel;
 pub mod hubkey;
 pub mod hybrid;
 pub mod mac;
+pub mod passlock;
 #[cfg(feature = "mldsa")]
 pub mod pq_sign;
 pub mod recovery;

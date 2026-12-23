@@ -168,7 +168,7 @@ pub fn run(home: &Path, label: &str, ask_hub: bool) -> Result<Findings, String> 
                 Err(why) => fix(
                     &mut f,
                     &format!("the hub at {addr} did not answer: {why}"),
-                    "check that the hub is running and this device is on the same network. If the hub was restarted or moved, link again: kibiina link <the line it printed>",
+                    "check that the hub is running and this device is on the same network. A hub whose address changed is found by itself there. If it still does not answer, link again: kibiina link <the line it printed>",
                 ),
             },
         }

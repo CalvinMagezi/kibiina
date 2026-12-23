@@ -472,6 +472,8 @@ fn what_looks_like_a_secret_is_not_packed_unless_the_publisher_says_so() {
         ("notes.txt", pem.as_str()),
         ("data.json", in_json.as_str()),
         ("old-key.txt", publisher.as_str()),
+        // A locked one too: it can be guessed at by whoever has it.
+        ("notes.md", "kibiina-app-key/3\nargon2id 262144 3 1\n"),
         ("pay.js", payment.as_str()),
     ] {
         let files = [("index.html", "x"), (name, text)];

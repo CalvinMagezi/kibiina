@@ -35,19 +35,20 @@ Found on an Apple chip Mac, an Intel Mac and a Galaxy Note 10 on `0ce5877`
 
 On 2026-12-23 the log was checked against the code. 154 gaps were unfinished: 11 were
 already fixed, closed or a duplicate, and 54 were accepted because no user needs them
-this quarter (each says when to reopen it; two of them are high: G-055, one signer for
-app releases in a browser, and G-232, no safe updates for a browser-only device). 90
+this quarter (each says when to reopen it; two of them were high: G-055, one signer for
+app releases in a browser, since fixed by ADR-0061 and ADR-0063, and G-232, no safe
+updates for a browser-only device, which ADR-0061 has since narrowed to a host that
+replaces the guard, G-820). 90
 are left, with one new one (G-486). `python3 -I scripts/gaps.py --open` lists them.
 
 Code a cloud session can still write, most urgent first:
 
-- **G-467**, lock the publisher key file with a passphrase. Do this before the real key is made (ADR-0044).
 - **G-120**, a browser without Web Locks lets two windows write.
-- **G-326, G-327**, show which circle an invite came from, and the check number in the browser testbed.
+- **G-326**, show the invite number in the `kibiina` command (the browser does).
 - **G-486, G-466**, fuzz the app delivery readers, and sign the key changes in a carried file.
-- **G-092, G-090, G-353**, a new device on a cheap phone: do the first sync in steps.
+- **G-092, G-090**, a new device on a cheap phone: the browser takes the first sync in parts; opening a long history is still slow.
 - **G-334, G-376, G-377, G-386, G-473**, smaller safety and data cost work.
-- **G-447, G-485, G-483, G-484, G-347**, the local gate misses the browser target, and tests that fail now and then.
+- **G-483, G-347**, a browser scenario that times out now and then. The next failure says what the page was waiting on.
 
 The rest needs a device (below), a key or a reading by a person (G-067, G-069, G-070,
 G-100, G-166, G-181), or a decision or a repository setting (section 2).
@@ -57,7 +58,7 @@ the 14 day hub soak on a frozen build.
 
 ## 1. Needs a person and a device (a cloud session cannot do these)
 
-- [ ] **Safari and the iPad** (G-043, G-046, G-005, G-041). Run `apps/hosting-probe` and the ledger scenarios on the farm iPad. Include camera photos (HEIC, large files), the service worker, Web Locks and storage eviction. This is the biggest unknown left, so it goes first.
+- [ ] **Safari and the iPad** (G-043, G-046, G-005, G-041, G-822: the guard worker of ADR-0061). Run `apps/hosting-probe` and the ledger scenarios on the farm iPad. Include camera photos (HEIC, large files), the service worker, Web Locks and storage eviction. This is the biggest unknown left, so it goes first.
 - [ ] **The Galaxy A32** (`docs/LAB-RUN-1.md`, `docs/LAB-RUN-2.md`). The Macs and a Note 10 have run; the A32 has not. It settles the most open gaps in one go: open time (G-027, G-272), restore through a hub with the first device off (G-300), hard links, data totals and waits (G-311, G-383), locked browser keys (G-354).
 - [ ] **Install on every lab device and run `kibiina-device-check`** (`docs/INSTALL.md`, G-068). It is the quickest way to get the numbers below, and the first run of a prebuilt file on ARM Linux, a Mac and an Android phone. Paste each report into the results log. For an Android phone follow `docs/ANDROID.md` (Termux and the installed browser app).
 - [ ] **Lab 0** (`docs/LAB.md`). Argon2 cost on the oldest phone (G-036), replay time on a cheap phone (G-027, G-037), uptime of the home laptop (Q19).
@@ -78,7 +79,7 @@ the 14 day hub soak on a frozen build.
 - [ ] **From the red-team review** (`docs/RED-TEAM-2026-12.md`): G-134 is fixed (ADR-0030: two admins removing at once both hold, and a healing rotation closes the gap), G-136 (a far-future clock) and G-137 (a check number when adding a device) are fixed. G-139 is half done: move the denylist secret into an environment only `main` can use (`docs/RELEASING.md`, "Moving the denylist secret").
 - [ ] **Stop bad pushes on the server** (G-162), a repository setting.
 - [ ] **The release key** (G-166, Q32, ADR-0025), then the first tag (G-100).
-- [ ] **The publisher key** (ADR-0044): make it offline, after G-467. Write the 24 words on two papers, run `kibiina app key check`, and keep them in two buildings.
+- [ ] **The publisher key** (ADR-0044): make it offline, with a build that has the passphrase lock (ADR-0060). Six or more unrelated words for the passphrase. Write the 24 words on two papers, run `kibiina app key check`, and keep them in two buildings.
 - [ ] **Q39, where the browser app and its shared place live** (G-260, G-275, G-276), and how a first pin reaches a phone (G-230).
 - [ ] **The pilot:** who builds the gate book and where it starts (Q34, Q35, G-214), the farmer's slip (Q38, G-211), Luganda words (G-210), legal advice (G-009, G-215).
 - [ ] **Q29, where an agent's key lives** (G-056).

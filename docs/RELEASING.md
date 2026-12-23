@@ -109,11 +109,9 @@ packed.
   The Mac and ARM files have not been compared.
 - **Not run on a phone yet.** G-068. The release run executes the device check
   on Linux x86_64, Linux ARM64 and an Apple-chip Mac, never on a phone.
-- **No browser bundle in a release.** G-069. `scripts/build-web.sh` signs the
-  bundle with a key. Without one it makes a throwaway key for that build only,
-  so a bundle published from CI would carry a key nobody holds. The farm page
-  is hosted from a build the maintainers make with the offline key
-  (`docs/HOSTING.md`).
+- **No browser bundle in a release.** G-069. The browser app is published by a
+  maintainer with the offline publisher key (`docs/HOSTING.md`, ADR-0061). CI
+  has no such key, on purpose.
 
 ## The release key
 

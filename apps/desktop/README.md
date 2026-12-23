@@ -8,3 +8,6 @@ This folder is its own cargo workspace: its `Cargo.toml` starts with
 the checks of the command. Its crates are listed in `deps-allowed.txt`
 (`docs/app/DEPENDENCIES.md`). Do not commit raster icons: keep vector sources in
 `apps/design` and make `.ico` and `.icns` files at build time (G-489).
+
+The window is egui drawn with wgpu, in its own process, with `tray-icon` for the
+tray. The measurements and reasons are in `docs/app/DESKTOP_TOOLKIT.md`.

@@ -104,8 +104,8 @@ pub const SOURCES: &[&str] = &["keeper", "folder", "file"];
 /// What a kept file is doing.
 pub const FILE_STATES: &[&str] = &["kept", "not_sent", "changed_twice"];
 
-/// Codes in `circle.status` reasons, `attention.raised` and `doctor.run`. The
-/// app turns each into words (`attention.<code>`).
+/// Codes in `circle.status` reasons and `attention.raised`. The app turns each
+/// into words (`attention.<code>`).
 pub const ATTENTION: &[&str] = &[
     "few_copies",
     "one_place",
@@ -127,6 +127,44 @@ pub const ATTENTION: &[&str] = &[
     "update_ready",
     "update_rolled_back",
     "data_limit_reached",
+];
+
+/// Why `files.keep` or `files.fetch` left a file out (`skip.<why>`).
+pub const SKIP_REASONS: &[&str] = &[
+    "link",
+    "not_a_file",
+    "bad_name",
+    "too_large",
+    "changed_while_reading",
+    "unreadable",
+    "local_changes",
+    "not_available",
+];
+/// What `doctor.run` looks at (`check.<code>`).
+pub const DOCTOR_CHECKS: &[&str] = &[
+    "private_files",
+    "storage",
+    "free_space",
+    "clock",
+    "in_circle",
+    "road",
+    "keeper",
+    "other_devices",
+    "words_tested",
+];
+/// What a person can do about a failed check (`fix.<code>`). The app knows which
+/// screen each one opens.
+pub const DOCTOR_FIXES: &[&str] = &[
+    "start_or_join",
+    "link_keeper",
+    "check_wifi",
+    "check_folder",
+    "add_device",
+    "test_words",
+    "set_clock",
+    "free_space",
+    "restart",
+    "restore",
 ];
 
 /// Steps named by `progress` events (`step.<code>`).
@@ -183,9 +221,22 @@ const KEEPER_STATE: &[Field] = &[
 ];
 
 const CHECK: &[Field] = &[
-    req("code", Type::Str),
+    req("code", Type::OneOf(DOCTOR_CHECKS)),
     req("ok", Type::Bool),
-    opt("fix", Type::Str),
+    opt("fix", Type::OneOf(DOCTOR_FIXES)),
+];
+
+const SKIPPED: &[Field] = &[
+    req("path", Type::Str),
+    req("why", Type::OneOf(SKIP_REASONS)),
+];
+
+const KEEPER_DEVICE: &[Field] = &[
+    req("device_id", Type::Str),
+    req("name", Type::Str),
+    req("used_bytes", Type::Uint),
+    opt("share_bytes", Type::Uint),
+    opt("last_seen_ms", Type::Uint),
 ];
 
 const SETTINGS: &[Field] = &[
@@ -291,12 +342,14 @@ pub const COMMANDS: &[Command] = commands! {
                         secret(opt("link", Type::Str)), opt("path", Type::Str), opt("device_name", Type::Str),
                         opt("take_over", Type::Bool)]
         -> &[req("records", Type::Uint), opt("newest_ms", Type::Uint)], ["progress"],
-        "Get the records back on a blank device from the eight words.";
+        "Get the records back on a blank device from the eight words. A carried file is rewritten to hold this device: keep that one.";
 
     "records.list" => [opt("before", Type::Str), opt("limit", Type::Uint), secret(opt("query", Type::Str)),
                        opt("author_id", Type::Str)]
         -> &[req("records", Type::List(RECORD)), opt("next", Type::Str), req("total", Type::Uint)], [],
-        "Records, newest first, up to 100 a page. Kept files are not records.";
+        "Records, newest first, up to 100 a page. Kept files are not records. `photo_path` is a small picture, when there is one.";
+    "records.photo" => [req("id", Type::Str)] -> &[req("path", Type::Str)], ["progress"],
+        "Get the full photo of a record, from a keeper if it is not here.";
     "records.add" => [secret(req("text", Type::Str)), opt("kind", Type::Str), opt("photo_path", Type::Str)]
         -> &[req("id", Type::Str)], ["progress"],
         "Write a record. The app compresses a photo first.";
@@ -304,20 +357,25 @@ pub const COMMANDS: &[Command] = commands! {
     "files.list" => [] -> &[req("folders", Type::Strs), req("files", Type::List(KEPT_FILE))], [],
         "Kept folders and files. `changed_twice` files were changed on two devices.";
     "files.keep" => [req("folder", Type::Str), opt("prune", Type::Bool)]
-        -> &[req("files", Type::Uint), req("bytes", Type::Uint)], ["progress"],
+        -> &[req("files", Type::Uint), req("bytes", Type::Uint), req("skipped", Type::List(SKIPPED))],
+        ["progress"],
         "Keep a folder in the circle.";
     "files.fetch_plan" => [req("folder", Type::Str)]
         -> &[req("files", Type::Uint), req("bytes", Type::Uint), opt("free_bytes", Type::Uint)], [],
         "What fetching would cost, before any data is used.";
     "files.fetch" => [req("folder", Type::Str), req("agreed_bytes", Type::Uint)]
-        -> &[req("files", Type::Uint), req("skipped", Type::Uint)], ["progress"],
+        -> &[req("files", Type::Uint), req("skipped", Type::List(SKIPPED))], ["progress"],
         "Write kept files into a folder. Fails with `confirm.needed` above the agreed size.";
     "files.versions" => [req("path", Type::Str)] -> &[req("versions", Type::List(VERSION))], [],
         "Older versions of one kept file.";
     "files.bring_back" => [req("path", Type::Str), req("version", Type::Str), req("to", Type::Str)]
         -> &[], ["progress"],
         "Write an old version to a new file.";
-    "files.tidy" => [] -> &[req("freed_bytes", Type::Uint)], ["progress"],
+    "files.tidy_plan" => [opt("days", Type::Uint)]
+        -> &[req("bytes", Type::Uint), req("unsent", Type::Uint), req("too_new", Type::Uint)], [],
+        "What tidying would free, and how many pieces stay because nothing else holds them or they are new.";
+    "files.tidy" => [opt("days", Type::Uint)]
+        -> &[req("freed_bytes", Type::Uint), req("unsent", Type::Uint)], ["progress"],
         "Free sealed copies that a keeper already holds.";
     "files.sweep_plan" => [opt("keep", Type::Uint), opt("days", Type::Uint)]
         -> &[req("plan_id", Type::Str), req("versions", Type::Uint), req("bytes", Type::Uint)], [],
@@ -345,7 +403,7 @@ pub const COMMANDS: &[Command] = commands! {
     "keeper.status" => []
         -> &[req("on", Type::Bool), opt("address", Type::Str), req("devices_seen", Type::Uint),
              req("used_bytes", Type::Uint), req("limit_bytes", Type::Uint),
-             req("warnings", Type::List(WARNING))], [],
+             req("devices", Type::List(KEEPER_DEVICE)), req("warnings", Type::List(WARNING))], [],
         "What the keeper screen shows.";
     "link.set" => [secret(req("link", Type::Str))] -> &[req("reachable", Type::Bool)], ["progress"],
         "Use the keeper that printed this link line.";
@@ -409,7 +467,8 @@ pub const EVENTS: &[Event] = events! {
         "Someone scanned this device's pairing code.";
     "pair.check_number" => [req("for", Type::Uint), req("check_number", Type::Str)],
         "Show this number; the other screen shows it too.";
-    "attention.raised" => [req("code", Type::Str)],
+    "attention.raised" => [req("code", Type::Str), opt("device_id", Type::Str), opt("device_name", Type::Str),
+                           opt("days", Type::Uint), opt("count", Type::Uint)],
         "Something a person should know.";
     "attention.cleared" => [req("code", Type::Str)],
         "It is over.";
@@ -705,7 +764,13 @@ mod tests {
             assert!(shaped(e.code), "{}", e.code);
             assert!(seen.insert(e.code), "{} twice", e.code);
         }
-        for w in ATTENTION.iter().chain(STEPS) {
+        for w in ATTENTION
+            .iter()
+            .chain(STEPS)
+            .chain(SKIP_REASONS)
+            .chain(DOCTOR_CHECKS)
+            .chain(DOCTOR_FIXES)
+        {
             assert!(shaped(w) && !w.contains('.'), "{w}");
         }
     }

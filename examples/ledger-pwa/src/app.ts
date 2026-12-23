@@ -3,12 +3,10 @@
 import * as wasm from "../../../packages/kibiina-web/pkg/kibiina_wasm.js";
 import { HttpStore, Kibiina, KibiinaError, keepSecret, readSecret } from "../../../packages/kibiina-web/src/index.js";
 import type { BlindStoreClient, EntryView, Member, PhotoRef } from "../../../packages/kibiina-web/src/index.js";
-import { RELEASE_PUBLIC_KEY_HEX } from "./config.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const app = $("app");
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
-const fromHex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (b) => parseInt(b, 16));
 
 function notice(text: string, bad = false): void {
   const n = $("notice");
@@ -104,15 +102,15 @@ let showWords: string[] | null = null;
 /**
  * A page opened from a plain http address on the local network (a laptop's
  * Wi-Fi number) is not a secure context. The browser then has no service
- * worker (so no offline use and no install), no Web Locks (so two windows can
- * both write) and no WebCrypto digest. Say so, on screen, because a phone has
+ * worker (so no offline use and no install), no Web Locks (the library then
+ * keeps the writer's place in the database) and no WebCrypto digest. Say so, on screen, because a phone has
  * no console. Opened from https, or from localhost, none of this applies (G-120).
  */
 function warnIfInsecure(): void {
   if (window.isSecureContext) return;
   const box = $("insecure");
   box.textContent =
-    "This address is not secure, so this app cannot work offline, two windows could write at once and the keys on this device are not locked. Open it from an https address, or from localhost.";
+    "This address is not secure, so this app cannot work offline and the keys on this device are not locked. Open it from an https address, or from localhost.";
   box.hidden = false;
 }
 
@@ -132,7 +130,6 @@ async function keepStorage(): Promise<void> {
 async function main(): Promise<void> {
   warnIfInsecure();
   void keepStorage();
-  registerWorker();
   // A new link pasted into a page that is already open only changes the part after the #, which does not reload it.
   addEventListener("hashchange", () => location.reload());
   addEventListener("online", paintNet);
@@ -150,6 +147,9 @@ async function main(): Promise<void> {
   k.onChange(render);
   if (store) k.startAutoSync(30_000, (e) => notice(e instanceof KibiinaError ? e.message : "Could not sync just now.", false));
   render();
+  // The first screen works: this version may stay.
+  void window.kibiinaStarted?.();
+  void watchUpdates();
 }
 
 function paintNet(): void {
@@ -188,11 +188,16 @@ function paintStart(): void {
       <p>1. Give this code to the person who looks after the circle.</p>
       <div class="code" id="req">${esc(k.requestCode())}</div>
       ${codeButtons("req")}
+      <p>Your number: <b id="mynumber">${esc(k.checkNumber())}</b>. They will ask to check it.</p>
       <p>2. Paste what they send back.</p>
       <textarea id="inv" placeholder="kib1-inv-..." aria-label="The invite you were sent"></textarea>
+      <div id="invsame" hidden><p>Invite number: <b id="invnumber"></b></p>
+        <label class="check"><input type="checkbox" id="invok"> Their screen shows the same number</label></div>
       <button id="join" type="button">Join</button>
       <details><summary>I need to get it back after losing a device</summary>
         <label for="words">The eight words from the card</label><input id="words" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <label for="restorefile">No shared place? Choose a saved records file too</label><input id="restorefile" type="file">
+        <label class="check"><input type="checkbox" id="takeover"> Another device started getting them back and has stopped for good</label>
         <button id="restore" type="button">Get my records back</button></details></section>`;
   $("setname").onclick = () => {
     const name = ($("devname") as HTMLInputElement).value.trim();
@@ -209,17 +214,27 @@ function paintStart(): void {
     showWords = words;
     render();
   });
+  showNumber("inv", "invsame", "invnumber", "invok", (code) => k.inviteCheckNumber(code));
   $("join").onclick = () => run(async () => {
+    if (!compared("invsame", "invok")) throw new Error("First check the invite number with the person who sent it, then tick the box.");
     await k.join(($("inv") as HTMLTextAreaElement).value);
-    const getting = "Joined. Getting the records.";
-    notice(getting);
-    await k.sync();
+    notice("Joined. Getting the records.");
+    await k.sync((done, all) => notice(`Joined. Getting the records: ${percent(done, all)}.`));
     // Take back only our own words: "Sync now" may have finished and said so meanwhile.
-    if ($("notice").textContent === getting) notice("");
+    if ($("notice").textContent?.startsWith("Joined. Getting")) notice("");
   });
   $("restore").onclick = () => run(async () => {
     notice("Getting your records back. This can take a minute.");
-    const r = await k.restore(($("words") as HTMLInputElement).value);
+    const file = ($("restorefile") as HTMLInputElement).files?.[0];
+    if (file) {
+      const got = await k.restoreFromFile(($("words") as HTMLInputElement).value, new Uint8Array(await file.arrayBuffer()));
+      notice(`Got ${got.entries} entries back. Now save a new records file and keep it in place of the old one.`);
+      return;
+    }
+    const r = await k.restore(($("words") as HTMLInputElement).value, {
+      takeOver: ($("takeover") as HTMLInputElement).checked,
+      onProgress: (done, all) => notice(`Getting your records back: ${percent(done, all)}.`),
+    });
     notice(`Got ${r.entries} entries back.`);
   });
 }
@@ -279,8 +294,10 @@ function mountLedger(): void {
       <div id="people"></div>
       <h2>Let someone in</h2>
       <label for="rq">Their code</label><textarea id="rq" placeholder="kib1-req-..."></textarea>
+      <div id="rqsame" hidden><p>Their number: <b id="rqnumber"></b></p>
+        <label class="check"><input type="checkbox" id="rqok"> Their screen shows the same number (ask them by voice or in person)</label></div>
       <label for="role">What they may do</label><select id="role"><option value="writer">Add and read records</option><option value="contributor">Add old records only</option><option value="reader">Read only</option></select>
-      <button id="invite" type="button">Make an invite</button><div class="code" id="invout" hidden></div><div id="invbtns" hidden>${codeButtons("invout")}</div>
+      <button id="invite" type="button">Make an invite</button><div class="code" id="invout" hidden></div><p id="invoutnumber" hidden></p><div id="invbtns" hidden>${codeButtons("invout")}</div>
       <h2>The recovery card was lost</h2>
       <p>If every device still works, make new words. The old card stops working and the key changes.</p>
       <label class="check"><input type="checkbox" id="newwords-ok"> I will write the new words down and destroy the old card</label>
@@ -317,16 +334,21 @@ function mountLedger(): void {
     render();
   };
   $("sync").onclick = () => run(async () => {
-    const r = await k.sync();
+    const r = await k.sync((done, all) => notice(`Getting the records: ${percent(done, all)}.`));
     notice(`Done: ${r.stored} new, ${r.uploaded} sent.`);
   });
+  showNumber("rq", "rqsame", "rqnumber", "rqok", (code) => k.checkNumberOf(code));
   $("invite").onclick = () => run(async () => {
+    if (!compared("rqsame", "rqok")) throw new Error("First check their number with them, then tick the box.");
     const role = ($("role") as HTMLSelectElement).value;
     const code = await k.invite(($("rq") as HTMLTextAreaElement).value, role as never, role === "contributor" ? ["ledger.old_record"] : []);
     const out = $("invout");
     out.hidden = false;
     out.textContent = code;
     $("invbtns").hidden = false;
+    const number = $("invoutnumber");
+    number.hidden = false;
+    number.textContent = `Invite number: ${k.inviteCheckNumber(code)}. Their screen must show this number when they paste it.`;
     if (k["opts"].store) await k.sync();
   });
   $("savefile").onclick = () => run(async () => {
@@ -446,6 +468,28 @@ function updateLedger(): void {
   if (keep) gone.value = keep;
 }
 
+const percent = (done: number, all: number): string => `${Math.min(99, Math.round((100 * done) / all))}%`;
+
+/** Under a box for a pasted code, show its number once the code reads right. */
+function showNumber(input: string, box: string, number: string, tick: string, of: (code: string) => string): void {
+  $(input).oninput = () => {
+    const code = ($(input) as HTMLTextAreaElement).value;
+    let n = "";
+    try {
+      if (code.trim()) n = of(code);
+    } catch {
+      // Not a whole code yet. The button says what is wrong with it.
+    }
+    // Another code is another number: what was ticked no longer counts.
+    if ($(number).textContent !== n) ($(tick) as HTMLInputElement).checked = false;
+    $(number).textContent = n;
+    $(box).hidden = n === "";
+  };
+}
+
+/** False while a number is shown and its box is not ticked. */
+const compared = (box: string, tick: string): boolean => Boolean($(box).hidden) || ($(tick) as HTMLInputElement).checked;
+
 async function run(f: () => Promise<unknown>): Promise<void> {
   try {
     notice("");
@@ -456,54 +500,66 @@ async function run(f: () => Promise<unknown>): Promise<void> {
   }
 }
 
-// ---- the offline shell and signed updates --------------------------------------
+// ---- the offline shell and safe updates (ADR-0061) -------------------------------
 
-function registerWorker(): void {
-  if (!("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.register("sw.js").then((reg) => {
-    const consider = () => reg.waiting && void offerUpdate(reg);
-    consider();
-    reg.addEventListener("updatefound", () => reg.installing?.addEventListener("statechange", consider));
-    // Look for a new version whenever the app is opened.
-    void reg.update().catch(() => undefined);
-  }).catch(() => undefined);
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (sessionStorage.getItem("kibiina.updating")) {
-      sessionStorage.removeItem("kibiina.updating");
-      location.reload();
-    }
-  });
+type GuardStatus = {
+  running: { id: string; version: number } | null;
+  before: number | null;
+  pending?: number;
+  takenOut?: number;
+  refused?: string;
+};
+type Guard = {
+  on(f: (message: { type: string; version?: number; code?: string }) => void): void;
+  status(): Promise<GuardStatus>;
+  apply(): Promise<{ result: string; why?: string }>;
+  rollback(): Promise<{ result: string; why?: string }>;
+};
+declare global {
+  interface Window {
+    /** Set by kibiina-start.js, which the guard serves. */
+    kibiinaGuard?: Guard | null;
+    kibiinaStarted?: () => Promise<unknown>;
+  }
 }
 
-/** A new version is waiting. Offer it only if its release is signed by the key pinned in this installed version. */
-async function offerUpdate(reg: ServiceWorkerRegistration): Promise<void> {
+/** The guard decides which release runs. The page only says what it found. */
+async function watchUpdates(): Promise<void> {
+  const guard = window.kibiinaGuard;
+  if (!guard) return;
+  guard.on((message) => {
+    if (message.type === "guard-changed") {
+      say("The part of this app that checks updates has changed. If nobody told you to expect that, ask the person who looks after it before you type anything.");
+    } else void paintGuard(guard);
+  });
+  await paintGuard(guard);
+}
+
+function say(text: string): void {
+  $("guard-text").textContent = text;
+  $("guard").hidden = false;
+}
+
+async function paintGuard(guard: Guard): Promise<void> {
+  const s = await guard.status();
   const box = $("update");
-  try {
-    const [m, s, sw] = await Promise.all([
-      fetch(`release.json?fresh=${Date.now()}`, { cache: "no-store" }).then((r) => r.arrayBuffer()),
-      fetch(`release.sig?fresh=${Date.now()}`, { cache: "no-store" }).then((r) => r.arrayBuffer()),
-      fetch(`sw.js?fresh=${Date.now()}`, { cache: "no-store" }).then((r) => r.arrayBuffer()),
-    ]);
-    const manifest = new Uint8Array(m);
-    const signed = k.verifyRelease(manifest, new Uint8Array(s), fromHex(RELEASE_PUBLIC_KEY_HEX));
-    const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", sw)), (b) => b.toString(16).padStart(2, "0")).join("");
-    const listed = (JSON.parse(new TextDecoder().decode(manifest)) as { files: Record<string, string> }).files["sw.js"];
-    box.hidden = false;
-    if (signed && hash === listed) {
-      $("update-text").textContent = "A new version is ready. It is signed by us.";
-      const go = $("update-go") as HTMLButtonElement;
-      go.hidden = false;
-      go.onclick = () => {
-        sessionStorage.setItem("kibiina.updating", "1");
-        reg.waiting?.postMessage("skipWaiting");
-      };
-    } else {
-      $("update-text").textContent = "A new version was found that is NOT signed by us. Do not use it. Ask the person who looks after this app.";
-      ($("update-go") as HTMLButtonElement).hidden = true;
-    }
-  } catch {
-    /* offline: try again next time the app opens */
+  box.hidden = s.pending === undefined || s.pending === null;
+  if (!box.hidden) {
+    $("update-text").textContent = `A new version is ready (${s.pending}). It is signed by us.`;
+    ($("update-go") as HTMLButtonElement).onclick = () => void guard.apply();
   }
+  const back = $("guard-back") as HTMLButtonElement;
+  back.hidden = !s.before;
+  back.onclick = () => {
+    if (confirm("Go back to the version before? Your records stay.")) void guard.rollback();
+  };
+  if (s.refused === "wrong-publisher" || s.refused === "damaged" || s.refused === "replaced-key") {
+    say("A new version was found that is NOT signed by us. It was not taken. Ask the person who looks after this app.");
+  } else if (s.takenOut) {
+    say(`Version ${s.takenOut} did not work and was put aside. This is the one before it.`);
+  } else if (s.before) {
+    say("");
+  } else $("guard").hidden = true;
 }
 
 main().catch((e) => {

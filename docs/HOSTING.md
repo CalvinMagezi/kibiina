@@ -125,14 +125,35 @@ Uganda. Always keep a second host serving the same bytes.
 
 ## Integrity of what the host serves
 
-A compromised host could serve different code. Planned mitigations (M5):
+A compromised host could serve different code. What the app does about it
+(ADR-0061):
 
-1. The release is a list of files with their hashes, signed with a release key. The public key is shown in the README and printed on the recovery card's instructions.
-2. The service worker refuses to install a bundle whose signature or hashes fail.
-3. The same signed release is mirrored on a second host. The app can compare hashes across hosts on request.
+1. The release is a `kibiina app` release: a list of files with their hashes,
+   signed with the publisher's offline key (Ed25519 and ML-DSA-65). The host
+   serves it as `release.kib`.
+2. The guard (`sw.js`) takes only a newer release from that publisher, switches
+   only when every file is here and correct, and goes back by itself if the new
+   one does not start.
+3. **The guard itself is the one thing the host can swap (G-820).** It does not
+   change between releases, so watch it: run `./scripts/check-host.sh <address>`
+   after each publish and now and then after. Use a host account we own with
+   two-factor and no shared login.
 4. Updates apply only when the user taps "update", never silently.
 
 The very first install trusts whoever sent the link. Say so in plain words.
+
+### Publishing a release
+
+```sh
+kibiina app key new publisher.key      # once, offline; write the 24 words on paper
+# The next line asks for the key's passphrase twice (ADR-0060).
+KIBIINA_APP_KEY=publisher.key KIBIINA_APP_VERSION=12 ./scripts/build-web.sh
+# copy examples/ledger-pwa/dist to the host
+./scripts/check-host.sh https://app.example.com/
+```
+
+Upload the files first and `release.kib` last. A guard that sees the new list
+before its files arrive keeps the old version and tries again.
 
 ## Do not do
 

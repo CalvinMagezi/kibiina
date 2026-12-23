@@ -18,6 +18,15 @@ cargo fmt --all -- --check
 echo "== clippy"
 cargo clippy --workspace --all-targets -- -D warnings
 
+# A module that needs a desktop-only one passes every other gate and fails only
+# in CI's browser job (G-447). Needs the target: rustup target add wasm32-unknown-unknown
+echo "== browser target"
+if rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknown; then
+  cargo check -p kibiina-wasm -p kibiina-guard --target wasm32-unknown-unknown
+else
+  echo "skipped: the wasm32-unknown-unknown target is not installed"
+fi
+
 echo "== tests"
 cargo test --workspace
 
@@ -40,6 +49,9 @@ python3 -I scripts/lint-ids.py
 echo "== app rules (dependency list, the apps never hold up the command)"
 python3 -I scripts/lint-app-test.py
 python3 -I scripts/lint-app.py
+
+echo "== app words and screen specs"
+python3 -I apps/strings/check.py
 
 echo "== installer checks the release signature"
 bash scripts/install-signature-test.sh

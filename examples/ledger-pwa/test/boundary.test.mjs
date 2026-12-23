@@ -103,7 +103,6 @@ const calls = (e, other) => ({
   blobDir: () => e.blobDir(pick([0, 1, 4294967295, int(10)])),
   proof: () => e.proof(pick([text(), damageText(other?.checkpoint ?? "kib1-chk-aaaa")])),
   verifyProof: () => wasm.verifyProof(pick([text(), damageText(other?.checkpoint ?? "kib1-chk-aaaa")]), pick([bytes(), damage(other?.proofBytes ?? bytes())])),
-  verifyRelease: () => wasm.verifyRelease(bytes(), bytes(), pick([bytes(), new Uint8Array(32)])),
   list: () => e.list(),
   members: () => e.members(),
   status: () => e.status(),

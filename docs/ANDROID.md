@@ -206,7 +206,8 @@ kibiina hub --lan          # prints a line: kibiina link http://<key>@192.168.1.
 kibiina link http://<key>@192.168.1.5:8787
 ```
 
-Use the number, not a name (G-123, G-087). A phone as the hub is a different
+Use the number, not a name (G-123). With the `khub://` line a hub whose number
+changed is found by itself (ADR-0052). A phone as the hub is a different
 test: that is Lab 0, L0-5 and G-081, and Android's habit of stopping
 background programs decides it (G-124).
 
@@ -268,7 +269,7 @@ row must say yes.
 checks and installs the build tools):
 
 ```sh
-./scripts/build-web.sh                              # makes examples/ledger-pwa/dist
+./scripts/build-web.sh                              # makes examples/ledger-pwa/dist (signed with this clone's lab key)
 node tools/static-server.mjs examples/ledger-pwa/dist 8080 &
 node tools/blind-server.mjs --dir /tmp/a32-store --port 8787 &
 ```

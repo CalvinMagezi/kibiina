@@ -54,6 +54,36 @@ fn json_str(s: &str) -> String {
     out
 }
 
+/// What JavaScript listed and fetched, as a store the sync logic can read.
+fn listed(names: &[String], file_names: &[String], files: &Array) -> ListedStore {
+    let store = ListedStore::new();
+    for n in names {
+        store.list_name(n);
+    }
+    for (n, f) in file_names.iter().zip(files.iter()) {
+        store.add_file(n, bytes_of(&f));
+    }
+    store
+}
+
+fn restore_summary(entries: impl std::fmt::Display, newest_ms: Option<u64>) -> String {
+    format!(
+        "{{\"entries\":{entries},\"newestMs\":{}}}",
+        newest_ms.map_or("null".to_string(), |m| m.to_string())
+    )
+}
+
+/// A map of counts as a JSON object.
+fn json_counts<'a, K: AsRef<str> + 'a, V: std::fmt::Display + 'a>(
+    counts: impl IntoIterator<Item = (&'a K, &'a V)>,
+) -> String {
+    let rows: Vec<String> = counts
+        .into_iter()
+        .map(|(k, v)| format!("{}:{}", json_str(k.as_ref()), v))
+        .collect();
+    format!("{{{}}}", rows.join(","))
+}
+
 fn bytes_of(v: &JsValue) -> Vec<u8> {
     Uint8Array::new(v).to_vec()
 }
@@ -208,6 +238,12 @@ impl Engine {
         Ok(kibiina_node::peek::request_summary(request)
             .map_err(err)?
             .check_number)
+    }
+
+    /// The number of an invite: the admin reads it out, the new device compares.
+    #[wasm_bindgen(js_name = inviteCheckNumber)]
+    pub fn invite_check_number(&self, invite: &str) -> Result<String, JsError> {
+        kibiina_node::peek::invite_check_number(invite).map_err(err)
     }
 
     /// The person says the device holding the restore turn has stopped.
@@ -417,13 +453,7 @@ impl Engine {
         file_names: Vec<String>,
         files: Array,
     ) -> Result<String, JsError> {
-        let store = ListedStore::new();
-        for n in &names {
-            store.list_name(n);
-        }
-        for (n, f) in file_names.iter().zip(files.iter()) {
-            store.add_file(n, bytes_of(&f));
-        }
+        let store = listed(&names, &file_names, &files);
         let keys_before = self.profile.key_count();
         let listed_before = self.profile.sync_prefixes().map_err(err)?.len();
         let r = self.profile.sync_with(&store).map_err(err)?;
@@ -431,19 +461,39 @@ impl Engine {
         // leaves keys in) needs another round.
         let listed_more = self.profile.sync_prefixes().map_err(err)?.len() > listed_before;
         self.uploads.extend(store.take_written());
-        let rejected: Vec<String> = r
-            .rejected
-            .iter()
-            .map(|(k, v)| format!("{}:{}", json_str(k), v))
-            .collect();
         Ok(format!(
-            "{{\"stored\":{},\"duplicates\":{},\"rejected\":{{{}}},\"unreadable\":{},\"held\":{},\"uploads\":{},\"forks\":{},\"newKeys\":{}}}",
+            "{{\"stored\":{},\"duplicates\":{},\"rejected\":{},\"unreadable\":{},\"held\":{},\"uploads\":{},\"forks\":{},\"newKeys\":{}}}",
             r.stored,
             r.duplicates,
-            rejected.join(","),
+            json_counts(&r.rejected),
             r.unreadable,
             r.held,
             self.uploads.len(),
+            r.store_forks.len(),
+            self.profile.key_count() > keys_before || listed_more
+        ))
+    }
+
+    /// Take in one part of a long catch-up: nothing else happens and nothing is
+    /// to be uploaded. The last part goes to [`Engine::sync_run`].
+    #[wasm_bindgen(js_name = syncTake)]
+    pub fn sync_take(
+        &mut self,
+        names: Vec<String>,
+        file_names: Vec<String>,
+        files: Array,
+    ) -> Result<String, JsError> {
+        let store = listed(&names, &file_names, &files);
+        let keys_before = self.profile.key_count();
+        let listed_before = self.profile.sync_prefixes().map_err(err)?.len();
+        let r = self.profile.take_in(&store).map_err(err)?;
+        let listed_more = self.profile.sync_prefixes().map_err(err)?.len() > listed_before;
+        Ok(format!(
+            "{{\"stored\":{},\"duplicates\":{},\"rejected\":{},\"unreadable\":{},\"forks\":{},\"newKeys\":{}}}",
+            r.stored,
+            r.duplicates,
+            json_counts(&r.rejected),
+            r.unreadable,
             r.store_forks.len(),
             self.profile.key_count() > keys_before || listed_more
         ))
@@ -476,6 +526,20 @@ impl Engine {
             r.duplicates,
             r.rejected_total()
         ))
+    }
+
+    /// Come back from nothing with the words and a carried `.circle` file, with
+    /// no shared place (ADR-0065). Returns the same summary as
+    /// [`Engine::restore_finish`].
+    #[wasm_bindgen(js_name = restoreFromBundle)]
+    pub fn restore_from_bundle(&mut self, words: &str, bytes: Vec<u8>) -> Result<String, JsError> {
+        // The bytes for the old file are not used: a page cannot write over a
+        // file, and the file saved from this device afterwards holds the same.
+        let (r, _) = self
+            .profile
+            .restore_from_bundle(words, &bytes)
+            .map_err(err)?;
+        Ok(restore_summary(r.entries, r.newest_ms))
     }
 
     /// Restore step 1: from the words, the directory to list for the pointer.
@@ -519,11 +583,7 @@ impl Engine {
             .take()
             .ok_or_else(|| err("call restoreBegin first"))?;
         let r = self.profile.restore_finish(&plan).map_err(err)?;
-        Ok(format!(
-            "{{\"entries\":{},\"newestMs\":{}}}",
-            r.entries,
-            r.newest_ms.map_or("null".to_string(), |m| m.to_string())
-        ))
+        Ok(restore_summary(r.entries, r.newest_ms))
     }
 
     /// Restore step 3, after the log has been read: are these still the
@@ -711,16 +771,4 @@ pub fn verify_proof(code: &str, proof: Vec<u8>) -> Result<String, JsError> {
         "{{\"authors\":{},\"entriesSince\":{},\"durable\":\"{durable}\"}}",
         v.authors_checked, v.entries_since
     ))
-}
-
-/// Does `signature` sign `manifest` under `public_key`? For the app to check a
-/// release before the person taps "update": the key is pinned in the code that
-/// is already installed, so a new bundle cannot choose its own.
-#[wasm_bindgen(js_name = verifyRelease)]
-pub fn verify_release(manifest: Vec<u8>, signature: Vec<u8>, public_key: Vec<u8>) -> bool {
-    use kibiina_core::crypto::Verifier;
-    let Ok(key) = <[u8; 32]>::try_from(public_key) else {
-        return false;
-    };
-    kibiina_crypto::Ed25519Verifier.verify(&kibiina_core::ids::DeviceId(key), &manifest, &signature)
 }

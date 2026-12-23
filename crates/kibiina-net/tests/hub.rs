@@ -534,6 +534,8 @@ fn half_sent_uploads_are_dropped_after_their_time() {
     let f = std::fs::OpenOptions::new().write(true).open(&old).unwrap();
     f.set_modified(std::time::SystemTime::now() - Duration::from_secs(2 * 3600))
         .unwrap();
+    // Windows does not let a name go while the file is still open.
+    drop(f);
     let h = hub(store.clone());
     assert!(!old.exists());
     assert!(fresh.exists());

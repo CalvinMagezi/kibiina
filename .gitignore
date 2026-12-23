@@ -17,8 +17,7 @@ dist/
 /spike/target
 /spike/**/target
 
-# The browser build writes this with the release key of the moment.
-examples/ledger-pwa/src/config.ts
+# The browser build, and the throwaway key of a test run.
 /build/
 /packages/kibiina-web/pkg/
 

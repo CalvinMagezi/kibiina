@@ -5,12 +5,16 @@
 //! ```text
 //! keys  = H("keys", ed25519 public key, ml-dsa public key)
 //! pin   = H("pin", keys of the working key, keys of the spare)
+//!       | H("pin-ruled", keys of the working key, keys of the spare,
+//!           hash of the rule)          (ADR-0063)
 //! change = [ "kibiina-app-newkey/1", body bytes, ed25519 signature,
 //!            1 (ML-DSA-65), ml-dsa signature ]
 //! body  = [ [ [app, last good version] ... sorted by app ],
 //!           keys of the key being replaced,
 //!           ed25519 public key, ml-dsa public key,   (the spare, now working)
 //!           keys of the next spare ]
+//!       | the same five, hash of the old rule | null, hash of the new rule | null
+//! (the second form, "kibiina-app-newkey/2", when either rule is set)
 //! ```
 //!
 //! A pin already names the spare, so only the holder of the spare can move it,
@@ -26,9 +30,12 @@ use kibiina_core::error::Error;
 use kibiina_core::ids::DeviceId;
 use kibiina_crypto::{Ed25519Signer, Ed25519Verifier, pq_sign};
 
-use super::release::{Manifest, SignedRelease, bad, check_app_name, h};
+use crate::release::{Manifest, SignedRelease};
+use crate::rule::{Approval, Rule};
+use crate::{bad, check_app_name, h};
 
 const MAGIC: &str = "kibiina-app-newkey/1";
+const MAGIC_RULED: &str = "kibiina-app-newkey/2";
 /// Most apps one change can name.
 pub const MAX_CHANGE_APPS: usize = 64;
 /// Most changes a carried file or a key file holds, and most followed in a row.
@@ -38,12 +45,15 @@ const MAX_BODY: usize = 8 << 10;
 pub const MAX_CHANGE_BYTES: usize = MAX_BODY + 4096;
 
 /// The two public keys of one publisher seed, as one hash.
-fn keys_hash(ed: &[u8; 32], pq: &[u8]) -> [u8; 32] {
+pub(crate) fn keys_hash(ed: &[u8; 32], pq: &[u8]) -> [u8; 32] {
     h(&[b"keys", ed, pq])
 }
 
-fn pin_of(keys: &[u8; 32], spare: &[u8; 32]) -> [u8; 32] {
-    h(&[b"pin", keys, spare])
+fn pin_of(keys: &[u8; 32], spare: &[u8; 32], rule: Option<&[u8; 32]>) -> [u8; 32] {
+    match rule {
+        None => h(&[b"pin", keys, spare]),
+        Some(rule) => h(&[b"pin-ruled", keys, spare, rule]),
+    }
 }
 
 fn ed_of(seed: &[u8; 32]) -> Ed25519Signer {
@@ -58,6 +68,8 @@ pub struct Identity {
     pub pq: Vec<u8>,
     /// Keys hash of the spare.
     pub spare: [u8; 32],
+    /// Who else must approve, if anyone.
+    pub rule: Option<Rule>,
 }
 
 impl Identity {
@@ -68,7 +80,8 @@ impl Identity {
     /// All 256 bits of a hash over the keys and the spare, so a pin holds
     /// against a quantum search too (spec 08 does the same for checkpoints).
     pub fn fingerprint(&self) -> [u8; 32] {
-        pin_of(&self.keys_hash(), &self.spare)
+        let rule = self.rule.as_ref().map(Rule::hash);
+        pin_of(&self.keys_hash(), &self.spare, rule.as_ref())
     }
 }
 
@@ -131,6 +144,7 @@ pub struct ReleaseKey {
     seed: [u8; 32],
     spare: [u8; 32],
     changes: Vec<KeyChange>,
+    rule: Option<Rule>,
 }
 
 impl ReleaseKey {
@@ -153,7 +167,56 @@ impl ReleaseKey {
             seed,
             spare,
             changes,
+            rule: None,
         }
+    }
+
+    /// This key with witnesses who must also approve its releases (ADR-0063).
+    pub fn with_rule(mut self, rule: Option<Rule>) -> Self {
+        self.rule = rule;
+        self
+    }
+
+    pub fn rule(&self) -> Option<&Rule> {
+        self.rule.as_ref()
+    }
+
+    /// Say yes to a release as one of its witnesses. The publisher's own
+    /// signatures must verify and the release must name this key.
+    pub fn approve(
+        &self,
+        release: &SignedRelease,
+        entropy: &dyn Entropy,
+    ) -> Result<Approval, Error> {
+        let opened = release
+            .open_unapproved()?
+            .ok_or(bad("that release is damaged: a signature does not verify"))?;
+        let ed = ed_of(&self.seed);
+        let ed_pub = ed.device_id().0;
+        let pq_pub = pq_sign::release_public(&self.seed);
+        let me = keys_hash(&ed_pub, &pq_pub);
+        if !opened
+            .manifest
+            .rule
+            .as_ref()
+            .is_some_and(|r| r.witnesses().contains(&me))
+        {
+            return Err(bad("this release does not ask this key to approve it"));
+        }
+        let manifest = &release.manifest_bytes;
+        let ed_sig = ed.sign(&Approval::ed_message(manifest));
+        let pq_sig = pq_sign::release_sign(
+            &self.seed,
+            &Approval::pq_message(manifest, &ed_pub),
+            entropy,
+        )
+        .ok_or(bad("the post-quantum signature could not be made"))?;
+        Ok(Approval {
+            ed_pub,
+            ed_sig,
+            pq_pub,
+            pq_sig,
+        })
     }
 
     pub fn seed(&self) -> &[u8; 32] {
@@ -174,13 +237,14 @@ impl ReleaseKey {
             ed: ed_of(&self.seed).device_id().0,
             pq: pq_sign::release_public(&self.seed),
             spare: self.spare,
+            rule: self.rule.clone(),
         }
     }
 
     /// Sign a manifest with both keys. `None` only if the library cannot sign.
-    /// The manifest's spare must be this key's.
+    /// The manifest's spare and rule must be this key's.
     pub fn sign(&self, manifest: &Manifest, entropy: &dyn Entropy) -> Option<SignedRelease> {
-        if manifest.spare != self.spare {
+        if manifest.spare != self.spare || manifest.rule != self.rule {
             return None;
         }
         let manifest_bytes = manifest.encode();
@@ -198,6 +262,7 @@ impl ReleaseKey {
             ed_sig,
             pq_pub: pq_sign::release_public(&self.seed),
             pq_sig,
+            approvals: Vec::new(),
         })
     }
 }
@@ -214,6 +279,9 @@ pub struct KeyChange {
     pub pq: Vec<u8>,
     /// Keys hash of the next spare.
     pub spare: [u8; 32],
+    /// Hashes of the rule before and after the change.
+    pub old_rule: Option<[u8; 32]>,
+    pub rule: Option<[u8; 32]>,
     ed_sig: Vec<u8>,
     pq_sig: Vec<u8>,
 }
@@ -224,13 +292,23 @@ fn encode_body(
     ed: &[u8; 32],
     pq: &[u8],
     spare: &[u8; 32],
+    rules: (Option<[u8; 32]>, Option<[u8; 32]>),
 ) -> Vec<u8> {
+    let ruled = rules != (None, None);
     let mut e = Enc::new();
-    e.array(5).array(apps.len() as u64);
+    e.array(if ruled { 7 } else { 5 }).array(apps.len() as u64);
     for (app, last_good) in apps {
         e.array(2).text(app).uint(*last_good);
     }
     e.bytes(old_keys).bytes(ed).bytes(pq).bytes(spare);
+    if ruled {
+        for rule in [rules.0, rules.1] {
+            match rule {
+                Some(r) => e.bytes(&r),
+                None => e.null(),
+            };
+        }
+    }
     e.finish()
 }
 
@@ -252,13 +330,27 @@ impl KeyChange {
         apps: &[(String, u64)],
         entropy: &dyn Entropy,
     ) -> Result<Self, Error> {
+        Self::sign_ruled(spare, old_keys, next, apps, (None, None), entropy)
+    }
+
+    /// [`KeyChange::sign`] for a publisher with witnesses: `rules` are the
+    /// hashes of the rule before and after (ADR-0063). Only the spare can set,
+    /// change or drop a rule.
+    pub fn sign_ruled(
+        spare: &SpareKey,
+        old_keys: [u8; 32],
+        next: [u8; 32],
+        apps: &[(String, u64)],
+        rules: (Option<[u8; 32]>, Option<[u8; 32]>),
+        entropy: &dyn Entropy,
+    ) -> Result<Self, Error> {
         let mut apps = apps.to_vec();
         apps.sort();
         check_apps(&apps)?;
         let ed = ed_of(&spare.seed);
         let ed_pub = ed.device_id().0;
         let pq = spare.public_pq();
-        let body = encode_body(&apps, &old_keys, &ed_pub, &pq, &next);
+        let body = encode_body(&apps, &old_keys, &ed_pub, &pq, &next, rules);
         let ed_sig = ed.sign(&ed_message(&body));
         let pq_sig = pq_sign::key_change_sign(&spare.seed, &pq_message(&body), entropy)
             .ok_or(bad("the post-quantum signature could not be made"))?;
@@ -268,16 +360,30 @@ impl KeyChange {
             ed: ed_pub,
             pq,
             spare: next,
+            old_rule: rules.0,
+            rule: rules.1,
             ed_sig,
             pq_sig,
         })
     }
 
+    fn body(&self) -> Vec<u8> {
+        encode_body(
+            &self.apps,
+            &self.old_keys,
+            &self.ed,
+            &self.pq,
+            &self.spare,
+            (self.old_rule, self.rule),
+        )
+    }
+
     pub fn encode(&self) -> Vec<u8> {
-        let body = encode_body(&self.apps, &self.old_keys, &self.ed, &self.pq, &self.spare);
+        let body = self.body();
+        let ruled = (self.old_rule, self.rule) != (None, None);
         let mut e = Enc::new();
         e.array(5)
-            .text(MAGIC)
+            .text(if ruled { MAGIC_RULED } else { MAGIC })
             .bytes(&body)
             .bytes(&self.ed_sig)
             .uint(pq_sign::PQ_SUITE_MLDSA65)
@@ -288,7 +394,7 @@ impl KeyChange {
     /// Is this the start of an encoded change (and not of an app file)?
     pub fn looks_like(bytes: &[u8]) -> bool {
         let mut d = Dec::new(bytes);
-        d.array().ok() == Some(5) && d.text(32).ok() == Some(MAGIC)
+        d.array().ok() == Some(5) && matches!(d.text(32), Ok(MAGIC | MAGIC_RULED))
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
@@ -296,9 +402,14 @@ impl KeyChange {
             return Err(bad("the key change is too big"));
         }
         let mut d = Dec::new(bytes);
-        if d.array()? != 5 || d.text(32)? != MAGIC {
+        if d.array()? != 5 {
             return Err(bad("not a key change this version reads"));
         }
+        let ruled = match d.text(32)? {
+            MAGIC => false,
+            MAGIC_RULED => true,
+            _ => return Err(bad("not a key change this version reads")),
+        };
         let body = d.bytes(MAX_BODY)?;
         let ed_sig = d.bytes_exact::<64>()?.to_vec();
         if d.uint()? != pq_sign::PQ_SUITE_MLDSA65 {
@@ -308,8 +419,8 @@ impl KeyChange {
         d.end()?;
 
         let mut b = Dec::new(body);
-        if b.array()? != 5 {
-            return Err(bad("a key change says five things"));
+        if b.array()? != if ruled { 7 } else { 5 } {
+            return Err(bad("a key change says five or seven things"));
         }
         let n = b.array()?;
         if n == 0 || n > MAX_CHANGE_APPS as u64 {
@@ -327,6 +438,14 @@ impl KeyChange {
         let ed = b.bytes_exact::<32>()?;
         let pq = b.bytes_exact::<{ pq_sign::PUBLIC_LEN }>()?.to_vec();
         let spare = b.bytes_exact::<32>()?;
+        let mut rules = [None, None];
+        if ruled {
+            for rule in &mut rules {
+                if !b.null() {
+                    *rule = Some(b.bytes_exact::<32>()?);
+                }
+            }
+        }
         b.end()?;
         check_apps(&apps)?;
         let out = Self {
@@ -335,6 +454,8 @@ impl KeyChange {
             ed,
             pq,
             spare,
+            old_rule: rules[0],
+            rule: rules[1],
             ed_sig,
             pq_sig,
         };
@@ -347,19 +468,21 @@ impl KeyChange {
     /// Both signatures of the new working key. What makes it *allowed* to move
     /// a pin is that the pin already names it: see [`follow`].
     pub fn verify(&self) -> bool {
-        let body = encode_body(&self.apps, &self.old_keys, &self.ed, &self.pq, &self.spare);
+        let body = self.body();
         Ed25519Verifier.verify(&DeviceId(self.ed), &ed_message(&body), &self.ed_sig)
             && pq_sign::key_change_verify(&self.pq, &pq_message(&body), &self.pq_sig)
     }
 
     /// The pin this change moves a device from.
     pub fn from_pin(&self) -> [u8; 32] {
-        pin_of(&self.old_keys, &keys_hash(&self.ed, &self.pq))
+        let spare = keys_hash(&self.ed, &self.pq);
+        pin_of(&self.old_keys, &spare, self.old_rule.as_ref())
     }
 
     /// The pin it moves the device to.
     pub fn to_pin(&self) -> [u8; 32] {
-        pin_of(&keys_hash(&self.ed, &self.pq), &self.spare)
+        let keys = keys_hash(&self.ed, &self.pq);
+        pin_of(&keys, &self.spare, self.rule.as_ref())
     }
 
     pub fn last_good(&self, app: &str) -> Option<u64> {
