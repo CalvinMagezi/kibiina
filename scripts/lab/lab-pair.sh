@@ -36,6 +36,7 @@ bin="${KIBIINA_BIN:-}"
 if [ -z "$bin" ]; then
   if command -v kibiina >/dev/null 2>&1; then bin="$(command -v kibiina)"
   elif [ -x "$root/target/release/kibiina" ]; then bin="$root/target/release/kibiina"
+  elif [ -x "$here/../kibiina" ]; then bin="$here/../kibiina" # unpacked from a release tarball
   else echo "lab-pair: no kibiina command found. Install it first (docs/LAB-RUN-1.md, step 2)." >&2; exit 2; fi
 fi
 k() { "$bin" "$@" --home "$lab/home"; }
@@ -112,6 +113,7 @@ savecode() {
   f="$lab/out/$slug-$2.txt"
   printf '%s\n' "$1" > "$f"
   for d in "$HOME/storage/downloads" "$HOME/Downloads"; do [ -d "$d" ] && { cp "$f" "$d/" && echo "also saved as $d/$(basename "$f")"; break; }; done
+  return 0 # a device with no downloads folder has still made its code
 }
 
 # getcode ARG WHAT: the argument, else the clipboard, else a pasted line.
@@ -136,7 +138,7 @@ case "$step" in
     while [ "$i" -lt 20 ]; do i=$((i + 1)); k add lab.note "keeper record $i" >/dev/null 2>&1 || break; done
     e="$(now_ms)"
     [ "$i" -eq 20 ] && note "write 20 records" ok "$((e - s))" "" || note "write 20 records" FAIL "$((e - s))" "stopped at $i"
-    echo "Next: on each other device run 'sh scripts/lab/lab-pair.sh request', send the code here, then 'invite'."
+    echo "Next: on each other device run 'sh $0 request' (with the path it has there), send the code here, then 'invite'."
     ;;
   request)
     s="$(now_ms)"

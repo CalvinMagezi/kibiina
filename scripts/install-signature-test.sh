@@ -56,6 +56,16 @@ if command -v curl >/dev/null 2>&1; then
   KIBIINA_BASE_URL="file://$rel" sh "$work/release-install.sh" --dir "$work/bin2" >/dev/null
   test -x "$work/bin2/kibiina"
 
+  echo "== an https download may not be redirected to anything else"
+  mkdir -p "$work/fake-curl"
+  # Records its options and then stops, so nothing leaves this machine.
+  printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\nexit 22\n' "$work/curl.log" > "$work/fake-curl/curl"
+  chmod 755 "$work/fake-curl/curl"
+  if PATH="$work/fake-curl:$PATH" KIBIINA_BASE_URL="https://example.com/r" sh "$work/release-install.sh" --dir "$work/bin6" >/dev/null 2>&1; then
+    fail "installed although every download failed"
+  fi
+  grep -q -- "--proto =https" "$work/curl.log" || fail "an https download does not insist on https after a redirect"
+
   echo "== a download whose signature is missing is refused"
   mkdir -p "$work/nosig"; cp "$rel/$name" "$rel/SHA256SUMS" "$work/nosig/"
   if KIBIINA_BASE_URL="file://$work/nosig" sh "$work/release-install.sh" --dir "$work/bin3" 2>"$work/err"; then fail "unsigned release accepted"; fi
@@ -89,6 +99,28 @@ refused "nothing to check" --file "$rel/$name" --dir "$work/r6"
 cp "$rel/SHA256SUMS" "$work/other-ns"; ssh-keygen -q -Y sign -f "$work/key" -n something-else "$work/other-ns"
 refused "not valid" --file "$rel/$name" --sums "$rel/SHA256SUMS" --sig "$work/other-ns.sig" --allowed-signers "$work/signers" --dir "$work/r7"
 for d in r1 r2 r3 r4 r5 r6 r7; do test ! -e "$work/$d/kibiina" || fail "a refused install left a file in $d"; done
+
+echo "== a published release is accepted only when signed, complete and unchanged (G-169)"
+good="$work/published"; mkdir -p "$good"
+cp "$rel/$name" "$good/"
+printf '#!/bin/sh\n' > "$good/install.sh"
+(cd "$good" && sha256sum "$name" install.sh > SHA256SUMS)
+"$root/scripts/sign-sums.sh" --sums "$good/SHA256SUMS" --key "$work/key" --allowed-signers "$work/signers" --out "$good/SHA256SUMS.sig" >/dev/null
+check_release() { sh "$root/scripts/check-release.sh" "$1" "$work/signers"; }
+check_release "$good" >/dev/null
+bad_release() { # bad_release WHY: a copy of the good one, changed by the command that follows
+  why="$1"; shift
+  rm -rf "$work/bad"; cp -r "$good" "$work/bad"
+  (cd "$work/bad" && "$@")
+  if check_release "$work/bad" >/dev/null 2>"$work/err"; then fail "published release accepted: $why"; fi
+  grep -q -- "$why" "$work/err" || { cat "$work/err" >&2; fail "refused, but the message lacks '$why'"; }
+}
+bad_release "not signed" rm SHA256SUMS.sig
+bad_release "not the release key" sh -c 'echo "0 extra" >> SHA256SUMS'
+bad_release "does not match" sh -c "printf x >> '$name'"
+bad_release "not listed" cp "$name" extra.tar.gz
+bad_release "missing: install.sh" rm install.sh
+if sh "$root/scripts/check-release.sh" "$good" "$work/other-signers" >/dev/null 2>&1; then fail "another key accepted"; fi
 
 echo "== an unchecked install needs the explicit flag"
 out="$(install_sh --file "$rel/$name" --unsigned-ok --dir "$work/bin5" 2>&1)"
