@@ -1,0 +1,33 @@
+# trouble: what goes wrong, and what the screens say then.
+# Made up values. The words and codes are throwaway examples.
+{"v":1,"event":"engine.ready","params":{"protocol":1,"engine_version":"0.0.0-fake","locked":false}}
+{"v":1,"id":1,"cmd":"engine.hello","params":{"protocol":1,"app_version":"0.0.0"}}
+{"v":1,"re":1,"ok":true,"result":{"protocol":1,"engine_version":"0.0.0-fake","locked":false,"has_circle":true,"features":["records","files","keeper","pairing","long_code"]}}
+{"v":1,"id":2,"cmd":"circle.status","params":{}}
+{"v":1,"re":2,"ok":true,"result":{"has_circle":true,"device_id":"d100000000000000000000000000000000000000000000000000000000000000","circle_name":"Example farm","device_name":"Record keeper phone","role":"admin","health":"red","safe":false,"reasons":["unsent_records","keeper_unreachable"],"unsent":4,"copies":3,"places":2,"words_checked":true,"data_today_bytes":18400,"paused":false,"last_sync_ms":1797999940000,"words_tested_ms":1797913600000,"keeper":{"linked":true,"reachable":false,"last_ok_ms":1797827200000}}}
+{"v":1,"id":3,"cmd":"sync.now","params":{}}
+{"v":1,"event":"progress","params":{"for":3,"step":"connect"}}
+{"v":1,"event":"progress","params":{"for":3,"step":"wait_network"}}
+{"v":1,"event":"attention.raised","params":{"code":"keeper_unreachable"}}
+{"v":1,"re":3,"ok":false,"error":{"code":"keeper.unreachable","params":{}}}
+{"v":1,"id":4,"cmd":"restore.start","params":{"words":["abandon","ability","able","about","above","absent","absorb","abstract"],"source":"keeper","link":"kibiina-example-link-line-not-real"}}
+{"v":1,"re":4,"ok":false,"error":{"code":"restore.turn_taken","params":{}}}
+{"v":1,"id":5,"cmd":"join.start","params":{"ticket":"kibiina-example-ticket-not-real","device_name":"New phone"}}
+{"v":1,"re":5,"ok":false,"error":{"code":"code.expired","params":{}}}
+{"v":1,"id":6,"cmd":"invite.with_code","params":{"join_code":"kib1-req-example-not-real","role":"writer","check_number":"000 000"}}
+{"v":1,"re":6,"ok":false,"error":{"code":"code.wrong_number","params":{}}}
+{"v":1,"id":7,"cmd":"files.fetch","params":{"folder":"/tmp/example/out","agreed_bytes":0}}
+{"v":1,"re":7,"ok":false,"error":{"code":"confirm.needed","params":{"bytes":12288}}}
+{"v":1,"id":8,"cmd":"files.fetch","params":{"folder":"/tmp/example/out","agreed_bytes":12288}}
+{"v":1,"re":8,"ok":false,"error":{"code":"disk.full","params":{"needed_bytes":12288}}}
+{"v":1,"id":9,"cmd":"devices.remove","params":{"device_id":"d200000000000000000000000000000000000000000000000000000000000000","confirm":true}}
+{"v":1,"re":9,"ok":false,"error":{"code":"role.not_allowed","params":{}}}
+{"v":1,"id":10,"cmd":"records.add","params":{"text":"Morning milk: 24 litres"}}
+{"v":1,"event":"attention.raised","params":{"code":"clock_wrong"}}
+{"v":1,"re":10,"ok":true,"result":{"id":"e500000000000000000000000000000000000000000000000000000000000000"}}
+{"v":1,"id":11,"cmd":"words.test","params":{"words":["abandon","ability","able","about","above","absent","absorb","abstract"]}}
+{"v":1,"re":11,"ok":false,"error":{"code":"words.unknown","params":{"position":3}}}
+{"v":1,"id":12,"cmd":"transfer.import","params":{"from":"/tmp/example/in/other.circle"}}
+{"v":1,"re":12,"ok":false,"error":{"code":"code.other_version","params":{}}}
+{"v":1,"id":13,"cmd":"link.set","params":{"link":"not a link"}}
+{"v":1,"re":13,"ok":false,"error":{"code":"code.damaged","params":{}}}

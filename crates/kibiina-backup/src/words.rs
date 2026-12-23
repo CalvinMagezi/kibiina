@@ -17,6 +17,12 @@ fn list() -> Vec<&'static str> {
     LIST.lines().collect()
 }
 
+/// Every word of the list, in order, for a screen that offers suggestions as
+/// a person types.
+pub fn all() -> Vec<&'static str> {
+    list()
+}
+
 /// Words that hold a publisher's spare key (ADR-0044): 256 bits of key and 8
 /// bits that catch a wrong word.
 pub const KEY_WORDS: usize = 24;
