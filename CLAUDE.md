@@ -40,7 +40,7 @@ site, no registry name hunts, no extra language SDKs, no brand work (ADR-0011).
 - **Disk space.** The developer's laptop fills up. Run `./scripts/disk-check.sh` before any build. Stop if free space is under 20 GB. Prefer `cargo check` and `cargo nextest run -p <crate>` over full builds. Keep any spike's build output out of the workspace and delete it when done. Do not install large toolchains (Android NDK, emulators) without asking.
 - **One branch per task, small commits.** Do not commit or push unless asked. If asked, end commit messages with the attribution lines the session supplies.
 - **Specs and code agree.** Change the spec and add an ADR in the same change when the code must differ. Never let them drift.
-- **Every surprise goes to `docs/GAPS.md` the same session, before it is fixed.**
+- **Every surprise goes to the gaps log the same session, before it is fixed:** a new file `docs/gaps/G-NNN.md` (`docs/GAPS.md` says how).
 - **Stop at each checkpoint in your brief** and summarise for the developer before going on. When you must choose and cannot ask, take the default in `docs/OPEN_QUESTIONS.md`, say so, and record it.
 
 ## Hard rules

@@ -18,7 +18,7 @@ that passes teaches little. A scenario that surprises us is the point.
 
 1. Every sim failure prints its seed. Re-running with that seed reproduces it exactly.
 2. Every scenario passes with a clean network first, then with each fault alone, then with faults combined.
-3. A surprise (anything the spec did not predict) is written to `docs/GAPS.md` in the same session, before the code is fixed. Fixing first loses the finding.
+3. A surprise (anything the spec did not predict) is written to a new file in `docs/gaps/` in the same session, before the code is fixed. Fixing first loses the finding.
 4. A scenario is never deleted. If it stops making sense, mark it `retired` in the table and say why.
 5. Do not tune a scenario until it passes. If the expected result was wrong, change the spec and say so in the log.
 

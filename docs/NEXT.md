@@ -103,4 +103,4 @@ A proposed path that uses several of these at once is in `docs/briefs/BRIEF-04-l
 
 No invented cryptography. No consensus or tokens. `kibiina-core` stays pure.
 Nothing instance-specific in the repo, and the scan stays on. Every surprise goes
-to `docs/GAPS.md` before it is fixed.
+to `docs/gaps/` before it is fixed.

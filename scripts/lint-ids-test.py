@@ -13,14 +13,24 @@ spec = importlib.util.spec_from_file_location("lint_ids", Path(__file__).resolve
 lint = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lint)
 
-GAPS = "| ID | Gap |\n|----|-----|\n| G-001 | one |\n| G-002 | two |\n"
+GAPS = "# Gaps log\n"
+
+
+def gap(ident, severity="low", status="open", text="what happened"):
+    return f"# {ident}\n\n- Severity: {severity}\n- Status: {status}\n- Where decided: reading\n\n{text}\n"
+
+
+GAP_FILES = {"G-001.md": gap("G-001"), "G-002.md": gap("G-002", "high", "fixed by ADR-0001")}
 QS = "| # | Q |\n|---|---|\n| Q1 | one |\n| Q2 | two |\n"
 INDEX = "| ADR | Title | Status |\n|-----|-------|--------|\n| 0001 | a | ok |\n| 0002 | b | ok |\n"
 
 
-def tree(root, gaps=GAPS, qs=QS, index=INDEX, adrs=None, extra=None):
+def tree(root, gaps=GAPS, qs=QS, index=INDEX, adrs=None, extra=None, gap_files=None):
     docs = Path(root, "docs")
     (docs / "adr").mkdir(parents=True)
+    (docs / "gaps").mkdir()
+    for name, text in (GAP_FILES if gap_files is None else gap_files).items():
+        (docs / "gaps" / name).write_text(text)
     (docs / "GAPS.md").write_text(gaps)
     (docs / "OPEN_QUESTIONS.md").write_text(qs)
     (docs / "adr" / "README.md").write_text(index)
@@ -39,10 +49,23 @@ class Lint(unittest.TestCase):
     def test_clean(self):
         self.assertEqual(self.run_check(), [])
 
-    def test_duplicate_gap(self):
+    def test_gap_row_left_in_the_old_table(self):
         out = self.run_check(gaps=GAPS + "| G-002 | again |\n")
         self.assertEqual(len(out), 1)
-        self.assertIn("G-002", out[0])
+        self.assertIn("docs/gaps/G-002.md", out[0])
+
+    def test_gap_file_must_be_well_formed(self):
+        for name, text, want in (
+            ("G-003.md", gap("G-004"), "first line"),
+            ("G-003.md", gap("G-003", severity="bad"), "severity"),
+            ("G-003.md", gap("G-003", status="maybe"), "status"),
+            ("G-003.md", gap("G-003", text=""), "says nothing"),
+            ("G-003.md", "# G-003\n\ntext\n", "- Status"),
+            ("notes.md", "x\n", "G-NNN.md"),
+        ):
+            with self.subTest(want=want):
+                out = self.run_check(gap_files={**GAP_FILES, name: text})
+                self.assertTrue(any(want in o for o in out), out)
 
     def test_duplicate_question(self):
         out = self.run_check(qs=QS + "| Q1 | again |\n")

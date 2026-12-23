@@ -12,6 +12,6 @@
 - [ ] `./scripts/check.sh` passes
 - [ ] Tests added or changed with the code
 - [ ] Spec and code agree (changed `spec/` and added an ADR if the code had to differ)
-- [ ] Anything surprising is in `docs/GAPS.md`
+- [ ] Anything surprising has a file in `docs/gaps/` (see `docs/GAPS.md`)
 - [ ] No personal or instance-specific detail anywhere, including this text (placeholders only)
 - [ ] If this touches the installer or the release workflow: `./scripts/packaging-test.sh` passes

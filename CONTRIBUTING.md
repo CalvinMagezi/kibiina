@@ -55,7 +55,7 @@ release workflow? Read `docs/RELEASING.md` first.
 - **No invented cryptography.** Use audited crates for standard constructions (ADR-0006).
 - **Specs and code agree.** If the code must differ from `spec/`, change the spec and add an ADR in the same pull request.
 - **Plain words.** No em dashes, no stock marketing words (`scripts/lint-docs.py` checks). Text a user may see is written for a farmer's relative on a cheap phone.
-- **Surprises go to `docs/GAPS.md`.** If you hit something the plan did not expect, write it down before you fix it.
+- **Surprises go to the gaps log** (a new file in `docs/gaps/`, see `docs/GAPS.md`). If you hit something the plan did not expect, write it down before you fix it.
 - **One concern per pull request.** Small and focused. Add tests with the change.
 
 ## Security problems
