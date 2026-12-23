@@ -62,7 +62,7 @@ wait_for "the service runs" 60 service_up
 wait_for "the engine runs" 60 engine_running
 
 if grep -qE 'restarting adbd as root|already running as root' <<<"$(adb root || true)"; then
-  adb wait-for-device
+  timeout 60 adb wait-for-device
   old="$(engine_pid)"
   say "kill the engine ($old)"
   adb shell kill -9 "$old"
@@ -79,7 +79,7 @@ adb shell input keyevent KEYCODE_WAKEUP
 
 say "restart the device"
 adb reboot
-adb wait-for-device
+timeout 600 adb wait-for-device
 wait_for "the device is up" 600 booted
 # Nobody opens the app: the boot receiver has to.
 wait_for "the service runs after the restart" 180 service_up
