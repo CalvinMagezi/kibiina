@@ -15,6 +15,10 @@ Anything that can keep named byte strings and answer three questions:
 
 One call is optional: `list_after(prefix, after)`, the names that start with the prefix and sort after `after`. A store that cannot answer it cheaply is asked to list and the caller filters, so the contract below is unchanged. A device that holds many segments uses it to ask each author's directory for names after what it holds, and lists whole directories about once a day (the whole listing is what finds a segment the store lost, or one that starts before what the device holds).
 
+Two more are optional, for a store reached over a network. `heads(prefix)` is the last name in sort order of every directory under the prefix, so one question says which authors have written something new. A device then lists only those directories. Without it a device asks each directory. A listing MAY come in pages, each a request of its own that can be tried again, so that a long listing survives a link that drops (the hub's form of it is in `docs/HUB.md`, ADR-0040). A store MAY also send a file from a given byte.
+
+A device keeps its notes (what a place already holds, when it was last listed whole, what was last sent there) for each place apart. Two places are two copies, and what is true of one says nothing about the other.
+
 That is the whole contract. It is small enough that a folder, a WebDAV share, a
 Drive folder or an object bucket can all meet it. Nothing may be edited after
 writing, and nothing in the contract needs the store to understand a circle.

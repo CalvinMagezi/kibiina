@@ -77,6 +77,8 @@ pub(crate) fn io(e: std::io::Error) -> Error {
 const DELTA_MIN_FILES: usize = 64;
 /// How often a long directory is listed whole.
 const FULL_LISTING_EVERY_MS: u64 = 86_400_000;
+/// What is noted about each place a device syncs with, as `<what>/<place>`.
+const PLACE_NOTES: [&str; 3] = ["last_full_listing", "pushed_through", "pointer_published"];
 
 static CLOCK: std::sync::OnceLock<fn() -> u64> = std::sync::OnceLock::new();
 
@@ -632,6 +634,7 @@ impl Profile {
 
     pub fn set_hub(&mut self, address: &str) -> Result<(), Error> {
         self.store.kv_set("hub", address.as_bytes())?;
+        self.forget_places("hub:")?;
         self.hub = Some(address.to_string());
         Ok(())
     }
@@ -656,11 +659,20 @@ impl Profile {
     pub fn set_folder(&mut self, folder: &Path) -> Result<(), Error> {
         self.store
             .kv_set("folder", folder.to_string_lossy().as_bytes())?;
-        // A different place holds different files: look at all of it next time.
-        self.store.kv_set("last_full_listing", &[])?;
-        self.store.kv_set("pushed_through", &[])?;
-        self.store.kv_set("pointer_published", &[])?;
+        self.forget_places("dir:")?;
         self.folder = Some(folder.to_path_buf());
+        Ok(())
+    }
+
+    /// A different place holds different files: forget what we noted about
+    /// the places of this kind (hubs or folders), and look at all of the new
+    /// one next time.
+    fn forget_places(&mut self, kind: &str) -> Result<(), Error> {
+        for what in PLACE_NOTES {
+            for (k, _) in self.store.kv_prefix(&format!("{what}/{kind}"))? {
+                self.store.kv_set(&k, &[])?;
+            }
+        }
         Ok(())
     }
 
@@ -994,7 +1006,9 @@ impl Profile {
         self.restore_turn(store)?;
         // A long directory is listed whole only now and then; in between each
         // author's directory is asked for what comes after what we hold (G-151).
-        let delta = self.use_delta_listing()?;
+        // Each place a device syncs with has its own notes (G-413).
+        let place = store.place();
+        let delta = self.use_delta_listing(&place, store.answers_heads())?;
         // Keys left for this device by an admin, used to find folders (G-250).
         let mut hints = Keys::new();
         let mut looked = false;
@@ -1047,7 +1061,11 @@ impl Profile {
         self.note_heads_seen()?;
         self.maybe_heartbeat()?;
         let keys = self.keys.clone();
-        let through = if delta { self.pushed_through()? } else { 0 };
+        let through = if delta {
+            self.pushed_through(&place)?
+        } else {
+            0
+        };
         let c = self.need_circle()?;
         // Our own log, and the recovery member's: a device restored from the
         // words writes as the recovery member once, and must carry that entry.
@@ -1101,35 +1119,38 @@ impl Profile {
             // so a new phone or a restore makes a few requests and not one per
             // sync we ever had (G-152). Each pass uploads the small ones again
             // inside a bigger one, so it is not done more often.
-            let last = self.store.kv_get("last_compaction")?;
-            let due = last
-                .and_then(|v| v.get(..8).and_then(|b| b.try_into().ok()))
-                .map(u64::from_be_bytes)
-                .is_none_or(|t| now_ms().saturating_sub(t) >= FULL_LISTING_EVERY_MS);
-            if due {
+            let note = format!("last_compaction/{place}");
+            if self.a_day_since(&note)? {
                 self.compact_store(store)?;
-                self.store
-                    .kv_set("last_compaction", &now_ms().to_be_bytes())?;
+                self.store.kv_set(&note, &now_ms().to_be_bytes())?;
             }
         }
-        self.store
-            .kv_set("pushed_through", &now_in_store.to_be_bytes())?;
+        self.store.kv_set(
+            &format!("pushed_through/{place}"),
+            &now_in_store.to_be_bytes(),
+        )?;
         if !delta {
-            self.store
-                .kv_set("last_full_listing", &now_ms().to_be_bytes())?;
+            self.store.kv_set(
+                &format!("last_full_listing/{place}"),
+                &now_ms().to_be_bytes(),
+            )?;
         }
         // The recovery pointer is a body of over a kilobyte that the store refuses
-        // when it already has it. Send it when it is new, and on the daily whole
-        // listing in case the store was changed or lost it (G-155).
+        // when it already has it. Send it when it is new, and once a day in case
+        // the store was changed or lost it (G-155). The note is the time it was
+        // sent, then what was sent.
         let want = self.pointer_state()?;
+        let note = format!("pointer_published/{place}");
         let have = self
             .store
-            .kv_get("pointer_published")?
-            .and_then(|v| String::from_utf8(v).ok());
-        if !delta || want != have {
+            .kv_get(&note)?
+            .and_then(|v| String::from_utf8(v.get(8..)?.to_vec()).ok());
+        if want != have || self.a_day_since(&note)? {
             self.publish_pointer(store)?;
             if let Some(w) = &want {
-                self.store.kv_set("pointer_published", w.as_bytes())?;
+                let mut v = now_ms().to_be_bytes().to_vec();
+                v.extend_from_slice(w.as_bytes());
+                self.store.kv_set(&note, &v)?;
             }
         }
         self.leave_keys(store, false)?;
@@ -1156,34 +1177,49 @@ impl Profile {
         .map_err(|e| Error::Storage(e.to_string()))
     }
 
-    /// Whether this sync may ask for names after what we hold, and not list
-    /// whole directories. Only when a directory is long enough for that to pay,
-    /// when we know how much of our own log the store holds, and when a whole
-    /// listing was done within the last day (it finds a segment the store lost,
-    /// and one that starts before what we hold). Anything that changes the store
-    /// clears the two notes this reads.
-    fn use_delta_listing(&self) -> Result<bool, Error> {
-        let be = |v: Vec<u8>| {
-            v.get(..8)
-                .and_then(|b| b.try_into().ok())
-                .map(u64::from_be_bytes)
-        };
-        let last_full = self.store.kv_get("last_full_listing")?.and_then(be);
-        let through = self.pushed_through()?;
-        let long = self.store.seen_all()?.len() >= DELTA_MIN_FILES;
-        Ok(long
-            && through > 0
-            && last_full.is_some_and(|t| now_ms().saturating_sub(t) < FULL_LISTING_EVERY_MS))
-    }
-
-    /// How much of our own log the store held after the last whole listing or
-    /// push. Zero when unknown.
-    fn pushed_through(&self) -> Result<u64, Error> {
+    /// The time a note starts with, if it has one.
+    fn noted_ms(&self, note: &str) -> Result<Option<u64>, Error> {
         Ok(self
             .store
-            .kv_get("pushed_through")?
+            .kv_get(note)?
             .and_then(|v| v.get(..8).and_then(|b| b.try_into().ok()))
-            .map_or(0, u64::from_be_bytes))
+            .map(u64::from_be_bytes))
+    }
+
+    /// True when `note` is missing or older than a day.
+    fn a_day_since(&self, note: &str) -> Result<bool, Error> {
+        Ok(self
+            .noted_ms(note)?
+            .is_none_or(|t| now_ms().saturating_sub(t) >= FULL_LISTING_EVERY_MS))
+    }
+
+    /// Whether this sync may ask `place` for names after what we hold, and not
+    /// list whole directories. Only when that pays (a long directory, or a place
+    /// that answers "what is newest" in one question), when we know how much of
+    /// our own log the place holds, and when a whole listing was done within the
+    /// last day (it finds a segment the store lost, and one that starts before
+    /// what we hold). Anything that changes the place clears the notes this reads.
+    fn use_delta_listing(&self, place: &str, cheap_heads: bool) -> Result<bool, Error> {
+        if self.a_day_since(&format!("last_full_listing/{place}"))? {
+            return Ok(false);
+        }
+        let me = self.device_id();
+        let nothing_of_ours = self
+            .circle
+            .as_ref()
+            .is_some_and(|c| c.log().head_seq(&me) == 0);
+        if self.pushed_through(place)? == 0 && !nothing_of_ours {
+            return Ok(false);
+        }
+        Ok(cheap_heads || self.store.seen_all()?.len() >= DELTA_MIN_FILES)
+    }
+
+    /// How much of our own log `place` held after the last whole listing or
+    /// push. Zero when unknown.
+    fn pushed_through(&self, place: &str) -> Result<u64, Error> {
+        Ok(self
+            .noted_ms(&format!("pushed_through/{place}"))?
+            .unwrap_or(0))
     }
 
     /// Write a bundle of everything this device holds, for sending by hand.

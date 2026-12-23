@@ -3,8 +3,11 @@
 // already run (ADR-0010). It keeps named byte strings in a folder and knows
 // nothing about circles. The contract is in packages/kibiina-web/src/http-store.ts:
 //
-//   GET  /?list=<prefix>[&after=<name>]   JSON array of names starting with the prefix (and sorting after the name)
-//   GET  /<name>           the bytes, or 404
+//   GET  /?list=<prefix>[&after=<name>][&limit=<n>]
+//                          JSON array of names starting with the prefix (and sorting after the name).
+//                          With limit, one page, and `x-kibiina-more: 1` when names are left.
+//                          Each answer has an ETag; If-None-Match gets 304.
+//   GET  /<name>           the bytes, or 404. `Range: bytes=<n>-` gives the rest from byte n
 //   PUT  /<name>           with If-None-Match: * writes once. 201 written, 412 taken
 //
 // Run: node tools/blind-server.mjs --dir <folder> [--port 8787] [--host 127.0.0.1]
@@ -191,7 +194,9 @@ let tmpN = 0;
 const server = createServer(async (req, res) => {
   const origin = corsOrigin(req.headers.origin, req.headers.host);
   const headers = {
-    "access-control-allow-headers": "authorization, if-none-match, content-type",
+    "access-control-allow-headers": "authorization, if-none-match, content-type, range",
+    // What a page on another origin may read from an answer.
+    "access-control-expose-headers": "etag, x-kibiina-more, content-range",
     "access-control-allow-methods": "GET, PUT, OPTIONS",
     // A page on another origin asks before every call that carries an
     // Authorization header or uses PUT. Without this the browser remembers the
@@ -202,8 +207,8 @@ const server = createServer(async (req, res) => {
     vary: "Origin",
     ...(origin ? { "access-control-allow-origin": origin } : {}),
   };
-  const send = (code, body = "", type = "text/plain") => {
-    res.writeHead(code, { ...headers, "content-type": type });
+  const send = (code, body = "", type = "text/plain", more = {}) => {
+    res.writeHead(code, { ...headers, "content-type": type, ...more });
     res.end(body);
   };
   if (!hostOk(req.headers.host)) return send(403, "unknown host");
@@ -229,10 +234,18 @@ const server = createServer(async (req, res) => {
       // `after=<name>`: only names that sort after it, so a caught-up device is
       // not sent the whole directory each time.
       const after = url.searchParams.get("after") ?? "";
-      const names = (await walk(root))
+      let names = (await walk(root))
         .filter((n) => n.startsWith(prefix) && n > after && okName(n))
         .sort();
-      return send(200, JSON.stringify(names), "application/json");
+      const limit = Number(url.searchParams.get("limit") ?? 0);
+      const more = Number.isInteger(limit) && limit > 0 && names.length > limit;
+      if (more) names = names.slice(0, limit);
+      const body = JSON.stringify(names);
+      const etag = `"${digest(more ? `${body}+` : body).toString("hex")}"`;
+      const extra = { etag, ...(more ? { "x-kibiina-more": "1" } : {}) };
+      // A poll that finds nothing new costs a few hundred bytes, not the list.
+      if (req.headers["if-none-match"] === etag) return send(304, "", "application/json", extra);
+      return send(200, body, "application/json", extra);
     }
     let name;
     try {
@@ -243,11 +256,22 @@ const server = createServer(async (req, res) => {
     if (!okName(name)) return send(400, "bad name");
     const path = join(root, ...name.split("/"));
     if (req.method === "GET") {
+      let bytes;
       try {
-        return send(200, await readFile(path), "application/octet-stream");
+        bytes = await readFile(path);
       } catch {
         return send(404, "none");
       }
+      // A device that lost the link part way asks for the rest.
+      const from = Number(/^bytes=(\d+)-$/.exec(req.headers.range ?? "")?.[1] ?? 0);
+      if (from >= bytes.length && from > 0) {
+        return send(416, "", "text/plain", { "content-range": `bytes */${bytes.length}` });
+      }
+      if (from > 0) {
+        const range = { "content-range": `bytes ${from}-${bytes.length - 1}/${bytes.length}` };
+        return send(206, bytes.subarray(from), "application/octet-stream", range);
+      }
+      return send(200, bytes, "application/octet-stream");
     }
     if (req.method === "PUT") {
       if (req.headers["if-none-match"] !== "*") return send(400, "put-if-absent only: send If-None-Match: *");

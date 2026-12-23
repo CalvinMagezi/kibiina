@@ -195,8 +195,8 @@ sending a photograph twice.
 | 3 | One request per file, and one file per sync that had news | 507 requests for 500 notes, 4.4 min on EDGE, against 9 requests and 19.5 s for one file | G-152 | fixed: joined once a day, readers skip what a wider file covers |
 | 4 | A file or a photograph piece larger than one run of the link cannot be sent or fetched | 85 KB segment and 64 KB piece never finish at a cut about every 30 KB. At 100 KB they finish with 210 KB wasted | G-153 | fixed for segments and photographs up to 2 MB. A listing and a file past 32 KB still cannot resume (G-158) |
 | 5 | Browsers ask the store for permission before every call from another site, and the reference store lets them remember it for 5 seconds | not measured here, see the gap | G-154 | reference store fixed, browser effect not measured |
-| 6 | An empty idle sync costs 6.3 KB for 0.5 KB of payload: the handshake and three sets of headers. The refused pointer added 1.1 KB | table | G-155 | pointer fixed, handshake and headers remain |
-| 8 | A listing of a long directory cannot resume or be paged | joined catch-up of 500 notes does not finish at a cut about every 30 KB | G-158 | open |
+| 6 | An empty idle sync costs 6.3 KB for 0.5 KB of payload: the handshake and three sets of headers. The refused pointer added 1.1 KB | table | G-155 | fixed for the hub: one call (below) |
+| 8 | A listing of a long directory cannot resume or be paged | joined catch-up of 500 notes does not finish at a cut about every 30 KB | G-158 | fixed: paged (below) |
 | 7 | The model is unproven against a real link | none yet | G-156 | open |
 
 ## After listing deltas (G-151)
@@ -273,6 +273,27 @@ rate (G-158). Fix: a limit on a listing, so a device asks for 200 names at a tim
 and each answer fits between cuts. And a file larger than a run of the link still
 cannot be fetched part way: HTTP `Range` on the fetch would let a retry carry on
 (G-153, hub and browser road).
+
+## After paged listings and one question for what is new (G-155, G-158, G-085)
+
+Fourth change, ADR-0040. Measured over a real hub on loopback with real
+devices (`crates/kibiina-net/tests/listing.rs`), counting bytes on the socket
+of the old road, with no TLS. The secure road differs by its hello and frame
+overhead. Nothing has run on a phone.
+
+| One `kibiina sync` with nothing new | Before | After |
+|---|---:|---:|
+| 2 records | 3 calls, 3.0 KB | 1 call, 581 B |
+| 150 records | 3 calls, 12.5 KB | 1 call, 581 B |
+
+- **A device asks for the newest name in each directory**, and lists only the
+  directories that have something after what it holds.
+- **A listing comes in pages of 200 names** (about 15 KB). A test cuts every
+  connection after 20 KB: 1,000 names (74 KB) still arrive.
+- **The browser** asks the reference store for pages too, keeps each page's
+  `ETag` while the app is open, and carries a broken download on with `Range`.
+  It does not use `after` yet, so a directory that changed is read again from
+  its first changed page (G-414).
 
 ## What was fixed in the first change
 
