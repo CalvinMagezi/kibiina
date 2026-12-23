@@ -2,7 +2,9 @@
 
 Status: accepted 2026-12-23 and built (overnight batch H). Follows ADR-0036 and
 ADR-0037. It does not answer ADR-0042: which version is the newest is still
-decided by replay order.
+decided by replay order. ADR-0042, accepted and built later the same day,
+changes that. Records now carry what they were made from, `keep.over` is read
+and no longer written, and a sweep counts along what replaced what.
 
 ## The problem
 
