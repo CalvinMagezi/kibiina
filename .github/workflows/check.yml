@@ -90,9 +90,13 @@ jobs:
 
   # The private denylist is a repository secret, which fork pull requests never
   # receive (nor does Dependabot). Everywhere else a missing secret fails the job.
+  # Once the secret lives in an environment only `main` may use, set the repository variable
+  # DENYLIST_FROM_MAIN to "true": this job then steps aside for .github/workflows/denylist.yml
+  # (docs/RELEASING.md, "Moving the denylist secret").
   personal-data-denylist:
     name: Personal-data scan (private denylist)
     if: >-
+      vars.DENYLIST_FROM_MAIN != 'true' &&
       github.actor != 'dependabot[bot]' &&
       (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -102,11 +106,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      # A pull request is judged by the base branch's scanner, so it cannot weaken its own check.
+      # The scanner that reads the secret always comes from main (or the pull request's base), so a
+      # branch cannot print the denylist by editing the scanner. It can still edit this workflow:
+      # only moving the secret closes that (G-139).
       - name: Take the scanner from the base branch
-        if: github.event_name == 'pull_request'
         env:
-          BASE: ${{ github.base_ref }}
+          BASE: ${{ github.base_ref || github.event.repository.default_branch }}
         run: |
           mkdir -p "$RUNNER_TEMP/trusted"
           git show "origin/$BASE:scripts/personal-data-scan.sh" > "$RUNNER_TEMP/trusted/scan.sh"
@@ -293,8 +298,14 @@ jobs:
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: No needed job failed or was cancelled
+      # Anything but success stops the merge. A job that no runner ever took is neither "failure"
+      # nor "cancelled" here, so naming the bad results let it through (G-366).
+      - name: Every needed job passed
         env:
-          BAD: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          if [ "$BAD" = "true" ]; then echo "a needed job did not pass"; exit 1; fi
+          echo "$NEEDS" | jq -r 'to_entries[] | "\(.value.result)  \(.key)"'
+          # Only the denylist job may be skipped: for forks, Dependabot, or once main runs it.
+          if ! echo "$NEEDS" | jq -e 'all(to_entries[]; .value.result == "success" or (.key == "personal-data-denylist" and .value.result == "skipped"))' > /dev/null; then
+            echo "a needed job did not pass"; exit 1
+          fi

@@ -132,9 +132,12 @@ if [ -n "$message" ]; then
     else
         cleaned=$(strip_benign < "$message")
     fi
+    # A file, never a pipe: grep -q stops at the first match, and under pipefail the writer's
+    # broken pipe would then be read as "no match" wherever SIGPIPE is ignored (CI runners).
+    printf '%s\n' "$cleaned" > "$work/message"
     for pair in "$base:" "$extra:-i"; do
         rc=0
-        printf '%s\n' "$cleaned" | grep -qE ${pair##*:} -f "${pair%:*}" || rc=$?
+        grep -qE ${pair##*:} -f "${pair%:*}" "$work/message" || rc=$?
         [ "$rc" -le 1 ] || die "grep failed on the message (status $rc)"
         if [ "$rc" -eq 0 ]; then echo "personal-data-scan: the message matches" >&2; exit 1; fi
     done
@@ -212,8 +215,11 @@ while IFS= read -r -d '' file; do
     cleaned=$(content "$file" | tr '\000' ' ' | strip_benign)
     # grep: 0 = matches, 1 = none, 2+ = error. An empty denylist file matches nothing.
     a=""; b=""
-    a=$(printf '%s\n' "$cleaned" | grep -nIEf "$base") || { rc=$?; [ "$rc" -eq 1 ] || die "grep failed on $file (status $rc)"; a=""; }
-    b=$(printf '%s\n' "$cleaned" | grep -nIiEf "$extra") || { rc=$?; [ "$rc" -eq 1 ] || die "grep failed on $file (status $rc)"; b=""; }
+    # A file again: grep does not read its input at all when the pattern list is empty, and a
+    # pipe would then print "Broken pipe" for every tracked file.
+    printf '%s\n' "$cleaned" > "$work/content"
+    a=$(grep -nIEf "$base" "$work/content") || { rc=$?; [ "$rc" -eq 1 ] || die "grep failed on $file (status $rc)"; a=""; }
+    b=$(grep -nIiEf "$extra" "$work/content") || { rc=$?; [ "$rc" -eq 1 ] || die "grep failed on $file (status $rc)"; b=""; }
     lines=$(printf '%s\n%s\n' "$a" "$b" | cut -d: -f1 | grep -v '^$' | sort -n | uniq | paste -sd, - || true)
     if [ -n "$lines" ]; then
         echo "personal data in $file (lines $lines)"

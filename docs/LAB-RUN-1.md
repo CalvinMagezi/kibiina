@@ -38,8 +38,8 @@ time of writing (check the Pull requests tab, it moves fast):
 | 27 (open) | trusted snapshot for fast open | `check` |
 | 29 (open) | Android guide `docs/ANDROID.md` | none |
 
-Rule: **all three devices must run the same commit or tag.** Every build says
-`0.0.0` (G-191), so the results record where the build came from. If the
+Rule: **all three devices must run the same commit or tag.** `kibiina --version`
+names the commit, and the results record it. If the
 three differ, stop and fix that first: a circle made by one build may not open on
 a build with a different format, and pull requests 19 and 21 have just changed it.
 
@@ -84,7 +84,7 @@ files you downloaded yourself.
 time (curl -fsSL https://raw.githubusercontent.com/<owner>/<repo>/main/scripts/bootstrap.sh \
   | KIBIINA_REPO=<owner>/<repo> sh -s -- --from-source --ref <commit>)
 export PATH="$HOME/.local/bin:$PATH"       # or the line it prints
-kibiina --version                          # kibiina 0.0.0
+kibiina --version                          # kibiina 0.0.0 (<commit>)
 ```
 
 It checks what is missing (a C compiler, git, Rust) and says how to get it. It asks
@@ -116,29 +116,26 @@ The files for each device (`uname -sm` says which):
 | Galaxy A32 (Termux, 64-bit) | `kibiina-0.0.0-lab.1-aarch64-unknown-linux-musl.tar.gz` | `Linux aarch64` |
 
 Carry `install.sh` and the file to the other devices (AirDrop, a USB disk, `adb push`)
-and run the same install line with their file name. Tell `lab-run.sh` the tag in
-step 4 with `--build v0.0.0-lab.1`.
+and run the same install line with their file name. `kibiina --version` names the
+commit, and it must be the same on every device.
 
 If install fails, that is the first result. Copy the error and `uname -srm`.
 
 ### 3. Get the kit (only on Road B)
 
-On Road A the kit came with the source copy. On Road B, on each device:
+On Road A the kit came with the source copy. On Road B it is inside the file you
+already carried, so there is nothing more to download:
 
 ```sh
-mkdir -p ~/kibiina-kit/scripts/lab && cd ~/kibiina-kit
-for f in lab-run.sh lab-pair.sh dogfood-smoke.sh; do
-  curl -fsSL -o scripts/lab/$f https://raw.githubusercontent.com/<owner>/<repo>/main/scripts/lab/$f
-done
+tar -xzf kibiina-0.0.0-lab.1-<target>.tar.gz
+cd kibiina-0.0.0-lab.1-<target>            # the scripts are in lab/
 ```
-
-It is a few kilobytes, no clone. On the phone, `pkg install curl` first if needed.
 
 ### 4. Run the one-device part (no typing)
 
 ```sh
-cd ~/.local/share/kibiina/src     # Road A. Road B: cd ~/kibiina-kit
-sh scripts/lab/lab-run.sh                       # Road B: add --build v0.0.0-lab.1
+cd ~/.local/share/kibiina/src     # Road A
+sh scripts/lab/lab-run.sh         # Road B, in the unpacked folder: sh lab/lab-run.sh
 ```
 
 It names the device from the hardware, runs the device check twice (200 and
@@ -153,7 +150,8 @@ One circle, carried by hand, no shared folder. A code is one very long line, abo
 2,400 characters since suite 2 (G-072): send it by any chat, or as the `.txt` file
 each step also saves in Downloads, and give that file's path in place of the code.
 Universal Clipboard also works between the two Macs. Use the
-M4 Mac as the keeper. Each line is one device. "Send" means any chat.
+M4 Mac as the keeper. Each line is one device. "Send" means any chat. In the
+unpacked release folder, say `lab/` where a line says `scripts/lab/`.
 
 ```sh
 # M4 (keeper)

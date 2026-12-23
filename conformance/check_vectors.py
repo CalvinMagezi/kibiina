@@ -357,11 +357,13 @@ def run(v):
         else:
             raise AssertionError("accepted a header that must be rejected")
     elif vid in ("V014", "V015", "V016", "V017", "V018"):
+        # Without the signature check, a forged entry goes on to the chain checks and gets some
+        # other verdict, so these vectors cannot be judged at all.
+        if x["error"] == "BadSignature" and not HAVE_ED:
+            return "skipped (no cryptography package)"
         try:
             ingest(i["context"], i["entry_hex"])
         except Reject as r:
-            if r.name == "BadSignature" and not HAVE_ED:
-                return "skipped (no cryptography package)"
             assert (r.name, r.check) == (x["error"], x["check"]), r.name
         else:
             raise AssertionError("accepted an entry that must be rejected")
@@ -451,6 +453,8 @@ def run(v):
     elif vid == "V027":
         # The draft's own vectors. Checks what the standard library and X25519 allow:
         # the SHAKE256 expansion's X25519 half, the ephemeral X25519 half of the ciphertext, sizes.
+        if not HAVE_ED:
+            return "skipped (no cryptography package)"
         from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
         pk = lambda b: X25519PrivateKey.from_private_bytes(b).public_key().public_bytes_raw()
         for inp, ex in zip(i["cases"], x["cases"]):

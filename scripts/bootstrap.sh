@@ -92,10 +92,10 @@ if [ "$dry" -eq 1 ]; then say "(dry run: nothing will be changed)"; fi
 if [ "$from_source" -eq 0 ] && [ -n "$REPO" ] && have curl; then
   step "Looking for a published release"
   rel="https://github.com/$REPO/releases/latest/download/install.sh"
-  if curl -fsIL --connect-timeout 15 "$rel" >/dev/null 2>&1; then
+  if curl --proto '=https' --tlsv1.2 -fsIL --connect-timeout 15 "$rel" >/dev/null 2>&1; then
     say "Found one. Installing it with its own installer."
     if [ "$dry" -eq 1 ]; then say "would run: curl -fsSL $rel | sh -s -- --dir $PREFIX/bin"; exit 0; fi
-    curl -fsSL "$rel" | sh -s -- --dir "$PREFIX/bin"
+    curl --proto '=https' --tlsv1.2 -fsSL "$rel" | sh -s -- --dir "$PREFIX/bin"
     release_done=1
   else
     say "None yet. Building from source instead."

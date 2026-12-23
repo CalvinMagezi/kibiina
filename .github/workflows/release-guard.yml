@@ -1,0 +1,39 @@
+name: release guard
+# A release published without a good signature goes back to being a draft (G-169). The installer
+# already refuses it; this takes it off the public page before a person meets that refusal.
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  signed:
+    name: The published release is signed
+    if: startsWith(github.event.release.tag_name, 'v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # turns the release back into a draft
+    steps:
+      # The key and the check come from main, not from the tag being judged.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Check the signature, or take the release back
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          take_back() {
+            gh release edit "$TAG" --draft=true --repo "$GITHUB_REPOSITORY"
+            echo "::error::$TAG was put back to draft: $1 (docs/RELEASING.md, 'Cutting one')"
+            exit 1
+          }
+          # Listed first, so that a failed download (a network fault) is not read as "unsigned".
+          assets="$(gh release view "$TAG" --json assets --jq '.assets[].name' --repo "$GITHUB_REPOSITORY")"
+          printf '%s\n' "$assets" | grep -qx 'SHA256SUMS.sig' || take_back "it has no SHA256SUMS.sig"
+          mkdir -p "$RUNNER_TEMP/release"
+          gh release download "$TAG" --dir "$RUNNER_TEMP/release" --repo "$GITHUB_REPOSITORY"
+          sh scripts/check-release.sh "$RUNNER_TEMP/release" || take_back "its files do not pass scripts/check-release.sh"
