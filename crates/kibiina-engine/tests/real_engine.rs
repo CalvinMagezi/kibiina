@@ -346,12 +346,13 @@ fn one_circle_from_start_to_a_second_device_and_back() {
     let bid = join(&mut a, &mut b, "writer");
     set_folder(&ha, &shared);
     set_folder(&hb, &shared);
-    let sent = a.ok("sync.now", "{}");
-    assert!(int_of(&sent, "sent") >= 2, "{sent}");
+    // A background round may have moved the records first, so these look at
+    // where they are, not at which round took them.
+    a.ok("sync.now", "{}");
     assert!(a.saw("sync.done") && a.saw("progress"));
     assert_eq!(int_of(&a.ok("circle.status", "{}"), "unsent"), 0);
-    let got = b.ok("sync.now", "{}");
-    assert!(int_of(&got, "received") >= 2, "{got}");
+    b.ok("sync.now", "{}");
+    assert!(b.saw("records.changed"));
     assert_eq!(int_of(&b.ok("records.list", "{}"), "total"), 2);
     b.ok("records.add", r#"{"text":"Bought two bags of maize bran"}"#);
     b.ok("sync.now", "{}");

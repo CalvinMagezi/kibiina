@@ -54,7 +54,17 @@ pub(crate) fn round(
             .filter_map(|d| Some((d.device, d.last_seen_ms.filter(|_| !d.me)?)))
             .collect()
     };
+    // What others wrote, as far as this device holds it.
+    let theirs = |p: &kibiina_node::Profile| -> u64 {
+        let me = p.device_id();
+        p.circle().map_or(0, |c| {
+            let log = c.log();
+            let others = log.authors().filter(|a| **a != me);
+            others.map(|a| log.head_seq(a)).sum()
+        })
+    };
     let before_seen = seen(prof);
+    let before_theirs = theirs(prof);
     let unsent_before = prof.unsent().map_err(|e| fail::of(&e))?;
     let (mut worked, mut received, mut used) = (0, 0, 0);
     let mut failed = None;
@@ -91,12 +101,15 @@ pub(crate) fn round(
             }
         }
         if stop.load(Ordering::SeqCst) {
-            return Err(Failure::new("cancelled"));
+            break;
         }
     }
-    after(prof, &home, &roads, keeper_heard);
-    let unsent_after = prof.unsent().map_err(|e| fail::of(&e))?;
-    let after_seen = seen(prof);
+    // Counted and said however the round ends: a link that broke, or a round
+    // that was stopped, may have moved bytes and let records in first (G-511).
+    if theirs(prof) > before_theirs {
+        shared.event("records.changed", nothing());
+        shared.event("files.changed", nothing());
+    }
     if used > 0 {
         shared.update_state(|s| s.add_used(used));
         let s = held(&shared.state).clone();
@@ -108,6 +121,12 @@ pub(crate) fn round(
             ]),
         );
     }
+    if stop.load(Ordering::SeqCst) {
+        return Err(Failure::new("cancelled"));
+    }
+    after(prof, &home, &roads, keeper_heard);
+    let unsent_after = prof.unsent().map_err(|e| fail::of(&e))?;
+    let after_seen = seen(prof);
     if worked == 0 {
         return Err(failed.unwrap_or_else(|| Failure::new("keeper.unreachable")));
     }
@@ -205,10 +224,6 @@ pub(crate) fn by_itself(w: &mut Worker) -> Outcome {
     let _ = status::attention(w);
     match r {
         Ok(r) if r.sent > 0 || r.received > 0 => {
-            if r.received > 0 {
-                w.shared.event("records.changed", nothing());
-                w.shared.event("files.changed", nothing());
-            }
             w.shared.event("status.changed", nothing());
             Outcome::Changed
         }
@@ -238,10 +253,6 @@ pub(crate) fn now(w: &mut Worker, cx: &Cx) -> Result<Json, Failure> {
     });
     let _ = status::attention(w);
     let r = r?;
-    if r.received > 0 {
-        w.shared.event("records.changed", nothing());
-        w.shared.event("files.changed", nothing());
-    }
     w.shared.event("status.changed", nothing());
     Ok(Json::obj([
         ("sent", uint(r.sent)),
