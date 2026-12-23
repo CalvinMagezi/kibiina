@@ -45,6 +45,38 @@ test("two devices, one circle: join by code, write, sync, both see both", async 
   await b.context.close();
 });
 
+test("G-326, G-327: letting in and joining both wait for the numbers, and a swapped invite shows another one", async () => {
+  const owner = await device("numbers-owner");
+  await startCircle(owner);
+  const other = await device("numbers-stranger");
+  await startCircle(other);
+  const b = await device("numbers-new");
+  const request = await text(b.page, "#req");
+  const invite = async (d) => {
+    await openDetails(d.page);
+    await d.page.fill("#rq", request);
+    await d.page.check("#rqok");
+    await d.page.click("#invite");
+    await d.page.waitForFunction(() => document.getElementById("invout")?.textContent.startsWith("kib1-inv-"));
+    return [await text(d.page, "#invout"), await text(d.page, "#invoutnumber")];
+  };
+
+  await openDetails(owner.page);
+  await owner.page.fill("#rq", request);
+  await owner.page.click("#invite");
+  await owner.page.waitForFunction(() => document.getElementById("notice").textContent.startsWith("First check their number"));
+  assert.equal((await owner.page.evaluate(() => window.__kibiina.members())).length, 2, "nobody was let in");
+
+  const [, ownNumber] = await invite(owner);
+  const [swapped] = await invite(other);
+  await b.page.fill("#inv", swapped);
+  assert.ok(!ownNumber.includes(await text(b.page, "#invnumber")), "another circle's invite shows another number");
+  await b.page.click("#join");
+  await b.page.waitForFunction(() => document.getElementById("notice").textContent.startsWith("First check the invite number"));
+  assert.equal(await b.page.evaluate(() => window.__kibiina.hasCircle), false, "not joined");
+  for (const d of [owner, other, b]) await d.context.close();
+});
+
 test("S43: a second window of the same device cannot write, and takes over when the first closes", async () => {
   const a = await device("lock");
   const second = await a.context.newPage();

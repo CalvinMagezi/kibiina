@@ -188,11 +188,15 @@ function paintStart(): void {
       <p>1. Give this code to the person who looks after the circle.</p>
       <div class="code" id="req">${esc(k.requestCode())}</div>
       ${codeButtons("req")}
+      <p>Your number: <b id="mynumber">${esc(k.checkNumber())}</b>. They will ask to check it.</p>
       <p>2. Paste what they send back.</p>
       <textarea id="inv" placeholder="kib1-inv-..." aria-label="The invite you were sent"></textarea>
+      <div id="invsame" hidden><p>Invite number: <b id="invnumber"></b></p>
+        <label class="check"><input type="checkbox" id="invok"> Their screen shows the same number</label></div>
       <button id="join" type="button">Join</button>
       <details><summary>I need to get it back after losing a device</summary>
         <label for="words">The eight words from the card</label><input id="words" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <label class="check"><input type="checkbox" id="takeover"> Another device started getting them back and has stopped for good</label>
         <button id="restore" type="button">Get my records back</button></details></section>`;
   $("setname").onclick = () => {
     const name = ($("devname") as HTMLInputElement).value.trim();
@@ -209,7 +213,9 @@ function paintStart(): void {
     showWords = words;
     render();
   });
+  showNumber("inv", "invsame", "invnumber", "invok", (code) => k.inviteCheckNumber(code));
   $("join").onclick = () => run(async () => {
+    if (!compared("invsame", "invok")) throw new Error("First check the invite number with the person who sent it, then tick the box.");
     await k.join(($("inv") as HTMLTextAreaElement).value);
     const getting = "Joined. Getting the records.";
     notice(getting);
@@ -219,7 +225,7 @@ function paintStart(): void {
   });
   $("restore").onclick = () => run(async () => {
     notice("Getting your records back. This can take a minute.");
-    const r = await k.restore(($("words") as HTMLInputElement).value);
+    const r = await k.restore(($("words") as HTMLInputElement).value, { takeOver: ($("takeover") as HTMLInputElement).checked });
     notice(`Got ${r.entries} entries back.`);
   });
 }
@@ -279,8 +285,10 @@ function mountLedger(): void {
       <div id="people"></div>
       <h2>Let someone in</h2>
       <label for="rq">Their code</label><textarea id="rq" placeholder="kib1-req-..."></textarea>
+      <div id="rqsame" hidden><p>Their number: <b id="rqnumber"></b></p>
+        <label class="check"><input type="checkbox" id="rqok"> Their screen shows the same number (ask them by voice or in person)</label></div>
       <label for="role">What they may do</label><select id="role"><option value="writer">Add and read records</option><option value="contributor">Add old records only</option><option value="reader">Read only</option></select>
-      <button id="invite" type="button">Make an invite</button><div class="code" id="invout" hidden></div><div id="invbtns" hidden>${codeButtons("invout")}</div>
+      <button id="invite" type="button">Make an invite</button><div class="code" id="invout" hidden></div><p id="invoutnumber" hidden></p><div id="invbtns" hidden>${codeButtons("invout")}</div>
       <h2>The recovery card was lost</h2>
       <p>If every device still works, make new words. The old card stops working and the key changes.</p>
       <label class="check"><input type="checkbox" id="newwords-ok"> I will write the new words down and destroy the old card</label>
@@ -320,13 +328,18 @@ function mountLedger(): void {
     const r = await k.sync();
     notice(`Done: ${r.stored} new, ${r.uploaded} sent.`);
   });
+  showNumber("rq", "rqsame", "rqnumber", "rqok", (code) => k.checkNumberOf(code));
   $("invite").onclick = () => run(async () => {
+    if (!compared("rqsame", "rqok")) throw new Error("First check their number with them, then tick the box.");
     const role = ($("role") as HTMLSelectElement).value;
     const code = await k.invite(($("rq") as HTMLTextAreaElement).value, role as never, role === "contributor" ? ["ledger.old_record"] : []);
     const out = $("invout");
     out.hidden = false;
     out.textContent = code;
     $("invbtns").hidden = false;
+    const number = $("invoutnumber");
+    number.hidden = false;
+    number.textContent = `Invite number: ${k.inviteCheckNumber(code)}. Their screen must show this number when they paste it.`;
     if (k["opts"].store) await k.sync();
   });
   $("savefile").onclick = () => run(async () => {
@@ -445,6 +458,26 @@ function updateLedger(): void {
     .join("");
   if (keep) gone.value = keep;
 }
+
+/** Under a box for a pasted code, show its number once the code reads right. */
+function showNumber(input: string, box: string, number: string, tick: string, of: (code: string) => string): void {
+  $(input).oninput = () => {
+    const code = ($(input) as HTMLTextAreaElement).value;
+    let n = "";
+    try {
+      if (code.trim()) n = of(code);
+    } catch {
+      // Not a whole code yet. The button says what is wrong with it.
+    }
+    // Another code is another number: what was ticked no longer counts.
+    if ($(number).textContent !== n) ($(tick) as HTMLInputElement).checked = false;
+    $(number).textContent = n;
+    $(box).hidden = n === "";
+  };
+}
+
+/** False while a number is shown and its box is not ticked. */
+const compared = (box: string, tick: string): boolean => Boolean($(box).hidden) || ($(tick) as HTMLInputElement).checked;
 
 async function run(f: () => Promise<unknown>): Promise<void> {
   try {

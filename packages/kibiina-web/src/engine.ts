@@ -15,6 +15,7 @@ export interface RawEngine {
   joinRequestCode(): string;
   joinCheckNumber(): string;
   requestCheckNumber(request: string): string;
+  inviteCheckNumber(invite: string): string;
   takeOverRestoreTurn(): void;
   restoreWaitsToSend(): boolean;
   invite(request: string, role: string, kinds: string[]): string;

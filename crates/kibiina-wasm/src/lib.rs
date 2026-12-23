@@ -210,6 +210,12 @@ impl Engine {
             .check_number)
     }
 
+    /// The number of an invite: the admin reads it out, the new device compares.
+    #[wasm_bindgen(js_name = inviteCheckNumber)]
+    pub fn invite_check_number(&self, invite: &str) -> Result<String, JsError> {
+        kibiina_node::peek::invite_check_number(invite).map_err(err)
+    }
+
     /// The person says the device holding the restore turn has stopped.
     #[wasm_bindgen(js_name = takeOverRestoreTurn)]
     pub fn take_over_restore_turn(&mut self) {

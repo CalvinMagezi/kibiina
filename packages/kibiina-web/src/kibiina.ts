@@ -306,6 +306,15 @@ export class Kibiina {
     return this.engine.requestCheckNumber(requestCode.trim());
   }
 
+  /**
+   * The number of an invite. Show it to the admin who made the invite and to
+   * the person about to join, and call `join` only once they match. An invite
+   * swapped on its way back gives another number (spec 02).
+   */
+  inviteCheckNumber(invite: string): string {
+    return this.engine.inviteCheckNumber(invite.trim());
+  }
+
   /** As an admin: let a device in. Returns the invite to send back. */
   async invite(requestCode: string, role: Role, kinds: string[] = []): Promise<string> {
     this.needWriter();

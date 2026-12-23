@@ -1,5 +1,6 @@
 // Shared by the browser scenarios: start a blind store and the app, and drive
 // the page the way a person would.
+import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -84,13 +85,20 @@ export async function syncNow(d) {
 
 export async function letIn(owner, joiner, role = "writer") {
   const request = await text(joiner.page, "#req");
+  const theirs = await text(joiner.page, "#mynumber");
   await openDetails(owner.page);
   await owner.page.fill("#rq", request);
+  // The owner compares the number with the one on the new device (spec 02).
+  assert.equal(await text(owner.page, "#rqnumber"), theirs);
+  await owner.page.check("#rqok");
   await owner.page.selectOption("#role", role);
   await owner.page.click("#invite");
   await owner.page.waitForFunction(() => document.getElementById("invout")?.textContent.startsWith("kib1-inv-"));
   const invite = await text(owner.page, "#invout");
+  const said = await text(owner.page, "#invoutnumber");
   await joiner.page.fill("#inv", invite);
+  assert.ok(said.includes(await text(joiner.page, "#invnumber")), "both screens show the same invite number");
+  await joiner.page.check("#invok");
   await joiner.page.click("#join");
   await joiner.page.waitForSelector("#add", { timeout: 20000 });
 }
