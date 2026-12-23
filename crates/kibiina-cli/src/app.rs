@@ -15,7 +15,7 @@ use kibiina_node::app::{
     show_fingerprint,
 };
 
-use super::{Args, friendly, hub};
+use super::{Args, fetch, friendly, hub};
 
 const KEY_MAGIC: &str = "kibiina-app-key/2";
 /// Key files from before spare keys (ADR-0044).
@@ -624,7 +624,14 @@ pub fn run_circle(p: &mut Profile, home: &Path, a: &Args) -> Result<(), String> 
             let mut roads = roads.iter().peekable();
             let r = loop {
                 let road = roads.next();
-                let result = p.app_update(&inst, road.map(|r| r.store.as_ref()), pin);
+                // Only a road that costs data is worth a word about size.
+                let paid = road.is_some_and(|r| r.stats.is_some());
+                let result = p.app_update_asking(
+                    &inst,
+                    road.map(|r| r.store.as_ref()),
+                    pin,
+                    &mut |needed| !paid || fetch::agree(needed, a.yes),
+                );
                 let more = roads.peek().is_some()
                     && matches!(
                         result,
@@ -646,6 +653,10 @@ pub fn run_circle(p: &mut Profile, home: &Path, a: &Args) -> Result<(), String> 
                     from.map_or(String::new(), |f| format!(" (was {f})")),
                     r.fetched_bytes,
                     r.reused_bytes
+                ),
+                Outcome::Declined { version } => println!(
+                    "Version {version} is there. Nothing was fetched. When you are ready: kibiina app update --app {} --yes",
+                    inst.app()
                 ),
                 Outcome::Waiting { version, files } => println!(
                     "Version {version} is known but {files} file(s) have not arrived. Run `kibiina sync` and try again. Nothing was changed."

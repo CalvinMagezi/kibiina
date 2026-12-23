@@ -506,6 +506,18 @@ fn a_release_reaches_a_second_device_and_only_the_changed_file_travels_next_time
     let v2 = release(&k, 2, 1, Some(id_of(&v1)));
     a.app_put(&v2).unwrap();
     deliver(&mut a, &mut b, &folder);
+    // The size is said before a piece is read, and no leaves things as they were.
+    let mut said = Vec::new();
+    let r = b
+        .app_update_asking(&inst, Some(&store), None, &mut |n| {
+            said.push((n.files, n.bytes));
+            false
+        })
+        .unwrap();
+    assert_eq!(r.outcome, Outcome::Declined { version: 2 });
+    assert_eq!(said, vec![(1, 180_000)], "only the changed script");
+    assert_eq!(inst.current().unwrap().unwrap().opened.manifest.version, 1);
+
     let r = b.app_update(&inst, Some(&store), None).unwrap();
     assert_eq!(
         r.outcome,

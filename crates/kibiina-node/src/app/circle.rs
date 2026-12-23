@@ -28,7 +28,7 @@ use super::install::{Checked, Installer, Refusal};
 use super::keys::{KeyChange, MAX_CHANGES, follow};
 use super::release::{Carried, Manifest, SignedRelease};
 use crate::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, chunk_size};
-use crate::keep::{SentPieces, write_atomic};
+use crate::keep::{Needed, SentPieces, write_atomic};
 use crate::profile::{Profile, io};
 
 pub const KIND_RELEASE: &str = "app.release";
@@ -123,6 +123,8 @@ pub enum Outcome {
     Updated { from: Option<u64>, to: u64 },
     /// A newer version is known, but some files have not reached this device.
     Waiting { version: u64, files: usize },
+    /// The person said no to the size. Nothing was fetched or changed.
+    Declined { version: u64 },
 }
 
 /// A report a person can read.
@@ -299,6 +301,19 @@ impl Profile {
         store: Option<&dyn BlindStore>,
         pin: Option<[u8; 32]>,
     ) -> Result<UpdateReport, Refusal> {
+        self.app_update_asking(inst, store, pin, &mut |_| true)
+    }
+
+    /// [`Profile::app_update`], saying first how much is to be read from
+    /// `store` (G-386). `ask` is called once, before the first piece, with the
+    /// files that are not all here and about how many bytes they still need.
+    pub fn app_update_asking(
+        &self,
+        inst: &Installer,
+        store: Option<&dyn BlindStore>,
+        pin: Option<[u8; 32]>,
+        ask: &mut dyn FnMut(&Needed) -> bool,
+    ) -> Result<UpdateReport, Refusal> {
         // A key change comes first: it decides which releases count.
         let changes = self
             .app_changes()
@@ -392,7 +407,7 @@ impl Profile {
         // different devices. One with wrong references must not block another.
         let mut last = None;
         for (checked, blobs) in candidates {
-            match self.app_fetch(inst, store, &checked, &blobs, &mut report) {
+            match self.app_fetch(inst, store, &checked, &blobs, &mut report, ask) {
                 Ok(()) => {
                     report.passed_over = tally(&reasons);
                     return Ok(report);
@@ -410,6 +425,29 @@ impl Profile {
         Err(last.unwrap_or(Refusal::MissingFiles(0)))
     }
 
+    /// About how much of `need` is not on this device yet, so would be read
+    /// from a store. A file with some pieces here counts for the rest.
+    fn app_needs(&self, m: &Manifest, blobs: &[BlobRef], need: &BTreeSet<[u8; 32]>) -> Needed {
+        let mut size = Needed { files: 0, bytes: 0 };
+        for (file, blob) in m.files.iter().zip(blobs) {
+            if !need.contains(&file.hash) || blob.chunks.is_empty() {
+                continue;
+            }
+            let stash = self.stash_dir(blob.epoch);
+            let gone = blob
+                .chunks
+                .iter()
+                .filter(|h| !stash.join(kibiina_core::hex::encode(*h)).exists())
+                .count() as u64;
+            if gone > 0 {
+                let of = blob.chunks.len() as u64;
+                size.files += 1;
+                size.bytes += file.size.saturating_mul(gone).div_ceil(of);
+            }
+        }
+        size
+    }
+
     /// Fetch what is missing for one candidate and switch to it if all is here.
     fn app_fetch(
         &self,
@@ -418,6 +456,7 @@ impl Profile {
         checked: &Checked,
         blobs: &[BlobRef],
         report: &mut UpdateReport,
+        ask: &mut dyn FnMut(&Needed) -> bool,
     ) -> Result<(), Refusal> {
         let version = checked.opened.manifest.version;
         let manifest = &checked.opened.manifest;
@@ -429,6 +468,13 @@ impl Profile {
         report.fetched_bytes = 0;
         report.reused_bytes = 0;
         let need: BTreeSet<[u8; 32]> = inst.missing(checked).into_iter().map(|f| f.hash).collect();
+        if store.is_some() {
+            let size = self.app_needs(manifest, blobs, &need);
+            if size.bytes > 0 && !ask(&size) {
+                report.outcome = Outcome::Declined { version };
+                return Ok(());
+            }
+        }
         let mut waiting = 0;
         for (file, blob) in manifest.files.iter().zip(blobs) {
             if !need.contains(&file.hash) {
