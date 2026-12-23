@@ -211,9 +211,11 @@ function paintStart(): void {
   });
   $("join").onclick = () => run(async () => {
     await k.join(($("inv") as HTMLTextAreaElement).value);
-    notice("Joined. Getting the records.");
+    const getting = "Joined. Getting the records.";
+    notice(getting);
     await k.sync();
-    notice("");
+    // Take back only our own words: "Sync now" may have finished and said so meanwhile.
+    if ($("notice").textContent === getting) notice("");
   });
   $("restore").onclick = () => run(async () => {
     notice("Getting your records back. This can take a minute.");
