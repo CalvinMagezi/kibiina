@@ -201,6 +201,7 @@ impl Fixture {
             label: "device".into(),
             allowed_kinds: kinds.iter().map(|k| k.to_string()).collect(),
             sealed_keys: vec![(Epoch(0), seal_to(who, 0, &self.owner.entropy))],
+            checks: Vec::new(),
         };
         let e = self.owner.control(self.circle, &c, 0, Some(self.head));
         self.head = e.id;

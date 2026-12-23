@@ -698,6 +698,7 @@ pub fn ingest(data: &[u8]) {
                         label: "device".into(),
                         allowed_kinds: vec!["farm.note".into()],
                         sealed_keys: vec![(Epoch(0), vec![1; 80])],
+                        checks: Vec::new(),
                     },
                     1 => Control::Remove {
                         device: target,
@@ -718,10 +719,12 @@ pub fn ingest(data: &[u8]) {
                     4 => Control::Rotate {
                         new_epoch: Epoch(u32::from(b) % 4),
                         sealed_keys: vec![(target, vec![2; 80])],
+                        check: None,
                     },
                     5 => Control::Carry {
                         device: target,
                         sealed_keys: vec![(Epoch(u32::from(b) % 4), vec![3; 80])],
+                        checks: Vec::new(),
                     },
                     _ => Control::RecoveryReplace {
                         device: target,

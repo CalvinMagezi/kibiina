@@ -31,7 +31,7 @@ pub fn read_folder(root: &std::path::Path) -> Result<FolderFiles, kibiina_core::
     for (path, full) in files {
         let bytes = std::fs::read(&full).map_err(crate::profile::io)?;
         if bytes.len() > crate::blob::MAX_BLOB_BYTES {
-            return Err(kibiina_core::error::Error::BadEncoding(
+            return Err(kibiina_core::error::Error::Refused(
                 "a file is bigger than 32 MiB",
             ));
         }

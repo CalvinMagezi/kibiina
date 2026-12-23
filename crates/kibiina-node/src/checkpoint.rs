@@ -288,9 +288,7 @@ impl Profile {
                 "checkpoint/{}",
                 kibiina_core::hex::encode(&cp.root)
             ))?
-            .ok_or(Error::BadEncoding(
-                "this device did not make that checkpoint",
-            ))?;
+            .ok_or(Error::Refused("this device did not make that checkpoint"))?;
         let heads = get_heads(&mut Dec::new(&stored))?;
         let c = self.need_circle()?;
         let mut e = Enc::new();
@@ -348,7 +346,7 @@ pub fn verify_pinned(
             Durable::No => None,
         };
         if seen != Some(pin) {
-            return Err(Error::BadEncoding(
+            return Err(Error::Refused(
                 "this checkpoint is not signed by the long-term key you pinned",
             ));
         }

@@ -35,8 +35,9 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
-import { link, mkdir, open, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rm, stat } from "node:fs/promises";
 import { dirname, extname, join, normalize, resolve, sep } from "node:path";
+import { placeNew } from "./place.mjs";
 
 // Flags may repeat (--origin), so collect every value per name.
 const flags = new Map();
@@ -265,24 +266,24 @@ const server = createServer(async (req, res) => {
         chunks.push(c);
       }
       await mkdir(dirname(path), { recursive: true });
-      // Write beside it, then hard-link into place: the name appears whole or not at all,
-      // and an existing name is never replaced.
+      // Write beside it, then give it the name: the name appears whole or not
+      // at all, and an existing name is never replaced (place.mjs).
       const tmp = join(dirname(path), `.tmp-${process.pid}-${tmpN++}`);
-      const f = await open(tmp, "w");
-      await f.writeFile(Buffer.concat(chunks));
-      await f.sync();
-      await f.close();
       try {
-        await link(tmp, path);
-        reserved = 0; // kept: the bytes now count for good
-        return send(201, "written");
-      } catch (e) {
-        if (e.code === "EEXIST") {
-          // Give the bytes back before answering: the next request may arrive at once.
-          used -= reserved;
-          reserved = 0;
-          return send(412, "taken");
+        const f = await open(tmp, "w");
+        await f.writeFile(Buffer.concat(chunks));
+        await f.sync();
+        await f.close();
+        if (await placeNew(tmp, path)) {
+          reserved = 0; // kept: the bytes now count for good
+          return send(201, "written");
         }
+        // Give the bytes back before answering: the next request may arrive at once.
+        used -= reserved;
+        reserved = 0;
+        return send(412, "taken");
+      } catch (e) {
+        if (e.code === "EBUSY") return send(503, "busy, send it again");
         throw e;
       } finally {
         await rm(tmp, { force: true });

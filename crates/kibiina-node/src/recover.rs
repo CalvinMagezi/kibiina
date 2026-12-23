@@ -26,6 +26,10 @@ use crate::profile::{Created, Device, Profile, now_ms, random32, seal_to};
 /// How many times a restore asks for its turn before giving up.
 const CLAIM_TRIES: usize = 120;
 
+/// A key found in a box: its epoch, the key, the check the entry named for it,
+/// and the rotation it came from, if it came from one.
+type Found = (Epoch, [u8; 32], Option<[u8; 32]>, Option<EntryId>);
+
 /// How old a turn must be before a person may take it over (ADR-0041).
 const TAKE_OVER_MS: u64 = 2 * 60 * 1000;
 
@@ -48,8 +52,6 @@ pub(crate) enum Turn {
     /// Waiting, and this store is not that one.
     Elsewhere,
 }
-
-const OLD_WORDS: &str = "these are old recovery words: they were replaced. Use the newest card";
 
 /// What a restore found, in numbers a person can check.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,7 +96,7 @@ impl Profile {
     /// phrase is made here, returned once, and never stored.
     pub fn init(&mut self, tag: &str) -> Result<Created, Error> {
         if self.circle.is_some() {
-            return Err(Error::BadEncoding("this device is already in a circle"));
+            return Err(Error::AlreadyInCircle);
         }
         let suite = Suite::default();
         let epoch_key = random32();
@@ -166,7 +168,7 @@ impl Profile {
     pub(crate) fn refresh_keys(&mut self) -> Result<bool, Error> {
         let suite = Suite::default();
         let me = self.device_id();
-        let mut found: Vec<(Epoch, [u8; 32], Option<EntryId>)> = Vec::new();
+        let mut found: Vec<Found> = Vec::new();
         let mut opened: Vec<EntryId> = Vec::new();
         {
             let c = self.need_circle()?;
@@ -191,34 +193,32 @@ impl Profile {
                     Ok(Control::Rotate {
                         new_epoch,
                         sealed_keys,
+                        check,
                     }) => {
                         opened.push(e.id);
                         if let Some((_, b)) = sealed_keys.iter().find(|(d, _)| *d == me) {
                             if let Some(k) = open(b) {
-                                found.push((new_epoch, k, Some(e.id)));
+                                found.push((new_epoch, k, check, Some(e.id)));
                             }
                         }
                     }
-                    Ok(Control::Add {
-                        device,
-                        sealed_keys,
-                        ..
-                    }) if device == me => {
-                        opened.push(e.id);
-                        for (epoch, b) in sealed_keys {
-                            if let Some(k) = open(&b) {
-                                found.push((epoch, k, None));
-                            }
+                    Ok(
+                        Control::Add {
+                            device,
+                            sealed_keys,
+                            checks,
+                            ..
                         }
-                    }
-                    Ok(Control::Carry {
-                        device,
-                        sealed_keys,
-                    }) if device == me => {
+                        | Control::Carry {
+                            device,
+                            sealed_keys,
+                            checks,
+                        },
+                    ) if device == me => {
                         opened.push(e.id);
-                        for (epoch, b) in sealed_keys {
-                            if let Some(k) = open(&b) {
-                                found.push((epoch, k, None));
+                        for (i, (epoch, b)) in sealed_keys.iter().enumerate() {
+                            if let Some(k) = open(b) {
+                                found.push((*epoch, k, checks.get(i).copied(), None));
                             }
                         }
                     }
@@ -228,7 +228,14 @@ impl Profile {
         }
         self.opened_boxes.extend(opened);
         let mut learned = false;
-        for (e, k, rotation) in found {
+        for (e, k, check, rotation) in found {
+            // A box that holds another key than the entry said is not kept: a
+            // device would seal under it and nobody could read it (G-252).
+            if let Some(want) = check {
+                if self.check_of(e, &k)? != want {
+                    continue;
+                }
+            }
             if let Some(id) = rotation {
                 self.rotation_keys.insert(id, k);
             }
@@ -258,36 +265,27 @@ impl Profile {
                 let Some(member) = st.members.get(&device) else {
                     continue;
                 };
-                // The member can only take an entry in after every entry before it
-                // from the same author, and finds those by the keys it holds. A
-                // chain with an entry under a key the member lacks cannot reach
-                // it: the carry would sit behind an entry it cannot fetch. Such an
-                // admin leaves the carry to one whose chain the member can read
-                // (the one that admitted it, usually).
-                let reachable = c.log().chain(&me).iter().all(|e| {
-                    st.holders
-                        .get(&e.header.epoch)
-                        .is_some_and(|h| h.contains(&device))
-                });
-                if !reachable {
-                    continue;
+                // The keys of each missing epoch this member has not had, newest
+                // first. Where an epoch has two, only the one it lacks.
+                let mut keys: Vec<(Epoch, [u8; 32])> = Vec::new();
+                for e in missing.iter().rev() {
+                    for k in self.keys.all(e) {
+                        if st.wants_key(&device, *e, &self.check_of(*e, k)?) {
+                            keys.push((*e, *k));
+                        }
+                    }
                 }
-                // Every key of each missing epoch this device holds, newest first.
-                let mut keys: Vec<(Epoch, [u8; 32])> = missing
-                    .iter()
-                    .rev()
-                    .flat_map(|e| self.keys.all(e).iter().map(move |k| (*e, *k)))
-                    .collect();
                 keys.truncate(kibiina_core::membership::MAX_CARRY_KEYS);
                 if keys.is_empty() {
                     continue; // another admin holds what this one lacks
                 }
                 // The entry must be one that member can open: the newest epoch
-                // whose key it was given and this device holds.
-                let Some(at) = (0..=st.epoch.0).rev().map(Epoch).find(|e| {
-                    st.holders.get(e).is_some_and(|h| h.contains(&device))
-                        && self.key_at(*e).is_ok()
-                }) else {
+                // whose keys it has all been given and this device holds.
+                let Some(at) = (0..=st.epoch.0)
+                    .rev()
+                    .map(Epoch)
+                    .find(|e| !st.lacks(&device, *e) && self.key_at(*e).is_ok())
+                else {
                     continue;
                 };
                 work.push(CarryJob {
@@ -308,13 +306,7 @@ impl Profile {
             sealed_at: at,
         } in work
         {
-            let carry = Control::Carry {
-                device,
-                sealed_keys: keys
-                    .iter()
-                    .map(|(e, k)| Ok((*e, seal_to(&agreement, k)?)))
-                    .collect::<Result<_, Error>>()?,
-            };
+            let carry = self.carry_for(device, &agreement, &keys)?;
             let e = self.write_entry_at(
                 &signer,
                 EntryClass::Control,
@@ -323,7 +315,7 @@ impl Profile {
                 Some(at),
             )?;
             if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
-                return Err(Error::BadEncoding(why));
+                return Err(Error::Refused(why));
             }
             self.opened_boxes.insert(e.id);
             wrote += 1;
@@ -362,10 +354,7 @@ impl Profile {
                 .rev()
                 .map(Epoch)
                 .find(|e| {
-                    st.holders
-                        .get(e)
-                        .is_some_and(|h| remaining.iter().all(|(d, _)| h.contains(d)))
-                        && self.key_at(*e).is_ok()
+                    remaining.iter().all(|(d, _)| !st.lacks(d, *e)) && self.key_at(*e).is_ok()
                 })
                 .unwrap_or(st.epoch);
             (Epoch(st.epoch.0 + 1), remaining, sealed_at)
@@ -373,6 +362,7 @@ impl Profile {
         let new_key = random32();
         let rot = Control::Rotate {
             new_epoch,
+            check: Some(self.check_of(new_epoch, &new_key)?),
             sealed_keys: remaining
                 .iter()
                 .map(|(d, agreement)| Ok((*d, seal_to(agreement, &new_key)?)))
@@ -387,7 +377,7 @@ impl Profile {
             Some(sealed_at),
         )?;
         if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
-            return Err(Error::BadEncoding(why));
+            return Err(Error::Refused(why));
         }
         self.rotation_keys.insert(e.id, new_key);
         self.opened_boxes.insert(e.id);
@@ -403,7 +393,7 @@ impl Profile {
             .values()
             .find(|m| m.recovery && !m.is_removed())
             .map(|m| m.agreement.clone())
-            .ok_or(Error::BadEncoding("the circle has no recovery member yet"))
+            .ok_or(Error::Refused("the circle has no recovery member yet"))
     }
 
     /// The words were lost while devices survive (G-034): make new ones. The old
@@ -418,7 +408,7 @@ impl Profile {
             .members
             .iter()
             .find(|(_, m)| m.recovery && !m.is_removed())
-            .ok_or(Error::BadEncoding("the circle has no recovery member"))?;
+            .ok_or(Error::Refused("the circle has no recovery member"))?;
         let pin = c.log().head_seq(old);
         let mut entropy = [0u8; words::PHRASE_BYTES];
         kibiina_core::crypto::Entropy::fill(&OsEntropy, &mut entropy);
@@ -435,10 +425,10 @@ impl Profile {
         };
         let e = self.write_entry(EntryClass::Control, replace.kind(), &replace.encode())?;
         if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
-            return Err(Error::BadEncoding(why));
+            return Err(Error::Refused(why));
         }
         if self.need_circle()?.status(&e.id) != Some(Status::Valid) {
-            return Err(Error::BadEncoding(
+            return Err(Error::Refused(
                 "this device may not replace the recovery words",
             ));
         }
@@ -456,10 +446,11 @@ impl Profile {
         let rot = Control::Rotate {
             new_epoch,
             sealed_keys,
+            check: Some(self.check_of(new_epoch, &key)?),
         };
         let e = self.write_entry(EntryClass::Control, rot.kind(), &rot.encode())?;
         if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
-            return Err(Error::BadEncoding(why));
+            return Err(Error::Refused(why));
         }
         self.rotation_keys.insert(e.id, key);
         self.opened_boxes.insert(e.id);
@@ -483,6 +474,14 @@ impl Profile {
                 kibiina_sync::recovery_tag(&suite.hasher, &self.recovery_public()?)
             ));
         }
+        let held = self
+            .store
+            .kv_get("held")?
+            .and_then(|v| v.get(..4).and_then(|b| b.try_into().ok()))
+            .map_or(0, u32::from_be_bytes);
+        if self.wants_drop(held) {
+            out.push(format!("{}/", self.my_drop_tag()?));
+        }
         Ok(out)
     }
 
@@ -490,9 +489,13 @@ impl Profile {
     /// dealt with yet.
     pub fn sync_wanted(&self, names: &[String]) -> Result<Vec<String>, Error> {
         let seen: std::collections::BTreeSet<String> = self.store.seen_all()?.into_iter().collect();
+        let drops = format!("{}/", self.my_drop_tag()?);
         Ok(names
             .iter()
-            .filter(|n| !seen.contains(*n) && kibiina_sync::SegmentName::parse(n).is_ok())
+            .filter(|n| {
+                (!seen.contains(*n) && kibiina_sync::SegmentName::parse(n).is_ok())
+                    || (n.starts_with(&drops) && n.ends_with(".ptr"))
+            })
             .cloned()
             .collect())
     }
@@ -517,7 +520,7 @@ impl Profile {
     ) -> Result<Vec<u8>, Error> {
         let suite = Suite::default();
         // An epoch can have more than one key (ADR-0030): try each.
-        let mut last = Error::BadEncoding("this device does not hold the key for that picture");
+        let mut last = Error::MissingKey("this device does not hold the key for that picture");
         for key in self.keys.all(&blob.epoch) {
             match crate::blob::open_blob(&suite.hasher, &suite.aead, key, blob, sealed) {
                 Ok(bytes) => return Ok(bytes),
@@ -537,7 +540,7 @@ impl Profile {
             *self
                 .keys
                 .get(&epoch)
-                .ok_or(Error::BadEncoding("this device does not hold that key"))?
+                .ok_or(Error::MissingKey("this device does not hold that key"))?
         };
         Ok(crate::blob::blob_dir(&suite.hasher, &key, &c.id()))
     }
@@ -625,7 +628,7 @@ impl Profile {
             .copied()
             .collect();
         let [target] = hits[..] else {
-            return Err(Error::BadEncoding(if hits.is_empty() {
+            return Err(Error::Refused(if hits.is_empty() {
                 "no member starts with that"
             } else {
                 "more than one member starts with that: type more of it"
@@ -648,10 +651,11 @@ impl Profile {
         };
         let e = self.write_entry(EntryClass::Control, rm.kind(), &rm.encode())?;
         if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
-            return Err(Error::BadEncoding(why));
+            return Err(Error::Refused(why));
         }
         let rot = Control::Rotate {
             new_epoch,
+            check: Some(self.check_of(new_epoch, &new_key)?),
             sealed_keys: remaining
                 .iter()
                 .map(|(d, agreement)| Ok((*d, seal_to(agreement, &new_key)?)))
@@ -659,7 +663,7 @@ impl Profile {
         };
         let e = self.write_entry(EntryClass::Control, rot.kind(), &rot.encode())?;
         if let Some(Status::Invalid(why)) = self.need_circle()?.status(&e.id) {
-            return Err(Error::BadEncoding(why));
+            return Err(Error::Refused(why));
         }
         self.rotation_keys.insert(e.id, new_key);
         self.opened_boxes.insert(e.id);
@@ -673,11 +677,11 @@ impl Profile {
     pub fn restore_plan(&self, phrase: &str) -> Result<RestorePlan, Error> {
         let note = self.restore_note()?;
         if note == LOST {
-            return Err(Error::BadEncoding(TURN_LOST));
+            return Err(Error::Refused(TURN_LOST));
         }
         // A restore that broke part way may be run again (G-323).
         if self.circle.is_some() && note.is_empty() {
-            return Err(Error::BadEncoding(
+            return Err(Error::Refused(
                 "this device already has a circle: restore on a blank one",
             ));
         }
@@ -712,16 +716,16 @@ impl Profile {
         // reveal nothing about which it is (S25).
         let (circle, keys) = match found {
             Some(kibiina_sync::Pointer::Circle(circle, keys)) => (circle, keys),
-            Some(kibiina_sync::Pointer::Replaced) => return Err(Error::BadEncoding(OLD_WORDS)),
+            Some(kibiina_sync::Pointer::Replaced) => return Err(Error::OldWords),
             None => {
-                return Err(Error::BadEncoding(
+                return Err(Error::Refused(
                     "these words open nothing in that folder: check each word and its order, and that it is the right folder",
                 ));
             }
         };
         match &self.circle {
             Some(c) if c.id() != circle => {
-                return Err(Error::BadEncoding(
+                return Err(Error::Refused(
                     "these words open another circle than the one this restore began with",
                 ));
             }
@@ -804,7 +808,7 @@ impl Profile {
         if current {
             Ok(())
         } else {
-            Err(Error::BadEncoding(OLD_WORDS))
+            Err(Error::OldWords)
         }
     }
 
@@ -898,7 +902,7 @@ impl Profile {
     pub(crate) fn restore_turn(&mut self, store: &dyn BlindStore) -> Result<Turn, Error> {
         let note = self.restore_note()?;
         if note == LOST {
-            return Err(Error::BadEncoding(TURN_LOST));
+            return Err(Error::Refused(TURN_LOST));
         }
         let parsed = note
             .strip_suffix(".claim")
@@ -918,7 +922,7 @@ impl Profile {
         });
         if overtaken {
             self.store.kv_set(RESTORE_NOTE, LOST.as_bytes())?;
-            return Err(Error::BadEncoding(TURN_LOST));
+            return Err(Error::Refused(TURN_LOST));
         }
         Ok(if claims.contains(&note) {
             Turn::Mine
@@ -1008,7 +1012,7 @@ impl Profile {
                 }
             }
         }
-        Err(Error::BadEncoding(TURN_BUSY))
+        Err(Error::Refused(TURN_BUSY))
     }
 
     /// The last step of a restore, once the log has been read: the recovery
@@ -1024,7 +1028,7 @@ impl Profile {
             .get(&rec_id)
             .is_some_and(|m| m.recovery && !m.is_removed());
         if !is_recovery {
-            return Err(Error::BadEncoding(OLD_WORDS));
+            return Err(Error::OldWords);
         }
         if self.is_member() {
             return Ok(report);
@@ -1035,11 +1039,8 @@ impl Profile {
             self.store.kv_set(RESTORE_NOTE, claim.as_bytes())?;
         }
         for role in [Role::Admin, Role::Writer] {
-            let sealed = self
-                .keys
-                .iter()
-                .map(|(e, k)| Ok((*e, seal_to(&self.device.agreement, k)?)))
-                .collect::<Result<_, Error>>()?;
+            let held: Vec<(Epoch, [u8; 32])> = self.keys.iter().map(|(e, k)| (*e, *k)).collect();
+            let (sealed, checks) = self.seal_keys(&self.device.agreement, &held)?;
             let add = Control::Add {
                 device: self.device_id(),
                 agreement: self.device.agreement.clone(),
@@ -1047,6 +1048,7 @@ impl Profile {
                 label: self.label.clone(),
                 allowed_kinds: Vec::new(),
                 sealed_keys: sealed,
+                checks,
             };
             let e =
                 self.write_entry_as(&plan.signer, EntryClass::Control, add.kind(), &add.encode())?;

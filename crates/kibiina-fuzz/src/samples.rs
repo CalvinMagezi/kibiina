@@ -70,6 +70,7 @@ fn controls() -> Vec<(&'static str, Vec<u8>)> {
                 label: "phone".into(),
                 allowed_kinds: vec!["farm.old".into()],
                 sealed_keys: vec![(Epoch(0), vec![7; 8])],
+                checks: Vec::new(),
             },
         ),
         (
@@ -102,6 +103,7 @@ fn controls() -> Vec<(&'static str, Vec<u8>)> {
             Control::Rotate {
                 new_epoch: Epoch(1),
                 sealed_keys: vec![(did(4), vec![1; 8])],
+                check: None,
             },
         ),
         (
@@ -123,6 +125,7 @@ fn controls() -> Vec<(&'static str, Vec<u8>)> {
             Control::Carry {
                 device: did(5),
                 sealed_keys: vec![(Epoch(1), vec![2; 8]), (Epoch(2), vec![3; 8])],
+                checks: Vec::new(),
             },
         ),
     ];

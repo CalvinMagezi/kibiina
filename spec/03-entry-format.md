@@ -1,6 +1,6 @@
 # 03. Entry format
 
-Status: proposed. Conformance vectors (V001 to V009, V011 to V028) are
+Status: proposed. Conformance vectors (V001 to V009, V011 to V029) are
 committed in `conformance/vectors/`, so the layout below is now pinned for
 format version 1. A change is a new vector set and an ADR. Format version 0 had
 no suite ids (ADR-0019). It was retired before any data that matters existed
@@ -59,7 +59,7 @@ the vectors.
 
 ## Ingest checks, in order
 
-A replica MUST run all of these. Checks 1 to 5 and 7 stop the entry being stored. Check 6 only decides whether it counts.
+A replica MUST run all of these. Checks 1 to 5 stop the entry being stored. Check 6 only decides whether it counts, and check 7 only whether it can be read.
 
 1. Decode strictly. Reject unknown versions, oversize fields, non-canonical encodings. Decoding also derives the `id`.
 2. `circle` matches the circle being synced.
@@ -67,7 +67,7 @@ A replica MUST run all of these. Checks 1 to 5 and 7 stop the entry being stored
 4. Verify the signature against `author`.
 5. Check the chain: `seq` is next, `prev` equals the id of the stored entry at `seq - 1`. An entry at a known seq with a different id is a **fork**: keep the evidence, quarantine the author, tell the user (S27).
 6. Judge membership and role (02): a verdict of valid, pending or invalid by author and seq, including the pin. This check never stops an entry being stored (ADR-0012). It decides whether the entry counts.
-7. Open the payload under a key held for the entry's epoch. If no key is held, hold as pending (S14). An epoch above 0 can have more than one key, because admins who each removed someone at the same time each wrote one (02, ADR-0030): the payload is tried under each. If it opens under none, an entry of epoch 0 is refused with `OpenFailed` (the genesis made the one key, so this is a bad entry), and an entry of a later epoch is held as pending, since the key it needs may not have reached this device yet. Vectors V019 and V020 pin the epoch 0 case.
+7. Open the payload under a key held for the entry's epoch. An epoch above 0 can have more than one key, because admins who each removed someone at the same time each wrote one (02, ADR-0030): the payload is tried under each. If no key is held, or it opens under none, the entry is stored and held as **pending** (S14). This check never refuses (ADR-0039): the signature says who wrote these bytes, and refusing them would leave a hole in the author's chain and let two replicas with different keys end with different logs. A payload that never opens is never shown, and a replica that holds every key of its epoch SHOULD tell the person. Vectors V019 and V020 pin this.
 
 ### What a replica keeps of entries that do not count
 

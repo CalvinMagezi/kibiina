@@ -19,7 +19,7 @@ use kibiina_core::error::Error;
 use kibiina_core::hex;
 use kibiina_core::hlc::HlcClock;
 use kibiina_core::ids::{CircleId, DeviceId, EntryId, Epoch};
-use kibiina_core::log::{AllowAll, Log};
+use kibiina_core::log::{AllowAll, Ingested, Log};
 use kibiina_core::seal::{LABEL_ENTRY_ID, entry_id, signing_message};
 use kibiina_crypto::{Ed25519Signer, Suite};
 
@@ -96,23 +96,7 @@ fn key2(b: u8) -> Vec<u8> {
 }
 
 fn err_name(e: &Error) -> &'static str {
-    match e {
-        Error::BadEncoding(_) => "BadEncoding",
-        Error::UnknownVersion(_) => "UnknownVersion",
-        Error::UnknownSuite(_) => "UnknownSuite",
-        Error::WrongCircle => "WrongCircle",
-        Error::BadId => "BadId",
-        Error::BadSignature => "BadSignature",
-        Error::NonContiguous { .. } => "NonContiguous",
-        Error::BadChain { .. } => "BadChain",
-        Error::Fork { .. } => "Fork",
-        Error::AuthorQuarantined { .. } => "AuthorQuarantined",
-        Error::NotPermitted => "NotPermitted",
-        Error::OverQuota { .. } => "OverQuota",
-        Error::OpenFailed => "OpenFailed",
-        Error::Storage(_) => "Storage",
-        Error::NotImplemented(_) => "NotImplemented",
-    }
+    e.kind()
 }
 
 fn check_no(e: &Error) -> u64 {
@@ -195,6 +179,97 @@ fn negative_entry(
             ("accepted", J::S("false".into())),
             ("error", s(err_name(&e))),
             ("check", J::N(check_no(&e))),
+        ]),
+    )
+}
+
+/// An entry every replica keeps and none can open: check 7 holds it, it never
+/// refuses it (ADR-0039).
+fn unopened_entry(
+    id: &str,
+    purpose: &str,
+    circle: CircleId,
+    prior: &[&Entry],
+    bad: &Entry,
+) -> (String, String) {
+    let suite = Suite::default();
+    let mut log = Log::new(circle);
+    log.add_epoch_key(&suite.aead, Epoch(0), EPOCH_KEY);
+    for p in prior {
+        log.ingest(&suite.crypto(), &AllowAll, NOW, (*p).clone())
+            .unwrap();
+    }
+    let got = log.ingest_bytes(&suite.crypto(), &AllowAll, NOW, &encode_entry(bad));
+    assert_eq!(got, Ok(Ingested::Pending));
+    vector(
+        id,
+        purpose,
+        J::O(vec![
+            ("entry_hex", hx(&encode_entry(bad))),
+            ("context", context(&circle, prior)),
+        ]),
+        J::O(vec![
+            ("accepted", J::S("true".into())),
+            ("opened", J::S("false".into())),
+            ("check", J::N(7)),
+        ]),
+    )
+}
+
+/// V029: the ADR-0039 forms. A key check, the three payloads that name it, and
+/// where a key left for a member goes.
+fn key_drop_vector() -> (String, String) {
+    use kibiina_core::membership::Control;
+    use kibiina_core::role::Role;
+    use kibiina_core::seal::key_check;
+    let suite = Suite::default();
+    let circle = CircleId([0xC1; 32]);
+    let key = [0x22u8; 32];
+    let agreement = {
+        let mut a = vec![2u8];
+        a.extend([6u8; 1216]);
+        a
+    };
+    let device = DeviceId([5; 32]);
+    let check = key_check(&suite.hasher, &circle, Epoch(1), &key);
+    let add = Control::Add {
+        device,
+        agreement: agreement.clone(),
+        role: Role::Writer,
+        label: "phone".into(),
+        allowed_kinds: Vec::new(),
+        sealed_keys: vec![(Epoch(1), vec![7; 8])],
+        checks: vec![check],
+    };
+    let rotate = Control::Rotate {
+        new_epoch: Epoch(1),
+        sealed_keys: vec![(device, vec![7; 8])],
+        check: Some(check),
+    };
+    let carry = Control::Carry {
+        device,
+        sealed_keys: vec![(Epoch(1), vec![7; 8])],
+        checks: vec![check],
+    };
+    let tag = kibiina_sync::drop_tag(&suite.hasher, &circle, &agreement);
+    let name = kibiina_sync::drop_name(&suite.hasher, &tag, &[check]);
+    vector(
+        "V029",
+        "Key checks, the member.add, epoch.rotate and epoch.carry payloads that name them, and the name of a key left for a member (ADR-0039)",
+        J::O(vec![
+            ("circle_id_hex", hx(&circle.0)),
+            ("epoch", J::N(1)),
+            ("key_hex", hx(&key)),
+            ("device_hex", hx(&device.0)),
+            ("agreement_hex", hx(&agreement)),
+            ("sealed_hex", hx(&[7; 8])),
+        ]),
+        J::O(vec![
+            ("key_check_hex", hx(&check)),
+            ("member_add_hex", hx(&add.encode())),
+            ("epoch_rotate_hex", hx(&rotate.encode())),
+            ("epoch_carry_hex", hx(&carry.encode())),
+            ("drop_name", s(&name)),
         ]),
     )
 }
@@ -430,9 +505,9 @@ fn all_vectors() -> Vec<(String, String)> {
     flipped.ciphertext[last] ^= 1;
     let aw = Writer::new(1);
     resign(&aw, &mut flipped);
-    v.push(negative_entry(
+    v.push(unopened_entry(
         "V019",
-        "Flipped bit in the ciphertext, id and signature recomputed: opening fails",
+        "Flipped bit in the ciphertext, id and signature recomputed: kept, never opened",
         CIRCLE,
         &[],
         &flipped,
@@ -441,9 +516,9 @@ fn all_vectors() -> Vec<(String, String)> {
     let mut moved = a1.clone();
     moved.header.kind = "test.other".into();
     resign(&aw, &mut moved);
-    v.push(negative_entry(
+    v.push(unopened_entry(
         "V020",
-        "Header changed but ciphertext kept: the header is the associated data, opening fails",
+        "Header changed but ciphertext kept: the header is the associated data, so it is kept and never opened",
         CIRCLE,
         &[],
         &moved,
@@ -453,6 +528,7 @@ fn all_vectors() -> Vec<(String, String)> {
     v.extend(suite_vectors());
     v.push(pq_checkpoint_vector());
     v.push(recovery_vector());
+    v.push(key_drop_vector());
     v.sort_by(|a, b| a.0.cmp(&b.0));
     v
 }
@@ -600,6 +676,7 @@ fn membership_vectors() -> Vec<(String, String)> {
             label: "phone".into(),
             allowed_kinds: vec!["farm.old_record".into()],
             sealed_keys: vec![(Epoch(0), vec![7; 8])],
+            checks: Vec::new(),
         },
         Control::Remove {
             device: d(5),
@@ -620,6 +697,7 @@ fn membership_vectors() -> Vec<(String, String)> {
         Control::Rotate {
             new_epoch: Epoch(1),
             sealed_keys: vec![(d(4), vec![1; 8])],
+            check: None,
         },
         Control::StoreConfig {
             sealed: vec![1, 2, 3],
@@ -632,6 +710,7 @@ fn membership_vectors() -> Vec<(String, String)> {
         Control::Carry {
             device: d(5),
             sealed_keys: vec![(Epoch(1), vec![2; 8]), (Epoch(2), vec![3; 8])],
+            checks: Vec::new(),
         },
     ];
     let sealed_by_dev = |v: &Vec<(DeviceId, Vec<u8>)>| {
@@ -667,6 +746,7 @@ fn membership_vectors() -> Vec<(String, String)> {
                     label,
                     allowed_kinds,
                     sealed_keys,
+                    ..
                 } => J::O(vec![
                     ("kind", s(c.kind())),
                     ("device_hex", hx(&device.0)),
@@ -724,6 +804,7 @@ fn membership_vectors() -> Vec<(String, String)> {
                 Control::Rotate {
                     new_epoch,
                     sealed_keys,
+                    ..
                 } => J::O(vec![
                     ("kind", s(c.kind())),
                     ("new_epoch", J::N(u64::from(new_epoch.0))),
@@ -745,6 +826,7 @@ fn membership_vectors() -> Vec<(String, String)> {
                 Control::Carry {
                     device,
                     sealed_keys,
+                    ..
                 } => J::O(vec![
                     ("kind", s(c.kind())),
                     ("device_hex", hx(&device.0)),
@@ -852,6 +934,7 @@ fn membership_vectors() -> Vec<(String, String)> {
         label: "farm iPad".into(),
         allowed_kinds: vec![],
         sealed_keys: vec![],
+        checks: Vec::new(),
     };
     let add_e = mk(
         0,

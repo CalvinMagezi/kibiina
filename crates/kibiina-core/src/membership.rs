@@ -40,6 +40,14 @@ pub const MAX_CARRY_KEYS: usize = 32;
 // Room for one hybrid sealed key (1,193 bytes for a 32 byte key) with margin.
 const MAX_SEALED: usize = 2048;
 
+/// A hash of an epoch key under its own label (see `seal::key_check`). It says
+/// which of an epoch's keys a sealed box holds without giving the key away
+/// (ADR-0039).
+pub type KeyCheck = [u8; 32];
+
+/// The keys one carry hands over: each one's epoch and, when named, its check.
+pub type CarriedKeys = Vec<(Epoch, Option<KeyCheck>)>;
+
 /// A parsed control payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Control {
@@ -58,8 +66,11 @@ pub enum Control {
         role: Role,
         label: String,
         allowed_kinds: Vec<String>,
-        /// Epoch keys sealed to the new member, one per epoch it may read.
+        /// Epoch keys sealed to the new member, one per key it may read.
         sealed_keys: Vec<(Epoch, Vec<u8>)>,
+        /// The check of each key, in the order of `sealed_keys`. Empty in an
+        /// entry written before ADR-0039.
+        checks: Vec<KeyCheck>,
     },
     Remove {
         device: DeviceId,
@@ -83,6 +94,8 @@ pub enum Control {
         new_epoch: Epoch,
         /// New key sealed to every remaining member.
         sealed_keys: Vec<(DeviceId, Vec<u8>)>,
+        /// The check of the new key. None in an entry written before ADR-0039.
+        check: Option<KeyCheck>,
     },
     StoreConfig {
         sealed: Vec<u8>,
@@ -94,6 +107,8 @@ pub enum Control {
         device: DeviceId,
         /// Epoch keys sealed to that one member.
         sealed_keys: Vec<(Epoch, Vec<u8>)>,
+        /// As in `Add`.
+        checks: Vec<KeyCheck>,
     },
     /// Make new recovery words count and the old ones stop: the old recovery
     /// member is closed with a pin and a new one takes its place (G-034).
@@ -172,6 +187,23 @@ fn get_by_epoch(d: &mut Dec, max: u64) -> Result<Vec<(Epoch, Vec<u8>)>, Error> {
         .collect()
 }
 
+fn put_checks(e: &mut Enc, v: &[KeyCheck]) {
+    e.array(v.len() as u64);
+    for c in v {
+        e.bytes(c);
+    }
+}
+
+/// One check for each of `n` sealed keys. An empty list is not written at all,
+/// so it is refused here: every payload keeps one byte string.
+fn get_checks(d: &mut Dec, n: usize) -> Result<Vec<KeyCheck>, Error> {
+    let count = d.array()?;
+    if count == 0 || count != n as u64 {
+        return Err(Error::BadEncoding("one check for each sealed key"));
+    }
+    (0..count).map(|_| d.bytes_exact::<32>()).collect()
+}
+
 /// An agreement key on the wire: the suite byte, then the key (ADR-0019).
 fn get_agreement(d: &mut Dec) -> Result<AgreementPublic, Error> {
     let key = d.bytes(MAX_AGREEMENT_LEN)?.to_vec();
@@ -238,14 +270,18 @@ impl Control {
                 label,
                 allowed_kinds,
                 sealed_keys,
+                checks,
             } => {
-                e.array(6)
+                e.array(if checks.is_empty() { 6 } else { 7 })
                     .bytes(&device.0)
                     .bytes(agreement)
                     .uint(role_code(*role));
                 e.text(label);
                 put_kinds(&mut e, allowed_kinds);
                 put_by_epoch(&mut e, sealed_keys);
+                if !checks.is_empty() {
+                    put_checks(&mut e, checks);
+                }
             }
             Control::Remove {
                 device,
@@ -277,9 +313,14 @@ impl Control {
             Control::Rotate {
                 new_epoch,
                 sealed_keys,
+                check,
             } => {
-                e.array(2).uint(u64::from(new_epoch.0));
+                e.array(if check.is_some() { 3 } else { 2 })
+                    .uint(u64::from(new_epoch.0));
                 put_by_device(&mut e, sealed_keys);
+                if let Some(c) = check {
+                    e.bytes(c);
+                }
             }
             Control::StoreConfig { sealed } => {
                 e.array(1).bytes(sealed);
@@ -294,9 +335,14 @@ impl Control {
             Control::Carry {
                 device,
                 sealed_keys,
+                checks,
             } => {
-                e.array(2).bytes(&device.0);
+                e.array(if checks.is_empty() { 2 } else { 3 })
+                    .bytes(&device.0);
                 put_by_epoch(&mut e, sealed_keys);
+                if !checks.is_empty() {
+                    put_checks(&mut e, checks);
+                }
             }
         }
         e.finish()
@@ -324,13 +370,21 @@ impl Control {
                 }
             }
             KIND_ADD => {
-                want(&mut d, 6)?;
+                let n = d.array()?;
+                if n != 6 && n != 7 {
+                    return Err(Error::BadEncoding("control payload has the wrong shape"));
+                }
                 let device = DeviceId(d.bytes_exact::<32>()?);
                 let agreement = get_agreement(&mut d)?;
                 let role = role_from(d.uint()?)?;
                 let label = d.text(MAX_LABEL)?.to_string();
                 let allowed_kinds = get_kinds(&mut d)?;
                 let sealed_keys = get_by_epoch(&mut d, MAX_SEALED_LIST)?;
+                let checks = if n == 7 {
+                    get_checks(&mut d, sealed_keys.len())?
+                } else {
+                    Vec::new()
+                };
                 Control::Add {
                     device,
                     agreement,
@@ -338,6 +392,7 @@ impl Control {
                     label,
                     allowed_kinds,
                     sealed_keys,
+                    checks,
                 }
             }
             KIND_REMOVE => {
@@ -369,13 +424,21 @@ impl Control {
                 }
             }
             KIND_ROTATE => {
-                want(&mut d, 2)?;
+                let n = d.array()?;
+                if n != 2 && n != 3 {
+                    return Err(Error::BadEncoding("control payload has the wrong shape"));
+                }
                 Control::Rotate {
                     new_epoch: Epoch(
                         u32::try_from(d.uint()?)
                             .map_err(|_| Error::BadEncoding("epoch too large"))?,
                     ),
                     sealed_keys: get_by_device(&mut d)?,
+                    check: if n == 3 {
+                        Some(d.bytes_exact::<32>()?)
+                    } else {
+                        None
+                    },
                 }
             }
             KIND_STORE => {
@@ -393,10 +456,21 @@ impl Control {
                 }
             }
             KIND_CARRY => {
-                want(&mut d, 2)?;
+                let n = d.array()?;
+                if n != 2 && n != 3 {
+                    return Err(Error::BadEncoding("control payload has the wrong shape"));
+                }
+                let device = DeviceId(d.bytes_exact::<32>()?);
+                let sealed_keys = get_by_epoch(&mut d, MAX_CARRY_KEYS as u64)?;
+                let checks = if n == 3 {
+                    get_checks(&mut d, sealed_keys.len())?
+                } else {
+                    Vec::new()
+                };
                 Control::Carry {
-                    device: DeviceId(d.bytes_exact::<32>()?),
-                    sealed_keys: get_by_epoch(&mut d, MAX_CARRY_KEYS as u64)?,
+                    device,
+                    sealed_keys,
+                    checks,
                 }
             }
             _ => return Err(Error::BadEncoding("unknown control kind")),
@@ -472,6 +546,8 @@ impl Member {
 pub struct Rotation {
     pub id: EntryId,
     pub recipients: BTreeSet<DeviceId>,
+    /// The check of the key it sealed, when it named one (ADR-0039).
+    pub check: Option<KeyCheck>,
 }
 
 /// What the control log says right now.
@@ -492,10 +568,19 @@ pub struct ControlState {
     /// epoch from here to the current one (ADR-0031). A member with no entry here
     /// was given no key at all.
     pub floor: BTreeMap<DeviceId, Epoch>,
-    /// What every valid `epoch.carry` handed over: the recipient and the epochs.
-    /// Folded into `holders` once every rotation has been judged, so that the
-    /// order of the clocks cannot decide whether a carry counts.
-    pub carried: Vec<(DeviceId, Vec<Epoch>)>,
+    /// The keys a `member.add` or an `epoch.carry` named to a member, by check.
+    /// It tells two keys of one epoch apart (ADR-0039, G-251).
+    pub named: BTreeSet<(DeviceId, Epoch, KeyCheck)>,
+    /// What every valid `epoch.carry` handed over: the recipient, and for each
+    /// key its epoch and check. Folded into `holders` once every rotation has
+    /// been judged, so that the order of the clocks cannot decide whether a
+    /// carry counts.
+    pub carried: Vec<(DeviceId, CarriedKeys)>,
+    /// What [`ControlState::gaps`] said before any carry counted: the members
+    /// that miss a key the genesis, an add or a rotation did not give them. An
+    /// admin that holds those keys leaves them where the member can find them
+    /// without reading anyone's chain (ADR-0039, G-250).
+    pub uncarried: Vec<(DeviceId, Vec<Epoch>)>,
     /// The verdict on every control entry held.
     pub status: BTreeMap<EntryId, Status>,
     /// Entries some control entry names as its control head and has not got
@@ -540,12 +625,55 @@ impl ControlState {
             .collect()
     }
 
+    /// Was `device` given the key that this rotation made?
+    fn has_rotation_key(&self, device: &DeviceId, epoch: Epoch, r: &Rotation) -> bool {
+        if r.recipients.contains(device) {
+            return true;
+        }
+        match r.check {
+            Some(c) => self.named.contains(&(*device, epoch, c)),
+            // A rotation that names no check cannot be told from its siblings.
+            None => self.holds_epoch(device, epoch),
+        }
+    }
+
+    fn holds_epoch(&self, device: &DeviceId, epoch: Epoch) -> bool {
+        self.holders.get(&epoch).is_some_and(|h| h.contains(device))
+    }
+
+    /// Does `device` miss a key of `epoch`? An epoch has one key, or several
+    /// when admins rotated at once, and then each of them is owed (G-251).
+    pub fn lacks(&self, device: &DeviceId, epoch: Epoch) -> bool {
+        match self.rotations.get(&epoch) {
+            Some(list) if !list.is_empty() => list
+                .iter()
+                .any(|r| !self.has_rotation_key(device, epoch, r)),
+            _ => !self.holds_epoch(device, epoch),
+        }
+    }
+
+    /// Is the key with this check one `device` still has to be given? True only
+    /// for a key that a valid rotation made (or, where the epoch's rotations
+    /// name no check, any key of an epoch the member holds nothing of), so an
+    /// admin never hands over the same key twice.
+    pub fn wants_key(&self, device: &DeviceId, epoch: Epoch, check: &KeyCheck) -> bool {
+        let named = self.rotations.get(&epoch);
+        match named {
+            Some(list) if list.iter().any(|r| r.check.is_some()) => {
+                list.iter().any(|r| {
+                    r.check.as_ref() == Some(check) && !self.has_rotation_key(device, epoch, r)
+                }) || (!self.holds_epoch(device, epoch) && list.iter().any(|r| r.check.is_none()))
+            }
+            _ => !self.holds_epoch(device, epoch),
+        }
+    }
+
     /// For each member who is not removed, the epochs between the first one it
-    /// was given and the current one that it was given no key of. A member
-    /// admitted while another admin changed the key has one: it holds what its
-    /// admin held, and cannot read what was written under a key that admin had
-    /// not heard of yet. An admin that holds the key hands it over with an
-    /// `epoch.carry` (ADR-0031, G-179).
+    /// was given and the current one that it misses a key of. A member admitted
+    /// while another admin changed the key has one: it holds what its admin held,
+    /// and cannot read what was written under a key that admin had not heard of
+    /// yet. An admin that holds the key hands it over with an `epoch.carry`
+    /// (ADR-0031, G-179).
     pub fn gaps(&self) -> Vec<(DeviceId, Vec<Epoch>)> {
         let mut out = Vec::new();
         for (d, m) in &self.members {
@@ -557,7 +685,7 @@ impl ControlState {
             }
             let missing: Vec<Epoch> = (first.0..=self.epoch.0)
                 .map(Epoch)
-                .filter(|e| !self.holders.get(e).is_some_and(|h| h.contains(d)))
+                .filter(|e| self.lacks(d, *e))
                 .collect();
             if !missing.is_empty() {
                 out.push((*d, missing));
@@ -822,12 +950,16 @@ pub fn evaluate_control(log: &Log) -> ControlState {
             aside.clear();
         }
     }
+    st.uncarried = st.gaps();
     // Keys handed over by a carry count once every rotation is judged. A carry for
     // an epoch that does not exist is valid but gives nothing.
-    for (device, epochs) in st.carried.clone() {
-        for epoch in epochs {
+    for (device, keys) in st.carried.clone() {
+        for (epoch, check) in keys {
             if epoch <= st.epoch {
                 st.holders.entry(epoch).or_default().insert(device);
+                if let Some(c) = check {
+                    st.named.insert((device, epoch, c));
+                }
             }
         }
     }
@@ -864,6 +996,7 @@ fn apply(st: &mut ControlState, id: EntryId, c: Control) -> Status {
             label,
             allowed_kinds,
             sealed_keys,
+            checks,
         } => {
             if st.members.contains_key(&device) {
                 return Status::Invalid("already a member");
@@ -875,6 +1008,9 @@ fn apply(st: &mut ControlState, id: EntryId, c: Control) -> Status {
                 device,
                 new_member(agreement, &label, false, role, allowed_kinds),
             );
+            for ((epoch, _), check) in sealed_keys.iter().zip(&checks) {
+                st.named.insert((device, *epoch, *check));
+            }
             for (epoch, _) in sealed_keys {
                 st.holders.entry(epoch).or_default().insert(device);
                 let first = st.floor.entry(device).or_insert(epoch);
@@ -963,6 +1099,7 @@ fn apply(st: &mut ControlState, id: EntryId, c: Control) -> Status {
         Control::Rotate {
             new_epoch,
             sealed_keys,
+            check,
         } => {
             // The next epoch, or one that already has a key: admins who remove
             // someone at the same time each write a key for the same epoch, and
@@ -978,6 +1115,7 @@ fn apply(st: &mut ControlState, id: EntryId, c: Control) -> Status {
             list.push(Rotation {
                 id,
                 recipients: recipients.clone(),
+                check,
             });
             for d in &recipients {
                 let first = st.floor.entry(*d).or_insert(new_epoch);
@@ -993,6 +1131,7 @@ fn apply(st: &mut ControlState, id: EntryId, c: Control) -> Status {
         Control::Carry {
             device,
             sealed_keys,
+            checks,
         } => {
             if sealed_keys.is_empty() {
                 return Status::Invalid("a carry holds at least one key");
@@ -1003,8 +1142,12 @@ fn apply(st: &mut ControlState, id: EntryId, c: Control) -> Status {
             if m.is_removed() {
                 return Status::Invalid("already removed");
             }
-            st.carried
-                .push((device, sealed_keys.iter().map(|(e, _)| *e).collect()));
+            let keys = sealed_keys
+                .iter()
+                .enumerate()
+                .map(|(i, (e, _))| (*e, checks.get(i).copied()))
+                .collect();
+            st.carried.push((device, keys));
             Status::Valid
         }
         Control::RecoveryReplace {

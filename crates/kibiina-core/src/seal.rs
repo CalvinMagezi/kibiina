@@ -14,6 +14,22 @@ pub const LABEL_HEADER_SIG: &str = "circle/v0/header-sig";
 /// Domain label for the circle id (spec 01).
 pub const LABEL_CIRCLE_ID: &str = "circle/v0/circle-id";
 
+/// Domain label for the check of an epoch key (spec 01, ADR-0039).
+pub const LABEL_KEY_CHECK: &str = "circle/v0/key-check";
+
+/// What a sealed epoch key is named by: a hash of the key, its epoch and its
+/// circle. A member that opens a box hashes what it found and knows whether it
+/// is the key the entry said it was (G-252). The key is 32 random bytes, so the
+/// check gives nothing away.
+pub fn key_check(
+    hasher: &dyn Hasher,
+    circle: &crate::ids::CircleId,
+    epoch: crate::ids::Epoch,
+    key: &[u8; 32],
+) -> [u8; 32] {
+    hasher.hash(LABEL_KEY_CHECK, &[&circle.0, &epoch.0.to_be_bytes(), key])
+}
+
 /// The circle id is the hash of its genesis entry's id. The genesis header
 /// carries 32 zero bytes where the circle id would go, since the id cannot
 /// name itself.
