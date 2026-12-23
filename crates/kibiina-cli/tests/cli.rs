@@ -1119,6 +1119,45 @@ fn sweep_removes_old_versions_only_when_told() {
     );
 }
 
+/// ADR-0049: `list` says what happened to a kept file, and an old version is
+/// listed and brought back into a new file, never over one.
+#[test]
+fn an_old_version_of_a_kept_file_is_listed_and_brought_back() {
+    let base = scratch("versions");
+    std::fs::create_dir_all(base.join("src")).unwrap();
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home, src, old) = (p("a"), p("src"), p("old.txt"));
+    assert_eq!(kibiina(&["init", "farm", "--home", &home]).0, Some(0));
+    for text in ["six litres", "nine litres"] {
+        std::fs::write(base.join("src/book.txt"), text).unwrap();
+        assert_eq!(kibiina(&["keep", &src, "--home", &home]).0, Some(0));
+    }
+
+    let (_, out, _) = kibiina(&["list", "--home", &home]);
+    assert!(out.contains("book.txt, saved (11 bytes)"), "{out}");
+    assert!(!out.contains("chunk") && !out.contains("over "), "{out}");
+
+    let (_, out, _) = kibiina(&["versions", "--home", &home]);
+    assert!(out.contains("book.txt"), "{out}");
+    let (code, out, err) = kibiina(&["versions", "book.txt", "--home", &home]);
+    assert_eq!(code, Some(0), "{err}");
+    let oldest = out
+        .lines()
+        .rfind(|l| l.starts_with("  "))
+        .and_then(|l| l.split_whitespace().next())
+        .expect("a version line")
+        .to_string();
+
+    let args = ["bring-back", "book.txt", &oldest, &old, "--home", &home];
+    let (code, _, err) = kibiina(&args);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), "six litres");
+    let (code, _, err) = kibiina(&args);
+    assert_ne!(code, Some(0));
+    assert!(err.contains("nothing is written over"), "{err}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Stops a background command when the test ends, however it ends.
 struct Kill(std::process::Child);
 

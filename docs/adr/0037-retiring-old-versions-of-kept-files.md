@@ -101,3 +101,6 @@ the shared folder. Nothing here changes the protocol, the spec or the blind stor
   version out of the newest N. The day window covers the last D days and members
   are trusted to write the files already (ADR-0036), so this adds no new power; the
   dry run is how a keeper sees an odd count first.
+
+Changed by ADR-0049: a sweep also keeps the newest N of each writing device,
+counts the time pieces reached the store, and notes in the log what it removed.

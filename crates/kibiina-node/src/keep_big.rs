@@ -66,8 +66,9 @@ pub struct BigRef {
 /// What `keep` did with one big file.
 pub(crate) enum Kept {
     Unchanged,
-    /// Sealed and written, with the plain bytes sealed.
-    Written(u64),
+    /// Sealed and written: the plain bytes sealed, the entry's number in this
+    /// device's log, and what identifies the file.
+    Written(u64, u64, [u8; 32]),
     Skipped(String),
 }
 
@@ -321,12 +322,12 @@ impl Profile {
             manifest,
         };
         // The pieces are on this device before the entry that needs them.
-        self.write_entry(
+        let written = self.write_entry(
             kibiina_core::entry::EntryClass::Data,
             KIND_BIG,
             &encode_big(path, &big),
         )?;
-        Ok(Kept::Written(total))
+        Ok(Kept::Written(total, written.header.seq, id))
     }
 
     /// Write a big file to `dest`, fetching parts that are not on this device.
