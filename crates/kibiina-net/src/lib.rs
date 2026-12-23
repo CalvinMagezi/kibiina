@@ -17,6 +17,7 @@ pub mod http;
 pub mod roster;
 pub mod secrets;
 pub mod server;
+pub mod share;
 pub mod url;
 pub mod wire;
 
@@ -24,5 +25,6 @@ pub use client::{HttpStore, Notice, Retry, SecretSent, Stats};
 pub use roster::{Level, Roster, RosterError};
 pub use secrets::{Secrets, SecretsError};
 pub use server::{Hub, HubConfig, HubHandle, MAX_OBJECT, MIN_EXPECT, SecureConfig};
+pub use share::Shares;
 pub use url::HubUrl;
 pub use wire::Link;
