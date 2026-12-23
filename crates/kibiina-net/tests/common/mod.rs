@@ -302,6 +302,8 @@ pub struct Secure {
 
 /// The hub's key for a new link secret, in tests.
 pub const BOX_SECRET: [u8; 32] = [43; 32];
+/// The hub's post-quantum key, in tests.
+pub const KEM_SECRET: [u8; 32] = [44; 32];
 
 impl Secure {
     pub fn new() -> Self {
@@ -325,6 +327,8 @@ impl Secure {
             roster: self.roster.clone(),
             claim_open,
             expect: None,
+            kem_secret: Some(KEM_SECRET),
+            require_pq: false,
         }
     }
 

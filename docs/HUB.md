@@ -10,11 +10,13 @@ mounted share, a usb disk. Most phones have none of those. With a hub, the
 phone needs one line.
 
 Status: built and tested on one machine (G-058). Not yet run on a phone or over
-a real poor link (G-081). Other open gaps: G-083 to G-086, G-140 to G-149 and G-528 to G-532.
+a real poor link (G-081), or on a public address (G-600). Other open gaps:
+G-083 to G-086, G-141 to G-149, G-528 to G-532 and G-598 to G-601.
 Decision records: `docs/adr/0021-the-hub.md` (the hub),
 `docs/adr/0023-hub-secure-road.md` (the encrypted road and a key for each device),
 `docs/adr/0052-finding-a-hub-that-moved.md` (a new address is found by itself) and
-`docs/adr/0043-hub-secret-after-removal-before-a-lattice-kem.md` (the secret changes after a removal).
+`docs/adr/0043-hub-secret-after-removal-before-a-lattice-kem.md` (the secret changes after a removal) and
+`docs/adr/0056-a-hub-on-the-open-internet.md` (the post-quantum hello and public hubs).
 
 ## Use it
 
@@ -116,6 +118,38 @@ carries on with the other.
 only) also serves the shared-token road of ADR-0021, which a browser on the same
 machine can use. It is not encrypted. `--lan` without `--plain` never serves it.
 
+## A hub on the internet
+
+Phones on mobile data cannot reach each other. One small machine with a public
+address solves that for a circle. The hub holds only sealed files.
+
+On a small Linux machine with the command installed:
+
+```sh
+sudo sh kibiina-hub-service install --address hub.example --expect 1a2b-3c4d-5e6f-7081
+```
+
+(`scripts/hub-service.sh` in a clone.) `--expect` is the number `kibiina status`
+shows on your own device. It prints the line to link with. Open TCP port 8787
+there and at your provider. `... line` shows the line again, `... uninstall`
+stops it and keeps the files, `--name` and `--port` run a second hub for another
+circle on the same machine.
+
+Without systemd, run it yourself:
+
+```sh
+kibiina hub --public --address hub.example --expect 1a2b-3c4d-5e6f-7081
+```
+
+A public hub differs from a home hub:
+
+- It speaks only the post-quantum road and sends not one byte to anyone else, so
+  a scanner sees an open port and nothing more.
+- A line printed before this release does not work with it. Link again.
+- It does not search or announce on the local network.
+- Run it without `--every`. A member hub holds the circle's keys, and a rented
+  machine should not.
+
 ## When the address changes
 
 Nothing to do. A router gives the hub a new address, or everyone moves to a
@@ -180,24 +214,25 @@ tell devices apart (G-473). Removing a device from the circle is still the cure.
 |------|---------------|
 | A port nobody meant to open | `kibiina hub` listens on this device only. `--lan` is the act of opening it, and it says so |
 | A stranger on the Wi-Fi | The road is an encrypted channel, and the hub answers only a device whose key is on its list. A device that is not on it gets no reply at all. There is no open mode |
-| Someone watching the Wi-Fi | Sees that a device talks to the hub and how many bytes. Names, sizes and times are inside the channel. A recorded road stays closed to a future quantum computer unless the link secret of that day leaks (ADR-0023, ADR-0043) |
+| Someone watching the Wi-Fi | Sees that a device talks to the hub and how many bytes. Names, sizes and times are inside the channel. A recorded road stays closed to a future quantum computer unless it also breaks X-Wing (ADR-0056). With a line from before that, the link secret alone guards it (ADR-0043) |
 | A lost phone | Remove it from the circle. The hub's list drops it, an open connection is cut and a new one gets silence |
 | A stranger who gets the link line | The line alone is not enough: the device must also have a key on the hub's list. On a hub with no owner yet, `--expect` keeps them from claiming it |
 | A removed device that records the Wi-Fi, with a quantum computer one day | The secret it knows is replaced after the removal, and the new one never reaches it (ADR-0043) |
-| Guessing | 256 random bits for the secret and for the hub's key, kept in `hub.channel`, which only its owner can read. A wrong try is held for 2 seconds before it is turned away, and it keeps its connection slot while it waits. No address is ever shut out, so a stranger on a shared address cannot close the door on the circle (ADR-0047) |
+| A crowd of silent or lying callers | They only fill the waiting rooms, and make way for newcomers. A real device whose hello was good cannot be pushed out (ADR-0056) |
+| A recording kept until quantum computers exist | X-Wing is in the key of the channel (ADR-0056) |
+| Guessing | 256 random bits for the secret and for the hub's key, kept in `hub.channel`, which only its owner can read. A wrong try is held for 2 seconds before it is turned away, and it keeps its connection slot while it waits. A public hub turns a wrong try away at once. No address is ever shut out, so a stranger on a shared address cannot close the door on the circle (ADR-0047) |
 | The old road's key read off the Wi-Fi | On the old road the key never travels. Each request carries an HMAC of its own method, name, size and digest (`src/auth.rs`). A watcher cannot make a new request or change one |
 | A web page in a browser reaching the hub | A request with an `Origin` is refused, and on loopback the `Host` must name this machine |
-| Filling the disk | A limit on bytes held (`--max-bytes`, default 1 GiB, answer 507) with its end kept for records, a share for each member device, a cap of 16 MiB on one object, a cap on connections, and half-sent uploads are dropped after an hour |
+| Filling the disk | A limit on bytes held (`--max-bytes`, default 1 GiB, answer 507) with its end kept for records, a share for each member device (a file counts at least 1 KiB), a cap of 16 MiB on one object, a cap on connections, and half-sent uploads are dropped after an hour |
 | A member blocking a name everyone needs | A file named like a directory (`blobs`, or a 16 digit tag) is refused, since nothing is ever overwritten (G-475) |
-| A slow client holding the hub | Time limits on the head and on every read, and no one address may hold more than 16 of the 64 connections (G-224). A hub that listens on loopback only has no such limit, since every connection is from this machine or its tunnel |
+| A slow client holding the hub | Time limits on the head and on every read. 64 places for proved connections and 64 waiting. One address may hold 16 waiting, one device 8 proved, and the newest wins (G-224, G-595). A hub that listens on loopback only has no limit for one address, since every connection is from this machine or its tunnel |
 | A path out of the folder | Names are checked against the same rule as every store (`a-z 0-9 . _ -`, no leading dot), links are never followed |
 | A corrupted write that nobody can ever repair | A name is written once, so every write carries its SHA-256 and a bad one is refused before the name exists |
 | Reading a circle | The hub keeps ciphertext under names derived from keys. A thief of the hub sees sizes, times and tags |
 
-What it does not do yet: answer a browser off this machine (G-083, G-146),
-spend bytes on a lattice key exchange (G-140, kept for later by ADR-0043), put the whole link in the invite
-code (G-144). Across the internet, put it behind a tunnel or a VPN you already
-trust.
+What it does not do yet: answer a browser off this machine (G-083, G-146) or
+put the whole link in the invite code (G-144). On the internet use `--public`;
+do not open a `--lan` hub to the world.
 
 ## Finding a hub, on the wire
 
@@ -227,6 +262,21 @@ The client assumes the link will drop.
 
 ## The wire, for anyone writing another client
 
+**The post-quantum hello** (ADR-0056), when the line is
+`khub://<hub key>.<fingerprint>:<secret>@...`. The fingerprint is the first 16
+bytes of `SHA-256("kibiina-hub-kem/1" || K)`, where `K` is the hub's X-Wing
+public key (1,217 bytes, the suite byte first).
+
+1. Ask for `K` once: send `KBNK`, 16 random bytes `n` and the first 16 bytes of
+   `HMAC-SHA-256(secret, "kibiina-hub-kem-ask/1" || n)`. The answer is a two
+   byte length and `K`. Check it against the fingerprint.
+2. Encapsulate to `K`, giving `ct` (1,120 bytes) and `ss`. Send `KBN2`, a two
+   byte length, `ct` and the first Noise message below, with the pre-shared key
+   `HKDF-SHA-256(salt = secret, ikm = ss, info = "kibiina-hub-pq/1" || SHA-256(ct))`.
+3. Inside that channel, `GET /?resume` returns 32 bytes `R`. Later connections
+   send `KBN1` with the pre-shared key
+   `HKDF-SHA-256(salt = secret, ikm = R, info = "kibiina-hub-pq-resume/1")`.
+
 **The secure road.** Open a TCP connection and send `KBN1`, a two byte big
 endian length, and the first message of `Noise_IKpsk0_25519_ChaChaPoly_SHA256`.
 The prologue is `kibiina-hub-channel/1`. The pre-shared key is the secret from
@@ -249,6 +299,7 @@ missing header is `-`. The exact rules are at the top of
 | `..&after=<name>` | Only names that sort after this one |
 | `..&limit=<n>` | One page of at most `n` names (1000 is the most). `x-kibiina-more: 1` when names are left: ask again with `after` set to the last name. Without `limit` the answer is whole |
 | `..&heads=1` | Only the last name of each directory under the prefix, so one call says who has written something new |
+| `GET /?resume` | 32 bytes for the next hello, only inside a channel whose key has X-Wing in it, else 403 |
 | `GET /?status` | `{"hub":"kibiina","version":..,"used":..,"max":..}`. A device with a share also gets `"pictures_left"` and `"records_left"` |
 | `GET /<name>` | the bytes with `X-Kibiina-Sha256`. `Range: bytes=N-` gets a 206 |
 | `PUT /<name>` | with `If-None-Match: *` and `X-Kibiina-Sha256`. 201 written, 412 taken, 422 digest wrong, 507 full |
