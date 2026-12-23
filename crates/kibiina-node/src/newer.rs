@@ -10,10 +10,6 @@ use kibiina_core::error::Error;
 use kibiina_core::membership::{Control, Status};
 use kibiina_core::role::{KIND_HEARTBEAT, Role};
 
-use crate::app::{KIND_KEY_CHANGE, KIND_PIN, KIND_RELEASE};
-use crate::keep::{KIND_FILE, KIND_GONE};
-use crate::keep_big::KIND_BIG;
-use crate::keep_history::{KIND_OVER, KIND_RETIRED};
 use crate::profile::Profile;
 use crate::road::KIND_HUB_SECRET;
 
@@ -21,23 +17,26 @@ use crate::road::KIND_HUB_SECRET;
 /// Kibiina takes one of them, so that older builds can tell (spec 03).
 const OURS: [&str; 3] = ["kibiina.", "keep.", "app."];
 
+/// Every kind of record Kibiina writes. Spelled out here, not taken from the
+/// modules that write them: the browser build leaves those out, and it must
+/// still not call their records newer. A test keeps the two lists the same.
+const KNOWN: [&str; 8] = [
+    "keep.file",
+    "keep.gone",
+    "keep.big",
+    "keep.over",
+    "keep.retired",
+    KIND_RELEASE,
+    "app.key",
+    "app.pin",
+];
+const KIND_RELEASE: &str = "app.release";
+
 /// The newest record layout each family of kinds is read as.
 const KEEP_LAYOUT: u32 = 2;
 
 fn known(kind: &str) -> bool {
-    [
-        KIND_FILE,
-        KIND_GONE,
-        KIND_BIG,
-        KIND_OVER,
-        KIND_RETIRED,
-        KIND_RELEASE,
-        KIND_KEY_CHANGE,
-        KIND_PIN,
-        KIND_HEARTBEAT,
-        KIND_HUB_SECRET,
-    ]
-    .contains(&kind)
+    KNOWN.contains(&kind) || [KIND_HEARTBEAT, KIND_HUB_SECRET].contains(&kind)
 }
 
 /// Whether `kind` is one an app may not take for its own records.
@@ -158,6 +157,27 @@ mod tests {
             ("app.release", b"nonsense"),
         ] {
             assert!(!newer_record(kind, payload), "{kind}");
+        }
+    }
+
+    #[cfg(all(feature = "native", feature = "pq-checkpoint"))]
+    #[test]
+    fn every_kind_this_build_writes_is_one_it_knows() {
+        use crate::app::{KIND_KEY_CHANGE, KIND_PIN, KIND_RELEASE as RELEASE};
+        use crate::keep::{KIND_FILE, KIND_GONE};
+        use crate::keep_big::KIND_BIG;
+        use crate::keep_history::{KIND_OVER, KIND_RETIRED};
+        for kind in [
+            KIND_FILE,
+            KIND_GONE,
+            KIND_BIG,
+            KIND_OVER,
+            KIND_RETIRED,
+            RELEASE,
+            KIND_KEY_CHANGE,
+            KIND_PIN,
+        ] {
+            assert!(known(kind), "{kind}");
         }
     }
 }
