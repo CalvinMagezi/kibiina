@@ -191,6 +191,55 @@ test("G-177: a store's list is checked name by name, and nothing too big is read
   await a.context.close();
 });
 
+test("G-158: a long list is read in pages, and a broken download carries on where it stopped", async () => {
+  const a = await env.device("pages");
+  const got = await a.page.evaluate(async () => {
+    const { HttpStore } = await import("./kibiina/index.js");
+    const real = window.fetch;
+    const asked = [];
+    const all = Array.from({ length: 450 }, (_, i) => `a/${String(i).padStart(4, "0")}.seg`);
+    let breaks = 1;
+    window.fetch = async (url, init) => {
+      const u = new URL(url);
+      asked.push(init?.headers?.range ?? u.search);
+      if (u.search) {
+        const after = u.searchParams.get("after") ?? "";
+        const rest = all.filter((n) => n > after);
+        const page = rest.slice(0, Number(u.searchParams.get("limit")));
+        const headers = { etag: `"${after}"`, ...(rest.length > page.length ? { "x-kibiina-more": "1" } : {}) };
+        if (init?.headers?.["if-none-match"] === headers.etag) return new Response(null, { status: 304 });
+        return new Response(JSON.stringify(page), { headers });
+      }
+      if (breaks-- > 0) {
+        let sent = false;
+        return new Response(new ReadableStream({
+          pull(c) {
+            if (sent) return c.error(new Error("cut"));
+            sent = true;
+            c.enqueue(new TextEncoder().encode("0123"));
+          },
+        }));
+      }
+      return new Response("456789", { status: 206, headers: { "content-range": "bytes 4-9/10" } });
+    };
+    try {
+      const store = new HttpStore("https://store.example");
+      const first = await store.list("a/");
+      const second = await store.list("a/");
+      const bytes = await store.get("a/0000.seg");
+      return { first: first.length, second: second.length, text: new TextDecoder().decode(bytes), asked };
+    } finally {
+      window.fetch = real;
+    }
+  });
+  assert.equal(got.first, 450);
+  assert.equal(got.second, 450);
+  assert.equal(got.text, "0123456789");
+  assert.equal(got.asked.length, 8, "three pages, twice, then the file and its rest");
+  assert.equal(got.asked[7], "bytes=4-");
+  await a.context.close();
+});
+
 test("G-178: the app is not served a file from another version's cache", async () => {
   const a = await env.device("versions");
   await a.page.evaluate(() => navigator.serviceWorker.ready);

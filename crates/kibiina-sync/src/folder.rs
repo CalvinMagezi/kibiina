@@ -264,6 +264,10 @@ pub fn push_after(
     let mut report = SyncReport::default();
     let chain = circle.log().chain(author);
     let through = through.min(chain.len() as u64);
+    // Nothing of ours that the store is not known to hold: ask it nothing.
+    if through == chain.len() as u64 && (through > 0 || chain.is_empty()) {
+        return Ok(report);
+    }
     let ranges = stored_ranges(store, circle, author, keys, crypto, through)?;
     for (hole_first, hole_last) in holes(&ranges, chain.len() as u64) {
         let mut first = hole_first;
@@ -598,6 +602,10 @@ pub fn pull(
 /// entries we already hold (G-151). Needs one request per author, so it pays
 /// only when the directory is long; a short one is cheaper to list whole.
 ///
+/// Over a network it first asks one question, the newest name in every
+/// directory ([`BlindStore::heads`]), and then lists only the directories that
+/// have something new, so a sync with no news is one request (G-155).
+///
 /// What it does not do: it never looks at an author we know nothing about (their
 /// segments are read once a control entry names them, in a later round of this
 /// same call), at a segment that starts at or before what we hold, or at our own
@@ -616,6 +624,15 @@ pub fn pull_delta(
     let mut report = SyncReport::default();
     let cid = circle.id();
     let mut asked: BTreeSet<DeviceId> = BTreeSet::new();
+    // For each key, the newest name of each directory, when the store can say
+    // cheaply. Asked once: what arrives later is found by the next sync.
+    let mut heads: BTreeMap<[u8; 32], Vec<String>> = BTreeMap::new();
+    if store.answers_heads() {
+        for key in keys.values() {
+            let ctag = circle_tag(crypto.hasher, key, &cid);
+            heads.insert(*key, store.heads(&format!("{ctag}/"))?);
+        }
+    }
     loop {
         // Everyone the circle knows of: members, and anyone with entries.
         let todo: Vec<DeviceId> = circle
@@ -641,7 +658,14 @@ pub fn pull_delta(
                         circle_tag(crypto.hasher, key, &cid),
                         author_tag(crypto.hasher, key, author)
                     );
-                    let names = store.list_after(&dir, &after_seq(&dir, head))?;
+                    let after = after_seq(&dir, head);
+                    let quiet = heads
+                        .get(key)
+                        .is_some_and(|h| !h.iter().any(|n| n.starts_with(&dir) && *n > after));
+                    if quiet {
+                        continue;
+                    }
+                    let names = store.list_after(&dir, &after)?;
                     fetch_names(
                         names,
                         key,

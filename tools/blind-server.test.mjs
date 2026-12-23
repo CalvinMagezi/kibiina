@@ -51,6 +51,29 @@ describe("the contract", () => {
     assert.equal((await fetch(`${base}/missing`)).status, 404);
   });
 
+  it("gives a long listing in pages, and says an unchanged page is unchanged", async () => {
+    const { base } = await start();
+    for (const n of ["a/1.seg", "a/2.seg", "a/3.seg"]) await put(base, n, "x");
+    const first = await fetch(`${base}/?list=a/&limit=2`);
+    assert.equal(first.headers.get("x-kibiina-more"), "1");
+    assert.deepEqual(await first.json(), ["a/1.seg", "a/2.seg"]);
+    const last = await fetch(`${base}/?list=a/&limit=2&after=a/2.seg`);
+    assert.equal(last.headers.get("x-kibiina-more"), null);
+    assert.deepEqual(await last.json(), ["a/3.seg"]);
+    const again = await fetch(`${base}/?list=a/&limit=2`, { headers: { "if-none-match": first.headers.get("etag") } });
+    assert.equal(again.status, 304);
+  });
+
+  it("sends the rest of a file from a given byte", async () => {
+    const { base } = await start();
+    await put(base, "a/b.seg", "0123456789");
+    const rest = await fetch(`${base}/a/b.seg`, { headers: { range: "bytes=4-" } });
+    assert.equal(rest.status, 206);
+    assert.equal(rest.headers.get("content-range"), "bytes 4-9/10");
+    assert.equal(await rest.text(), "456789");
+    assert.equal((await fetch(`${base}/a/b.seg`, { headers: { range: "bytes=10-" } })).status, 416);
+  });
+
   it("lists only the names after a given one, for a device that is caught up", async () => {
     const { base } = await start();
     for (const n of ["a/1.seg", "a/2.seg", "a/3.seg", "b/1.seg"]) await put(base, n, "x");

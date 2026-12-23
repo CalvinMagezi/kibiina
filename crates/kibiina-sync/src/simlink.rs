@@ -428,6 +428,18 @@ impl<S: BlindStore> BlindStore for SimLink<S> {
             self.inner.list_after(prefix, after)
         })
     }
+
+    fn answers_heads(&self) -> bool {
+        self.inner.answers_heads()
+    }
+
+    fn heads(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        self.listing(prefix.len(), || self.inner.heads(prefix))
+    }
+
+    fn place(&self) -> String {
+        self.inner.place()
+    }
 }
 
 #[cfg(test)]

@@ -3,6 +3,9 @@
 //! * One connection is kept for a whole sync, so a round does not pay a new
 //!   handshake for every name.
 //! * A listing that has not changed costs a few hundred bytes (`ETag`).
+//! * A long listing comes in pages, so a cut costs one page and not the whole
+//!   list (G-158), and a caught-up device asks only for what is after what it
+//!   holds, or just for the newest name of each directory (G-155).
 //! * A download that breaks is continued from the byte where it stopped.
 //! * A large upload goes in pieces, and after a break the hub is asked how
 //!   much arrived. Nothing already sent is sent twice.
@@ -19,14 +22,14 @@ use std::io::BufReader;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kibiina_crypto::mac::sha256;
-use kibiina_sync::{BlindStore, StoreError, validate_name};
+use kibiina_sync::{BlindStore, StoreError, newest_per_dir, validate_name};
 
 use crate::auth::{self, Covered};
-use crate::http::{Head, HeadError, hex, read_body, read_head, write_message};
+use crate::http::{Head, HeadError, MORE_HEADER, hex, read_body, read_head, write_message};
 use crate::roster::{self, Level};
 use crate::url::HubUrl;
 use crate::wire::{self, Link, Tap, Wire};
@@ -178,6 +181,12 @@ struct Reply {
 /// The most a response body may hold. Segments are at most 8 MiB open.
 const MAX_REPLY: u64 = 17 << 20;
 const MAX_LIST_BYTES: u64 = 8 << 20;
+/// Names asked for at once. About 15 KB of answer, so that a page gets through
+/// between two cuts of a poor link.
+const LIST_PAGE: usize = 200;
+/// Pages kept to be asked about again with their `ETag`. A loop that stays on
+/// asks after a newer name each time, so the old ones are dropped now and then.
+const MAX_CACHED_PAGES: usize = 512;
 
 pub struct HttpStore {
     url: HubUrl,
@@ -186,7 +195,10 @@ pub struct HttpStore {
     link: Option<Link>,
     retry: Retry,
     conn: Mutex<Option<BufReader<Wire>>>,
-    lists: Mutex<HashMap<String, (String, Vec<String>)>>,
+    /// Pages of listings already seen, by the target that asked for them.
+    lists: Mutex<HashMap<String, Page>>,
+    /// Set when the hub is from before paged listings and refused one.
+    whole_lists: AtomicBool,
     stats: Arc<Stats>,
     /// Told a plain sentence each time a try fails and the client waits.
     notice: Option<Notice>,
@@ -210,6 +222,7 @@ impl HttpStore {
             retry,
             conn: Mutex::new(None),
             lists: Mutex::new(HashMap::new()),
+            whole_lists: AtomicBool::new(false),
             stats: Arc::new(Stats::default()),
             notice: None,
         }
@@ -546,10 +559,110 @@ impl HttpStore {
         }
     }
 
-    fn list_target(prefix: &str) -> String {
-        // Names use only a-z 0-9 . _ - and /, which need no escaping.
-        format!("/?list={prefix}")
+    /// One page of a listing, by its whole target. `Ok(None)` when the hub
+    /// refused the request as badly formed.
+    fn page(&self, target: &str) -> Result<Option<Page>, StoreError> {
+        let cached = self.lists.lock().unwrap().get(target).cloned();
+        let reply = self.run(|_| {
+            let mut r = Req::get(target.to_string());
+            r.if_none_match = cached.as_ref().map(|p| p.etag.clone());
+            r
+        })?;
+        match reply.code {
+            304 => cached
+                .map(Some)
+                .ok_or_else(|| io_err("the hub said nothing changed, but nothing was asked")),
+            200 => {
+                let page = Page {
+                    etag: reply.head.header("etag").unwrap_or_default().to_string(),
+                    names: parse_names(&reply.body)?,
+                    more: reply.head.header(MORE_HEADER).is_some(),
+                };
+                if !page.etag.is_empty() {
+                    let mut lists = self.lists.lock().unwrap();
+                    if lists.len() >= MAX_CACHED_PAGES {
+                        lists.clear();
+                    }
+                    lists.insert(target.to_string(), page.clone());
+                }
+                Ok(Some(page))
+            }
+            400 => Ok(None),
+            c => Err(io_err(&format!("the hub answered {c} to a listing"))),
+        }
     }
+
+    /// The names under `prefix` that sort after `after`, page by page. Each page
+    /// is its own request with its own tries, so what arrived stays. With
+    /// `heads`, only the newest name of each directory.
+    fn listing(&self, prefix: &str, after: &str, heads: bool) -> Result<Vec<String>, StoreError> {
+        // A prefix we would not send is a prefix with nothing under it.
+        let plain = |s: &str| {
+            s.len() <= 200
+                && s.bytes().all(|b| {
+                    b.is_ascii_lowercase()
+                        || b.is_ascii_digit()
+                        || matches!(b, b'.' | b'_' | b'-' | b'/')
+                })
+        };
+        if !plain(prefix) {
+            return Err(StoreError::BadName(prefix.to_string()));
+        }
+        if !plain(after) {
+            return Err(StoreError::BadName(after.to_string()));
+        }
+        let bad = || io_err("the hub's listing was not what a Kibiina hub sends");
+        let mut names: Vec<String> = Vec::new();
+        let mut cursor = after.to_string();
+        let mut held = 0u64;
+        while !self.whole_lists.load(Ordering::Relaxed) {
+            // Names use only a-z 0-9 . _ - and /, which need no escaping.
+            let mut target = format!("/?list={prefix}");
+            if !cursor.is_empty() {
+                target.push_str("&after=");
+                target.push_str(&cursor);
+            }
+            target.push_str(&format!("&limit={LIST_PAGE}"));
+            if heads {
+                target.push_str("&heads=1");
+            }
+            let Some(page) = self.page(&target)? else {
+                // A hub from before pages takes the prefix and nothing else.
+                self.whole_lists.store(true, Ordering::Relaxed);
+                names.clear();
+                break;
+            };
+            // Each name after the one before, so the pages cannot go round.
+            for n in &page.names {
+                if !n.starts_with(prefix) || *n <= cursor {
+                    return Err(bad());
+                }
+                cursor.clone_from(n);
+                held += n.len() as u64 + 3;
+            }
+            if held > MAX_LIST_BYTES || (page.more && page.names.is_empty()) {
+                return Err(bad());
+            }
+            let more = page.more;
+            names.extend(page.names);
+            if !more {
+                return Ok(names);
+            }
+        }
+        let Some(page) = self.page(&format!("/?list={prefix}"))? else {
+            return Err(io_err("the hub answered 400 to a listing"));
+        };
+        let mut names = page.names;
+        names.retain(|n| n.starts_with(prefix) && n.as_str() > after);
+        Ok(names)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Page {
+    etag: String,
+    names: Vec<String>,
+    more: bool,
 }
 
 /// The first clause of a failure, for a person: the long advice stays in the
@@ -591,38 +704,24 @@ fn parse_names(body: &[u8]) -> Result<Vec<String>, StoreError> {
 
 impl BlindStore for HttpStore {
     fn list(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
-        // A prefix we would not send is a prefix with nothing under it.
-        if prefix.len() > 200
-            || !prefix.bytes().all(|b| {
-                b.is_ascii_lowercase()
-                    || b.is_ascii_digit()
-                    || matches!(b, b'.' | b'_' | b'-' | b'/')
-            })
-        {
-            return Err(StoreError::BadName(prefix.to_string()));
-        }
-        let cached = self.lists.lock().unwrap().get(prefix).cloned();
-        let reply = self.run(|_| {
-            let mut r = Req::get(Self::list_target(prefix));
-            r.if_none_match = cached.as_ref().map(|(e, _)| e.clone());
-            r
-        })?;
-        match reply.code {
-            304 => cached
-                .map(|(_, names)| names)
-                .ok_or_else(|| io_err("the hub said nothing changed, but nothing was asked")),
-            200 => {
-                let names = parse_names(&reply.body)?;
-                if let Some(etag) = reply.head.header("etag") {
-                    self.lists
-                        .lock()
-                        .unwrap()
-                        .insert(prefix.to_string(), (etag.to_string(), names.clone()));
-                }
-                Ok(names)
-            }
-            c => Err(io_err(&format!("the hub answered {c} to a listing"))),
-        }
+        self.listing(prefix, "", false)
+    }
+
+    fn list_after(&self, prefix: &str, after: &str) -> Result<Vec<String>, StoreError> {
+        self.listing(prefix, after, false)
+    }
+
+    fn answers_heads(&self) -> bool {
+        true
+    }
+
+    fn heads(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        // Worked out again here: a hub from before `heads` sends every name.
+        Ok(newest_per_dir(self.listing(prefix, "", true)?))
+    }
+
+    fn place(&self) -> String {
+        format!("hub:{}", self.url.without_token())
     }
 
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, StoreError> {
