@@ -1,9 +1,11 @@
 //! The address of a hub. Two shapes:
 //!
 //! * `http://[token@]host[:port]`: the plain road, with a shared token.
-//! * `khub://<hub key>[:<secret>]@host[:port]`: the secure road (ADR-0023).
-//!   The hub key is its public key, 64 hex digits, pinned by the device. The
-//!   secret is 64 hex digits and is mixed into every key of the channel.
+//! * `khub://<hub key>[.<fingerprint>][:<secret>]@host[:port]`: the secure road
+//!   (ADR-0023). The hub key is its public key, 64 hex digits, pinned by the
+//!   device. The secret is 64 hex digits and is mixed into every key of the
+//!   channel. The fingerprint, 32 hex digits, names the hub's post-quantum key:
+//!   a line that has one is only ever used with it (ADR-0056).
 //!
 //! The secret rides in the address so one pasted line is all a new device
 //! needs. It is taken out and kept apart from the address as soon as the line
@@ -21,6 +23,8 @@ pub struct HubUrl {
     pub token: Option<String>,
     /// Set for a `khub://` address: the hub's public key.
     pub hub_public: Option<[u8; 32]>,
+    /// The fingerprint of the hub's post-quantum key, when the line names one.
+    pub kem: Option<[u8; crate::pq::FINGERPRINT]>,
     /// Other ways to the same hub, after `host` and `port`.
     pub others: Vec<(String, u16)>,
 }
@@ -50,20 +54,28 @@ impl HubUrl {
             Some(_) => return Err("the key before @ is empty".into()),
             None => (None, rest),
         };
-        let (token, hub_public) = if secure {
+        let (token, hub_public, kem) = if secure {
             let info = userinfo.ok_or("a khub:// address needs the hub's key before the @")?;
             let (pubkey, psk) = match info.split_once(':') {
                 Some((p, k)) => (p, Some(k)),
                 None => (info, None),
             };
+            let (pubkey, kem) = match pubkey.split_once('.') {
+                Some((p, f)) => (p, Some(f)),
+                None => (pubkey, None),
+            };
             let key = kibiina_core::hex::decode_array::<32>(pubkey)
                 .map_err(|_| "the hub key in the address is not 64 hex digits")?;
+            let kem = kem
+                .map(kibiina_core::hex::decode_array::<{ crate::pq::FINGERPRINT }>)
+                .transpose()
+                .map_err(|_| "the second hub key in the address is not 32 hex digits")?;
             if psk.is_some_and(|k| kibiina_core::hex::decode_array::<32>(k).is_err()) {
                 return Err("the secret in the address is not 64 hex digits".into());
             }
-            (psk.map(str::to_string), Some(key))
+            (psk.map(str::to_string), Some(key), kem)
         } else {
-            (userinfo.map(str::to_string), None)
+            (userinfo.map(str::to_string), None, None)
         };
         if token.as_deref().is_some_and(|t| {
             !t.bytes()
@@ -82,6 +94,7 @@ impl HubUrl {
             port,
             token,
             hub_public,
+            kem,
             others,
         })
     }
@@ -104,14 +117,19 @@ impl HubUrl {
             .join(",")
     }
 
+    /// The hub's keys as the line writes them.
+    fn keys(&self, hub_public: &[u8; 32]) -> String {
+        let key = kibiina_core::hex::encode(hub_public);
+        match &self.kem {
+            Some(f) => format!("{key}.{}", kibiina_core::hex::encode(f)),
+            None => key,
+        }
+    }
+
     /// The address with no token in it: safe to keep, to show and to log.
     pub fn without_token(&self) -> String {
         match &self.hub_public {
-            Some(k) => format!(
-                "khub://{}@{}",
-                kibiina_core::hex::encode(k),
-                self.all_authorities()
-            ),
+            Some(k) => format!("khub://{}@{}", self.keys(k), self.all_authorities()),
             None => format!("http://{}", self.all_authorities()),
         }
     }
@@ -126,11 +144,7 @@ impl HubUrl {
     /// The address with the token in it: what a new device is given.
     pub fn with_token(&self, token: &str) -> String {
         match &self.hub_public {
-            Some(k) => format!(
-                "khub://{}:{token}@{}",
-                kibiina_core::hex::encode(k),
-                self.all_authorities()
-            ),
+            Some(k) => format!("khub://{}:{token}@{}", self.keys(k), self.all_authorities()),
             None => format!("http://{token}@{}", self.all_authorities()),
         }
     }

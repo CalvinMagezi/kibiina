@@ -65,6 +65,7 @@ the 14 day hub soak on a frozen build.
 - [ ] **S53, the cold start.** Someone who was not at setup restores from the paper card. Also try `restore --take-over` on a restore that stopped part way (ADR-0041).
 - [ ] **S49 to S52 with real people**, the lost-device and lost-words drills, run by someone who did not build them.
 - [ ] **The 14 day hub soak** (G-081, G-124): the scripts and the guide are ready (`docs/HUB-SOAK.md`, `scripts/lab/hub-soak.sh`, tested on one machine). It needs two real devices on one network and two weeks. Start it right after Lab run 1.
+- [ ] **A hub on a real public server** (G-600, ADR-0056, `docs/HUB.md`, "A hub on the internet"). A small rented Linux machine, a throwaway circle, `scripts/hub-service.sh`, then a phone on mobile data and a red team pass from outside, IPv4 and IPv6. Waits for the maintainer's yes to deploy.
 - [ ] **The dogfood week** on devices we already own. Start with `sh scripts/lab/dogfood-smoke.sh` on each device. `kibiina keep`, `fetch`, `sync --every` and now `kibiina hub` exist for it (BRIEF-04, G-057, G-058, `docs/HUB.md`).
 - [ ] **Set the `PERSONAL_DENYLIST` Actions secret** (one pattern per line). CI fails until it is set.
 - [ ] **Add `PERSONAL_DENYLIST` to the cloud session environment**, if you accept the names living there, so cloud hooks catch names before a push.
