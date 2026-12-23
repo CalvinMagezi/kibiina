@@ -147,3 +147,44 @@ fn bad_codes_and_wrong_devices_are_refused_with_plain_words() {
     assert!(!e.to_string().is_empty());
     assert_eq!(a.members().unwrap().len(), 3);
 }
+
+#[test]
+fn a_first_sync_counts_as_it_goes_and_goes_on_after_being_stopped() {
+    let t = Tmp::new("steps");
+    let folder = t.path("shared");
+    let mut owner = Profile::open(&t.path("owner"), "owner laptop").unwrap();
+    owner.init("farm").unwrap();
+    owner.set_folder(&folder).unwrap();
+    let many = vec!["a litre"; 2_500];
+    owner.add_many("farm.note", &many).unwrap();
+    let mut second = Profile::open(&t.path("second"), "farm iPad").unwrap();
+    let invite = owner
+        .invite(&second.join_request_code(), Role::Writer, &[])
+        .unwrap();
+    owner.sync().unwrap();
+    second.join(&invite, Some(&folder)).unwrap();
+
+    // The app is stopped at the first count, as a phone may stop it.
+    second.on_progress(|_, _| panic!("stopped"));
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| second.sync()));
+    assert!(stopped.is_err());
+    drop(second);
+
+    // What was checked by then is kept, and the next sync finishes the job.
+    let mut second = Profile::open(&t.path("second"), "farm iPad").unwrap();
+    let kept = second.list().unwrap().len();
+    assert!((900..2_500).contains(&kept), "kept {kept}");
+    let told = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let into = told.clone();
+    second.on_progress(move |done, total| into.lock().unwrap().push((done, total)));
+    second.sync().unwrap();
+    assert_eq!(second.list().unwrap().len(), 2_500);
+    owner.sync().unwrap();
+    assert_eq!(second.state_hash().unwrap(), owner.state_hash().unwrap());
+    let told = told.lock().unwrap();
+    assert!(told.len() >= 2, "{told:?}");
+    let (done, total) = *told.last().unwrap();
+    assert_eq!(done, total);
+    // What was kept before the stop is not fetched a second time.
+    assert!(total < 2_500, "{told:?}");
+}

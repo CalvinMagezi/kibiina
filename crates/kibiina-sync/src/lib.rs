@@ -19,7 +19,10 @@ pub mod simlink;
 pub use blind::{
     BlindStore, DirBlindStore, MemBlindStore, NoRoom, StoreError, newest_per_dir, validate_name,
 };
-pub use folder::{Keys, SyncReport, compact, ingest_batch, pull, pull_delta, push, push_after};
+pub use folder::{
+    Keys, STEP, Step, SyncReport, compact, ingest_batch, pull, pull_delta, pull_delta_in_steps,
+    pull_in_steps, push, push_after,
+};
 pub use meter::{Meter, MeteredStore};
 pub use place::{Links, STALE_CLAIM, place_new};
 pub use pointer::{

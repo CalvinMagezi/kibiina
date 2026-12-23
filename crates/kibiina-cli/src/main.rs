@@ -734,6 +734,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         return hub::serve(&home, &a.hub_opts, None, |_, _, _| {});
     }
     let mut p = Profile::open(&home, &a.label).map_err(e)?;
+    friendly::say_how_far(&mut p);
     // The name is fixed when a home is first opened, and any command opens it.
     // An explicit --label before joining must still count (G-107).
     if a.label != DEFAULT_LABEL {

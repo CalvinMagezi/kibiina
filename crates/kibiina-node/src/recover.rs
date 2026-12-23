@@ -747,25 +747,25 @@ impl Profile {
     /// written to the store.
     fn pull_everything(&mut self, store: &dyn BlindStore) -> Result<(), Error> {
         let suite = Suite::default();
-        let mut seen = std::collections::BTreeSet::new();
+        // What an earlier try that stopped part way already kept is not
+        // fetched again.
+        let mut seen: std::collections::BTreeSet<String> =
+            self.store.seen_all()?.into_iter().collect();
         let keys = self.keys.clone();
-        let c = self.circle_mut()?;
-        let pulled = kibiina_sync::pull(c, store, &keys, &suite.crypto(), now_ms(), &mut seen);
+        let pulled = self.pull_keeping(store, &keys, &suite.crypto(), &mut seen, false)?;
         // Keep what arrived even if the link broke part way (G-150).
         self.persist_new()?;
         self.store.seen_add(&seen.into_iter().collect::<Vec<_>>())?;
         pulled.map_err(|e| Error::Storage(e.to_string()))?;
         while self.refresh_keys()? {
             let keys = self.keys.clone();
-            let c = self.circle_mut()?;
-            let pulled = kibiina_sync::pull(
-                c,
+            let pulled = self.pull_keeping(
                 store,
                 &keys,
                 &suite.crypto(),
-                now_ms(),
                 &mut std::collections::BTreeSet::new(),
-            );
+                false,
+            )?;
             self.persist_new()?;
             pulled.map_err(|e| Error::Storage(e.to_string()))?;
         }

@@ -531,6 +531,18 @@ fn fetch_names(
     Ok(())
 }
 
+/// How many entries are checked between two calls of a [`Step`].
+pub const STEP: usize = 1_000;
+
+/// Told, every [`STEP`] entries and once at the end, how far the checking of
+/// what was fetched has got: `(circle, finished, done, total)`. A first sync on
+/// a cheap phone checks for tens of seconds, so a caller can say how far it has
+/// got and keep what is already checked (G-092). `finished` names the segments
+/// dealt with since the last call: keep their entries before writing the names
+/// down (G-131). The circle's state is not to be read from here (it is rebuilt
+/// when the batch ends); its log may be.
+pub type Step<'a> = dyn FnMut(&Circle, &[String], usize, usize) + 'a;
+
 /// Fetch every segment we have not finished with and ingest what is inside.
 ///
 /// `seen` holds names that are fully dealt with: stored, refused for good, or
@@ -543,6 +555,27 @@ pub fn pull(
     crypto: &Crypto,
     now_ms: u64,
     seen: &mut BTreeSet<String>,
+) -> Result<SyncReport, StoreError> {
+    pull_in_steps(
+        circle,
+        store,
+        keys,
+        crypto,
+        now_ms,
+        seen,
+        &mut |_, _, _, _| {},
+    )
+}
+
+/// [`pull`] that says how far it has got.
+pub fn pull_in_steps(
+    circle: &mut Circle,
+    store: &dyn BlindStore,
+    keys: &Keys,
+    crypto: &Crypto,
+    now_ms: u64,
+    seen: &mut BTreeSet<String>,
+    step: &mut Step<'_>,
 ) -> Result<SyncReport, StoreError> {
     let mut report = SyncReport::default();
     let mut incoming: Vec<(String, Vec<Entry>)> = Vec::new();
@@ -571,7 +604,7 @@ pub fn pull(
         }
         Ok(())
     })();
-    ingest_all(circle, crypto, now_ms, incoming, seen, &mut report);
+    ingest_all(circle, crypto, now_ms, incoming, seen, &mut report, step);
     fetched?;
 
     // Report authors whose newest entries the store does not list.
@@ -620,6 +653,30 @@ pub fn pull_delta(
     now_ms: u64,
     seen: &mut BTreeSet<String>,
     me: &DeviceId,
+) -> Result<SyncReport, StoreError> {
+    pull_delta_in_steps(
+        circle,
+        store,
+        keys,
+        crypto,
+        now_ms,
+        seen,
+        me,
+        &mut |_, _, _, _| {},
+    )
+}
+
+/// [`pull_delta`] that says how far it has got.
+#[allow(clippy::too_many_arguments)]
+pub fn pull_delta_in_steps(
+    circle: &mut Circle,
+    store: &dyn BlindStore,
+    keys: &Keys,
+    crypto: &Crypto,
+    now_ms: u64,
+    seen: &mut BTreeSet<String>,
+    me: &DeviceId,
+    step: &mut Step<'_>,
 ) -> Result<SyncReport, StoreError> {
     let mut report = SyncReport::default();
     let cid = circle.id();
@@ -683,7 +740,7 @@ pub fn pull_delta(
         })();
         asked.extend(todo);
         let mut round = SyncReport::default();
-        ingest_all(circle, crypto, now_ms, incoming, seen, &mut round);
+        ingest_all(circle, crypto, now_ms, incoming, seen, &mut round, step);
         report.stored += round.stored;
         report.duplicates += round.duplicates;
         for (k, v) in round.rejected {
@@ -712,6 +769,7 @@ pub fn ingest_batch(
         vec![("batch".to_string(), entries)],
         &mut seen,
         &mut report,
+        &mut |_, _, _, _| {},
     );
     report
 }
@@ -726,6 +784,7 @@ fn ingest_all(
     incoming: Vec<(String, Vec<Entry>)>,
     seen: &mut BTreeSet<String>,
     report: &mut SyncReport,
+    step: &mut Step<'_>,
 ) {
     let mut pending: Vec<(usize, Entry)> = incoming
         .iter()
@@ -739,22 +798,51 @@ fn ingest_all(
             e.header.seq,
         )
     });
+    // How many entries of each segment are still to be dealt with.
+    let mut left: Vec<usize> = incoming.iter().map(|(_, es)| es.len()).collect();
+    let mut finished: Vec<String> = incoming
+        .iter()
+        .filter(|(_, es)| es.is_empty())
+        .map(|(n, _)| n.clone())
+        .collect();
+    let total = pending.len();
+    let mut done = 0usize;
     // One rebuild of the membership state at the end, not one per control entry.
-    let mut waiting_segments: BTreeSet<usize> = BTreeSet::new();
     pending = circle.batch(|circle| {
         loop {
             let before = pending.len();
             let mut next = Vec::new();
-            waiting_segments.clear();
             for (i, e) in pending {
-                match circle.ingest(crypto, now_ms, e.clone()) {
+                // The very entry we hold needs no second signature check, so
+                // that a catch-up stopped part way goes on where it was.
+                let held = e
+                    .header
+                    .seq
+                    .checked_sub(1)
+                    .and_then(|at| circle.log().chain(&e.header.author).get(at as usize))
+                    == Some(&e);
+                let outcome = if held {
+                    Ok(Ingested::Duplicate)
+                } else {
+                    circle.ingest(crypto, now_ms, e.clone())
+                };
+                match outcome {
                     Ok(Ingested::Duplicate) => report.duplicates += 1,
                     Ok(_) => report.stored += 1,
                     Err(Error::NonContiguous { .. }) => {
-                        waiting_segments.insert(i);
                         next.push((i, e));
+                        continue;
                     }
                     Err(err) => *report.rejected.entry(err.kind()).or_default() += 1,
+                }
+                done += 1;
+                left[i] -= 1;
+                if left[i] == 0 {
+                    finished.push(incoming[i].0.clone());
+                }
+                if done % STEP == 0 && done < total {
+                    step(circle, &finished, done, total);
+                    finished.clear();
                 }
             }
             pending = next;
@@ -764,9 +852,13 @@ fn ingest_all(
         }
         pending
     });
+    if total > 0 {
+        step(circle, &finished, done, total);
+    }
     report.held += pending.len() as u32;
+    // A segment with entries still waiting is fetched again once the gap fills.
     for (i, (name, _)) in incoming.iter().enumerate() {
-        if !waiting_segments.contains(&i) {
+        if left[i] == 0 {
             seen.insert(name.clone());
         }
     }
