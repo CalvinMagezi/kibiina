@@ -6,6 +6,16 @@ pub trait Picker {
     fn folder(&mut self, title: &str) -> Option<PathBuf>;
     fn open_file(&mut self, title: &str) -> Option<PathBuf>;
     fn save_file(&mut self, title: &str, name: &str) -> Option<PathBuf>;
+    /// Open a circle app's address in the person's web browser.
+    fn browse(&mut self, url: &str) -> bool {
+        use kibiina_desktop_core::{browser, paths::Dirs};
+        Dirs::from_env(|n| std::env::var_os(n)).is_some_and(|dirs| {
+            dirs.make().is_ok()
+                && browser::write_redirect(&dirs.root, url)
+                    .and_then(|page| browser::open(&page))
+                    .is_ok()
+        })
+    }
 }
 
 /// The real ones. On macOS and Windows they are the system's dialogs.

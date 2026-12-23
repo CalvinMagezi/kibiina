@@ -476,6 +476,7 @@ fn choose(
     app: &str,
     make: impl FnOnce(&Profile, Option<Chosen>) -> Result<Choice, Failure>,
 ) -> Result<Json, Failure> {
+    let shared = Arc::clone(&w.shared);
     let prof = circle(w)?;
     if !prof.is_admin() {
         return Err(Failure::new("role.not_allowed"));
@@ -492,7 +493,7 @@ fn choose(
     };
     made.map_err(|e| fail::of(&e))?;
     if let Some(inst) = installed(prof, app)? {
-        prof.app_settle(&inst).map_err(|e| refusal(&e))?;
+        settle(prof, &inst, &shared.apps).map_err(|e| refusal(&e))?;
     }
     sync::changed(w, false, false);
     Ok(nothing())
@@ -566,11 +567,39 @@ pub(crate) fn settle_all(prof: &Profile, apps: &Mutex<BTreeMap<String, Open>>) {
                 .remove(&app);
         }
         if let Ok(Some(inst)) = installed(prof, &app) {
-            if let Err(e) = prof.app_settle(&inst) {
+            if let Err(e) = settle(prof, &inst, apps) {
                 eprintln!("kibiina-engine: an app: {e}");
             }
         }
     }
+}
+
+/// [`Profile::app_settle`], and when that changes what runs, a page left open
+/// in a browser loses its key: a stopped version must not go on working.
+fn settle(
+    prof: &Profile,
+    inst: &Installer,
+    apps: &Mutex<BTreeMap<String, Open>>,
+) -> Result<(), Refusal> {
+    let running = || -> Result<Option<u64>, Refusal> {
+        Ok(inst.current()?.map(|i| i.opened.manifest.version))
+    };
+    let before = running()?;
+    prof.app_settle(inst)?;
+    let after = running()?;
+    let chosen = prof
+        .app_choices()
+        .ok()
+        .and_then(|mut c| c.remove(inst.app()));
+    let mut apps = apps.lock().unwrap_or_else(PoisonError::into_inner);
+    if after.is_some_and(|v| stopped(chosen.as_ref(), v)) {
+        apps.remove(inst.app());
+    } else if before != after
+        && let Some(open) = apps.get(inst.app())
+    {
+        open.sandbox.shut();
+    }
+    Ok(())
 }
 
 pub(crate) fn open(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
@@ -586,7 +615,7 @@ pub(crate) fn open(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
         return Err(Failure::new("app.withdrawn"));
     }
     let inst = installed(prof, &app)?.ok_or(Failure::new("app.unknown"))?;
-    prof.app_settle(&inst).map_err(|e| refusal(&e))?;
+    settle(prof, &inst, &shared.apps).map_err(|e| refusal(&e))?;
     let version = inst
         .current()
         .map_err(|e| refusal(&e))?

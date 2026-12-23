@@ -102,6 +102,12 @@ impl Sandbox {
         t
     }
 
+    /// Forget every ticket and key: a page left open can ask for nothing more
+    /// until the person opens the app again.
+    pub fn shut(&self) {
+        *self.door() = Door::default();
+    }
+
     /// Swap a ticket for a key. A ticket works once.
     pub(super) fn open(&self, ticket: &str) -> Option<String> {
         let want = digest(ticket);
@@ -194,6 +200,18 @@ mod tests {
         fn call(&self, call: &str, _: &[u8]) -> (u16, String) {
             (200, format!("\"{call}\""))
         }
+    }
+
+    #[test]
+    fn shutting_the_box_ends_every_ticket_and_key() {
+        let b = Sandbox::new(Box::new(Echo));
+        let key = b.open(&b.ticket()).unwrap();
+        let waiting = b.ticket();
+        b.shut();
+        assert!(!b.knows(&key));
+        assert!(b.open(&waiting).is_none());
+        let again = b.open(&b.ticket()).unwrap();
+        assert!(b.knows(&again));
     }
 
     #[test]

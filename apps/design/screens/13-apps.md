@@ -57,3 +57,11 @@ The app fills the screen under a thin bar with its name and
 nothing, because the page shows records. Nothing but the app's own address
 loads; links that leave it do nothing. If the page cannot start:
 `screen.apps.reopen`. Engine: `apps.open`, `apps.close`.
+
+## On a computer
+
+The same screens, without `screen.apps.shortcut` and `app_view`. The app opens
+in the person's own web browser, so `apps.close` is not sent: the tab needs the
+server while it is open. Opening from Home goes back to Home. The address is
+never put on a command line: it goes into a file only this person can read, and
+the browser is asked to open that file.

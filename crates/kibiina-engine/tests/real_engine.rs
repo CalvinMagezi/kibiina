@@ -1243,9 +1243,15 @@ fn a_circle_app_from_the_file_to_two_phones_and_back() {
     assert_eq!(got.get("changed"), Some(&Json::Bool(true)));
     assert!(http(port, "GET", "/", &[], "").1.contains("dairy 2"));
 
+    // A page of version 2, left open in a browser tab.
+    let (port, ticket) = opened(&mut b);
+    let tab = key_for(port, &ticket);
+    assert_eq!(call(port, &tab, "me", "{}").0, 200);
+
     a.ok("apps.stop", r#"{"app":"dairy","version":2}"#);
     a.ok("sync.now", "{}");
     b.ok("sync.now", "{}");
+    assert_eq!(call(port, &tab, "me", "{}").0, 403, "its key is gone");
     assert!(
         http(port, "GET", "/", &[], "").1.contains("dairy 1"),
         "back with no one asked"
