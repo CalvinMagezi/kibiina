@@ -26,7 +26,8 @@ step() {
 
 engine_pid() { adb shell ps -A | tr -d '\r' | awk '$NF ~ /libkibiina\.so$/ { print $2; exit }'; }
 
-service_up() { adb shell dumpsys activity services "$app" | grep -q 'ServiceRecord.*KeepService'; }
+# Not piped into grep -q: with pipefail an early match can still count as a failure.
+service_up() { grep -q 'ServiceRecord.*KeepService' <<<"$(adb shell dumpsys activity services "$app")"; }
 
 wait_for() {
   local what="$1" seconds="$2"
@@ -60,7 +61,7 @@ adb shell am start -W -n "$app/.MainActivity"
 wait_for "the service runs" 60 service_up
 wait_for "the engine runs" 60 engine_running
 
-if adb root | grep -qE 'restarting adbd as root|already running as root'; then
+if grep -qE 'restarting adbd as root|already running as root' <<<"$(adb root || true)"; then
   adb wait-for-device
   old="$(engine_pid)"
   say "kill the engine ($old)"
