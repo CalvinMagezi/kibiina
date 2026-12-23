@@ -50,7 +50,7 @@ class Engine(
     private val timing: Timing = Timing(),
     private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
     private val log: (String) -> Unit = {},
-) {
+) : Asker {
     interface Observer {
         fun onState(state: State, stopped: Stopped) {}
 
@@ -119,10 +119,10 @@ class Engine(
         old?.shutdown(timing.shutdownMs)
     }
 
-    fun request(
+    override fun request(
         cmd: String,
-        params: JSONObject = JSONObject(),
-        progress: ((JSONObject) -> Unit)? = null,
+        params: JSONObject,
+        progress: ((JSONObject) -> Unit)?,
         reply: (Reply) -> Unit,
     ) = post {
         val waiting = Waiting(cmd, params, progress, reply)

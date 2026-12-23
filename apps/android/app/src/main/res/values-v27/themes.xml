@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 8.1 and later can draw dark buttons on a light bar. -->
+    <style name="Theme.Kibiina" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/kb_bg</item>
+        <item name="android:colorAccent">@color/kb_focus</item>
+        <item name="android:statusBarColor">@color/kb_bg</item>
+        <item name="android:navigationBarColor">@color/kb_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

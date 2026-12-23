@@ -34,6 +34,7 @@ A plain list, grouped. Each row opens one screen or a sheet.
 |-------|-------|
 | Phone has a screen lock | Switch `screen.lock.on`; turning it on or off asks for the screen lock |
 | Phone has none | `screen.lock.no_lock`, with a button to system settings |
+| Locked | `screen.lock.locked` and the button `screen.lock.unlock`, which asks for the screen lock |
 
 Engine: none. The app lock is the app's own.
 
@@ -104,7 +105,7 @@ Engine: `transfer.readable`.
 
 | State | Shows |
 |-------|-------|
-| Confirm | `screen.leave.{title,body,do}` |
+| Confirm | `screen.leave.{title,body,do}`. Leaving deletes the copy on this device, so the words say so |
 | Last admin | Blocked: `screen.leave.last_admin` |
 | Only copy | Blocked until another device holds it: `screen.leave.only_copy` |
 | Unsent records | `screen.leave.unsent`: send first, or lose them |

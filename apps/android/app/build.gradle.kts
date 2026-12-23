@@ -59,14 +59,15 @@ val checkEngine = tasks.register("checkEngine") {
 // Only packaging needs it: the unit tests run on the build machine.
 tasks.matching { it.name.matches(Regex("merge.*JniLibFolders")) }.configureEach { dependsOn(checkEngine) }
 
-/** The app's words (apps/strings), shipped as they are. */
+/** Text files shipped as they are, in one folder of the assets: the app's words, the licences. */
 abstract class CopyWords : DefaultTask() {
     @get:InputFiles abstract val words: ConfigurableFileCollection
+    @get:Input abstract val folder: Property<String>
     @get:OutputDirectory abstract val out: DirectoryProperty
 
     @TaskAction
     fun copy() {
-        val to = out.get().asFile.resolve("strings")
+        val to = out.get().asFile.resolve(folder.get())
         to.deleteRecursively()
         words.forEach { it.copyTo(to.resolve(it.name)) }
     }
@@ -95,6 +96,11 @@ abstract class MakeColours : DefaultTask() {
 val repo = rootProject.file("../..")
 val copyWords = tasks.register<CopyWords>("copyWords") {
     words.from(repo.resolve("apps/strings/en.json"), repo.resolve("apps/strings/lg.json"))
+    folder.set("strings")
+}
+val copyLicences = tasks.register<CopyWords>("copyLicences") {
+    words.from(repo.resolve("LICENSE-APACHE"), repo.resolve("LICENSE-MIT"))
+    folder.set("licences")
 }
 val makeColours = tasks.register<MakeColours>("makeColours") {
     tokens.set(repo.resolve("apps/design/tokens.json"))
@@ -102,6 +108,7 @@ val makeColours = tasks.register<MakeColours>("makeColours") {
 androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(copyWords, CopyWords::out)
+        variant.sources.assets?.addGeneratedSourceDirectory(copyLicences, CopyWords::out)
         variant.sources.res?.addGeneratedSourceDirectory(makeColours, MakeColours::out)
     }
 }

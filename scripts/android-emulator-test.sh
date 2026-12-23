@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The app's promises on a running emulator or phone (docs/app/PLAN.md, T6):
-# install, make a circle, the engine comes back after being killed, and the app
+# install, make a circle, draw every screen, the engine comes back after being killed, and the app
 # and its records come back after a restart, with no one touching it.
 #
 #   scripts/android-emulator-test.sh app-debug.apk app-debug-androidTest.apk
@@ -55,6 +55,9 @@ adb install -r "$test_apk"
 
 say "make a circle and a record"
 step make
+
+say "draw every screen"
+step walk
 
 say "open the app: the service and engine start"
 adb shell am start -W -n "$app/.MainActivity"

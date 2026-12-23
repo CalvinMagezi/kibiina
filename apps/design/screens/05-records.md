@@ -14,6 +14,8 @@ choices, note or photo.
 | State | Shows |
 |-------|-------|
 | Empty | `screen.records.{empty,empty_about}` and the add button |
+| Search and add | The search field is `screen.records.search`; the two add choices are `screen.records.{add_note,add_photo}` |
+| Older records | A button `screen.records.more` under each page of 50 |
 | Normal | Pages of 50, more on scroll |
 | Not yet sent | Dotted circle and `screen.records.not_sent` on the row |
 | Photo not arrived | Thumbnail and `screen.records.photo_later` when opened |
@@ -45,12 +47,12 @@ Layout: title `screen.add_note.title`, large text field, keyboard open, main but
 
 | State | Shows |
 |-------|-------|
-| Empty | Button disabled |
+| Empty | Field `screen.add_note.label`, main button `screen.add_note.save` disabled |
 | Typing | Draft kept on the device; leaving and coming back restores it (`screen.add_note.draft`) |
 | Very long | `screen.add_note.too_long` past the engine limit (`file.too_large`) |
 | Saved | Back to list with `screen.add_note.saved`; offline adds `screen.add_note.will_send` |
 | No room | `error.disk.full`, the text stays in the field |
-| Correcting | Title `screen.add_note.correcting`, the old text shown above, `screen.add_note.correct_about` |
+| Correcting | Title `screen.add_note.correcting`, the old text shown above, `screen.add_note.correct_about`. The saved text starts with `screen.record.correction`, the date and the old first line (G-611) |
 
 No signal: saving always works. Engine: `records.add`.
 
@@ -63,7 +65,7 @@ main button "Save".
 |-------|-------|
 | Choosing | `screen.add_photo.{take,choose}` |
 | Making it smaller | `screen.add_photo.shrinking` |
-| Preview | `screen.add_photo.{size,caption}`: the size after shrinking (longest side 1600 pixels) |
+| Preview | `screen.add_photo.{size,caption}`: the size after shrinking (longest side 1600 pixels). With no caption the record says `screen.add_photo.untitled` |
 | Unreadable picture | `screen.add_photo.unreadable` |
 | Saved | `screen.add_note.saved`; pictures go after notes, `screen.add_photo.sends_later` |
 | Camera refused | Choose a picture only, `screen.permission.camera` |
