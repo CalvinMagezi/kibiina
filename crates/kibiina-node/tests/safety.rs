@@ -152,3 +152,42 @@ fn status_says_how_the_circle_was_opened_and_what_each_device_holds() {
     assert_eq!(r.storage[0].entries, 201);
     assert_eq!(r.storage[0].uncounted_bytes, 0);
 }
+
+/// G-282, ADR-0066. Devices do not all update on one day. The older one says
+/// that it is missing something, and who wrote it.
+#[test]
+fn a_record_from_a_newer_build_is_said_and_not_skipped_in_silence() {
+    let t = Tmp::new("newer");
+    let folder = t.path("shared");
+    let mut laptop = Profile::open(&t.path("laptop"), "owner laptop").unwrap();
+    laptop.init("farm").unwrap();
+    laptop.set_folder(&folder).unwrap();
+    let mut phone = Profile::open(&t.path("phone"), "old phone").unwrap();
+    let invite = laptop
+        .invite(&phone.join_request_code(), Role::Writer, &[])
+        .unwrap();
+    phone.join(&invite, Some(&folder)).unwrap();
+    laptop.sync().unwrap();
+    phone.sync().unwrap();
+    assert!(phone.newer_writers().unwrap().is_empty());
+
+    // What a later build might write: a kept file in a layout not known yet.
+    laptop.add("keep.file", "keep/3\npath book.txt\n").unwrap();
+    laptop.sync().unwrap();
+    phone.sync().unwrap();
+    assert_eq!(phone.newer_writers().unwrap(), ["creator"]);
+    let reasons = phone.status().unwrap().health.reasons;
+    assert!(
+        reasons.iter().any(|r| r.contains("newer Kibiina")),
+        "{reasons:?}"
+    );
+    assert!(
+        laptop.newer_writers().unwrap().is_empty(),
+        "not about itself"
+    );
+
+    // An app cannot take a kind that would look like that by mistake.
+    let e = phone.add("app.note", "mine").unwrap_err();
+    assert!(e.to_string().contains("belong to Kibiina"), "{e}");
+    phone.add("farm.note", "fine").unwrap();
+}

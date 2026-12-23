@@ -215,6 +215,9 @@ pub fn run(
             hub::human_bytes(n.free)
         );
     }
+    if let Ok(Some(m)) = p.newer_note() {
+        println!("  {}", crate::clean(&m));
+    }
     let names = kept::names(p);
     for other in &r.rivals {
         println!(

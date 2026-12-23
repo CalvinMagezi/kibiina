@@ -597,6 +597,9 @@ fn after_sync(p: &Profile, home: &Path, roads: &[hub::Road], hub_answers: bool) 
     if let Some(m) = hub_secret::follow(p, home) {
         println!("{m}");
     }
+    if let Ok(Some(m)) = p.newer_note() {
+        println!("{}", clean(&m));
+    }
 }
 
 /// Tell the hub who the circle has, when this device is the one to say.

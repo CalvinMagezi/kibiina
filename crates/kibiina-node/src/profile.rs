@@ -32,6 +32,7 @@ use kibiina_sync::{BlindStore, DirBlindStore, Keys, MemBlindStore, SyncReport};
 
 use crate::bundle::{Files, decode_bundle, encode_bundle};
 use crate::code::{Invite, JoinRequest};
+use crate::newer::own_kind;
 use crate::recover::Turn;
 use crate::snapshot::{
     self, Mark, NoteVerifier, OpenReport, SNAPSHOT_KEY, Snapshot, chain_start, chain_step,
@@ -893,6 +894,7 @@ impl Profile {
 
     /// Add a record of an app-defined kind. The text is the payload.
     pub fn add(&mut self, kind: &str, text: &str) -> Result<Entry, Error> {
+        own_kind(kind)?;
         self.write_entry(EntryClass::Data, kind, text.as_bytes())
     }
 
@@ -900,6 +902,7 @@ impl Profile {
     /// history is opened once, not once for each (G-190), and they are saved
     /// together: all of them or none.
     pub fn add_many(&mut self, kind: &str, texts: &[&str]) -> Result<usize, Error> {
+        own_kind(kind)?;
         if texts.is_empty() {
             return Ok(0);
         }

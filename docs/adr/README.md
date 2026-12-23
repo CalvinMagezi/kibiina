@@ -51,5 +51,6 @@ says it supersedes the old one.
 | 0049 | Kept files: old versions, changes made apart, and a sweep that does not trust dates | accepted |
 | 0050 | Our own Kibiina app for Android, Windows and macOS | accepted |
 | 0065 | A carried file can bring a device back | accepted |
+| 0066 | Say when a newer build wrote something | accepted |
 
 Format: Context, Decision, Consequences, and what would make us revisit.
