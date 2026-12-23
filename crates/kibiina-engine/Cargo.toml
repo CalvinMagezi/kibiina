@@ -21,6 +21,10 @@ kibiina-sync = { path = "../kibiina-sync" }
 # wrapper, so the workspace's ban on unsafe code holds.
 rustix = { version = "1", features = ["fs"] }
 
+[target.'cfg(windows)'.dependencies]
+# Free disk space on Windows. The same version the command line uses.
+fs4 = "~1.0.0"
+
 [dev-dependencies]
 kibiina-testkit = { path = "../kibiina-testkit" }
 

@@ -10,7 +10,7 @@ use crate::api::transfer::read_bundle;
 use crate::contract::{Failure, PROTOCOL, SOURCES};
 use crate::fail;
 use crate::home;
-use crate::home::write_owner_only;
+use crate::home::write_carried;
 use crate::hub::{self, Fault};
 use crate::json::Json;
 use crate::road;
@@ -337,7 +337,7 @@ impl Carried {
         let mut beside = path.as_os_str().to_owned();
         beside.push(".part");
         let beside = std::path::PathBuf::from(beside);
-        write_owner_only(&beside, &bytes).map_err(|e| fail::file(&e))?;
+        write_carried(&beside, &bytes).map_err(|e| fail::file(&e))?;
         Ok(Self {
             path: path.to_path_buf(),
             beside,
@@ -348,8 +348,8 @@ impl Carried {
     /// Put the newer bytes in the old file's place. The restore is done by now,
     /// so a failure here goes to the log and does not undo it.
     fn keep(&self, newer: &[u8]) {
-        let done = write_owner_only(&self.beside, newer)
-            .and_then(|()| std::fs::rename(&self.beside, &self.path));
+        let done = write_carried(&self.beside, newer)
+            .and_then(|()| kibiina_sync::place::replace(&self.beside, &self.path));
         if let Err(e) = done {
             eprintln!("kibiina-engine: the carried file was not updated: {e}");
         }

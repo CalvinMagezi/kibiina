@@ -293,7 +293,7 @@ impl Ledger {
         // Not `hub.tmp`: the roster beside it is saved through that name.
         let tmp = path.with_extension("shares.tmp");
         fs::write(&tmp, g.render())?;
-        fs::rename(&tmp, path)
+        kibiina_sync::place::replace(&tmp, path)
     }
 
     /// The upload came to nothing.

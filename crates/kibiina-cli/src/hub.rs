@@ -187,6 +187,11 @@ pub fn serve(
     );
     println!("Listening on {}.", h.bound);
     let local = h.bound.ip().is_loopback();
+    if cfg!(windows) && !local {
+        println!(
+            "Windows may ask whether to let Kibiina receive connections. Allow it on private networks, or your other devices cannot reach this one. If you were not asked and they cannot: Windows Security, Firewall, Allow an app through firewall."
+        );
+    }
     if local {
         println!(
             "Only this device can reach it. To let your other devices in, stop it and run `kibiina hub --lan`."

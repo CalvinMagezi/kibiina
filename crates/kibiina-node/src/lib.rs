@@ -20,6 +20,8 @@ pub mod keep_history;
 #[cfg(feature = "native")]
 mod keep_links;
 #[cfg(feature = "native")]
+mod keep_names;
+#[cfg(feature = "native")]
 pub mod keep_space;
 #[cfg(feature = "native")]
 pub mod keep_sweep;
