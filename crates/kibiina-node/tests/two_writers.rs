@@ -29,5 +29,7 @@ fn records_added_from_two_profiles_at_once_are_all_saved() {
     }
     let p = Profile::open(&home, "farm phone").unwrap();
     assert_eq!(p.list().unwrap().len(), 80);
+    // Windows cannot remove a file that is still open.
+    drop(p);
     std::fs::remove_dir_all(&home).unwrap();
 }
