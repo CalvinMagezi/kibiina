@@ -160,3 +160,89 @@ pub fn find_pointer(
     }
     Ok(None)
 }
+
+// ---- key drops (ADR-0039) ------------------------------------------------------
+//
+// A member that misses a key cannot name the folders sealed under it, so it may
+// not be able to read far enough into an admin's chain to reach the carry that
+// holds the key. An admin therefore also leaves the key where the member can
+// find it knowing only its own public key. The box is the recovery pointer's:
+// the circle id and keys, sealed to one member.
+//
+// Anyone who can write to the store can leave such a file, so what is in it is
+// only a hint. It says which folders to read. A device believes a key once an
+// entry in its own log bears it out.
+
+/// Domain label for where a member looks for keys left for it (spec 01).
+pub const LABEL_KEY_DROP: &str = "circle/v0/key-drop";
+
+/// Most files a member reads from its directory, and most keys it takes.
+const MAX_DROP_FILES: usize = 64;
+const MAX_DROP_BYTES: usize = 64 * 1024;
+const MAX_DROP_KEYS: usize = 128;
+
+/// The directory a member looks in: 32 hex characters.
+pub fn drop_tag(hasher: &dyn Hasher, circle: &CircleId, member_agreement_public: &[u8]) -> String {
+    let h = hasher.hash(LABEL_KEY_DROP, &[&circle.0, member_agreement_public]);
+    kibiina_core::hex::encode(&h[..16])
+}
+
+/// The name of a drop. It says which keys are inside (by a hash of their
+/// checks), so writing the same keys twice finds the name taken.
+pub fn drop_name(hasher: &dyn Hasher, tag: &str, checks: &[[u8; 32]]) -> String {
+    let mut sorted = checks.to_vec();
+    sorted.sort_unstable();
+    let parts: Vec<&[u8]> = sorted.iter().map(|c| c.as_slice()).collect();
+    let h = hasher.hash(LABEL_KEY_DROP, &parts);
+    format!("{tag}/{}.ptr", kibiina_core::hex::encode(&h[..8]))
+}
+
+/// Leave `keys` for the member who holds `recipient`'s secret.
+pub fn publish_key_drop(
+    store: &dyn BlindStore,
+    name: &str,
+    boxes: &dyn KeyAgreement,
+    recipient: &[u8],
+    circle: &CircleId,
+    keys: &Keys,
+    entropy: &dyn Entropy,
+) -> Result<bool, StoreError> {
+    let sealed = seal(boxes, recipient, circle, keys, entropy)?;
+    store.put_if_absent(name, &sealed)
+}
+
+/// Every key left in `tag` that opens with `secret` and names `circle`. Junk is
+/// skipped.
+pub fn find_key_drops(
+    store: &dyn BlindStore,
+    boxes: &dyn KeyAgreement,
+    tag: &str,
+    secret: &[u8; 32],
+    circle: &CircleId,
+) -> Result<Keys, StoreError> {
+    let mut found = Keys::new();
+    let names = store.list(&format!("{tag}/"))?;
+    for name in names
+        .iter()
+        .filter(|n| n.ends_with(".ptr"))
+        .take(MAX_DROP_FILES)
+    {
+        let Some(bytes) = store.get(name)? else {
+            continue;
+        };
+        if bytes.len() > MAX_DROP_BYTES {
+            continue;
+        }
+        if let Ok(Pointer::Circle(c, keys)) = open(boxes, secret, &bytes) {
+            if c != *circle {
+                continue;
+            }
+            for (epoch, key) in &keys {
+                if found.count() < MAX_DROP_KEYS {
+                    found.insert(*epoch, *key);
+                }
+            }
+        }
+    }
+    Ok(found)
+}

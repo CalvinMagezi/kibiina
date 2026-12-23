@@ -270,10 +270,12 @@ def encode_control(x):
     if k == "circle.create":
         return (head(4, 5) + tstr(x["tag"]) + bstr(h(x["creator_agreement_hex"])) + bstr(h(x["recovery_hex"]))
                 + bstr(h(x["recovery_agreement_hex"])) + by_dev(x["sealed_keys"]))
+    checks = x.get("checks_hex", [])
+    named = lambda cs: head(4, len(cs)) + b"".join(bstr(h(c)) for c in cs) if cs else b""
     if k == "member.add":
-        return (head(4, 6) + bstr(h(x["device_hex"])) + bstr(h(x["agreement_hex"])) + uint(ROLE[x["role"]])
+        return (head(4, 7 if checks else 6) + bstr(h(x["device_hex"])) + bstr(h(x["agreement_hex"])) + uint(ROLE[x["role"]])
                 + tstr(x["label"]) + kinds(x["allowed_kinds"]) + head(4, len(x["sealed_keys"]))
-                + b"".join(head(4, 2) + uint(i["epoch"]) + bstr(h(i["sealed_hex"])) for i in x["sealed_keys"]))
+                + b"".join(head(4, 2) + uint(i["epoch"]) + bstr(h(i["sealed_hex"])) for i in x["sealed_keys"]) + named(checks))
     if k == "member.remove":
         return head(4, 3) + bstr(h(x["device_hex"])) + uint(x["pin"]) + uint(x["new_epoch"])
     if k == "member.pin":
@@ -282,12 +284,15 @@ def encode_control(x):
         return (head(4, 4) + bstr(h(x["device_hex"])) + uint(ROLE[x["role"]]) + kinds(x["allowed_kinds"])
                 + uint(x["pin"]))
     if k == "epoch.rotate":
-        return head(4, 2) + uint(x["new_epoch"]) + by_dev(x["sealed_keys"])
+        check = x.get("check_hex")
+        return (head(4, 3 if check else 2) + uint(x["new_epoch"]) + by_dev(x["sealed_keys"])
+                + (bstr(h(check)) if check else b""))
     if k == "store.config":
         return head(4, 1) + bstr(h(x["sealed_hex"]))
     if k == "epoch.carry":
-        return (head(4, 2) + bstr(h(x["device_hex"])) + head(4, len(x["sealed_keys"]))
-                + b"".join(head(4, 2) + uint(i["epoch"]) + bstr(h(i["sealed_hex"])) for i in x["sealed_keys"]))
+        return (head(4, 3 if checks else 2) + bstr(h(x["device_hex"])) + head(4, len(x["sealed_keys"]))
+                + b"".join(head(4, 2) + uint(i["epoch"]) + bstr(h(i["sealed_hex"])) for i in x["sealed_keys"])
+                + named(checks))
     if k == "recovery.replace":
         return head(4, 3) + bstr(h(x["device_hex"])) + bstr(h(x["agreement_hex"])) + uint(x["pin"])
     raise AssertionError(k)
@@ -463,6 +468,23 @@ def run(v):
         es = [decode_entry(bytes.fromhex(hx)) for hx in i["entries_hex"]]
         assert H("circle/v0/circle-id", es[0]["id"]).hex() == i["circle_id_hex"]
         return "partly checked: entries decode and the circle id matches; verdicts are Rust only"
+    elif vid == "V029":
+        circle, key = bytes.fromhex(i["circle_id_hex"]), bytes.fromhex(i["key_hex"])
+        check = H("circle/v0/key-check", circle, i["epoch"].to_bytes(4, "big"), key)
+        assert check.hex() == x["key_check_hex"]
+        sealed = {"epoch": i["epoch"], "sealed_hex": i["sealed_hex"]}
+        add = {"kind": "member.add", "device_hex": i["device_hex"], "agreement_hex": i["agreement_hex"],
+               "role": "writer", "label": "phone", "allowed_kinds": [], "sealed_keys": [sealed],
+               "checks_hex": [check.hex()]}
+        rotate = {"kind": "epoch.rotate", "new_epoch": i["epoch"], "check_hex": check.hex(),
+                  "sealed_keys": [{"device_hex": i["device_hex"], "sealed_hex": i["sealed_hex"]}]}
+        carry = {"kind": "epoch.carry", "device_hex": i["device_hex"], "sealed_keys": [sealed],
+                 "checks_hex": [check.hex()]}
+        assert encode_control(add).hex() == x["member_add_hex"]
+        assert encode_control(rotate).hex() == x["epoch_rotate_hex"]
+        assert encode_control(carry).hex() == x["epoch_carry_hex"]
+        tag = H("circle/v0/key-drop", circle, bytes.fromhex(i["agreement_hex"]))[:16].hex()
+        assert x["drop_name"] == f"{tag}/{H('circle/v0/key-drop', check)[:8].hex()}.ptr"
     else:
         return "no checker"
     return "ok"

@@ -9,6 +9,7 @@ pub mod bundle;
 pub mod card;
 pub mod checkpoint;
 pub mod code;
+mod drops;
 pub mod health;
 #[cfg(feature = "native")]
 pub mod keep;
