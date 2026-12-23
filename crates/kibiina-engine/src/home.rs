@@ -216,8 +216,14 @@ pub fn delete_own(home: &Path) -> io::Result<()> {
         _ => Ok(()),
     };
     for name in OWN_FOLDERS {
-        gone(fs::remove_dir_all(home.join(name)))?;
-        gone(fs::remove_file(home.join(name)))?;
+        let path = home.join(name);
+        // Some of these names are files (`kept-base`), and removing one as a
+        // folder would stop the whole delete (G-630).
+        gone(match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => fs::remove_dir_all(&path),
+            Ok(_) => fs::remove_file(&path),
+            Err(e) => Err(e),
+        })?;
     }
     // The key last, so a stop half way leaves a home that still opens.
     for name in OWN_FILES.iter().rev() {
@@ -272,8 +278,12 @@ mod tests {
         fs::create_dir_all(d.join("chunks/0")).unwrap();
         fs::write(d.join("device.key"), "x").unwrap();
         fs::write(d.join("holiday.jpg"), "x").unwrap();
+        // Written once a folder is kept: files among the folder names (G-630).
+        fs::write(d.join("kept-base"), "x").unwrap();
+        fs::write(d.join("kept-told"), "x").unwrap();
         delete_own(&d).unwrap();
         assert!(!d.join("device.key").exists() && !d.join("chunks").exists());
+        assert!(!d.join("kept-base").exists() && !d.join("kept-told").exists());
         assert!(d.join("holiday.jpg").exists());
         fs::remove_dir_all(&d).unwrap();
     }
