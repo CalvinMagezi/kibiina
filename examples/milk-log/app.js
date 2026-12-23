@@ -7,7 +7,8 @@ const by = (id) => document.getElementById(id);
 
 function show(records) {
   const list = by("list");
-  list.replaceChildren();
+  // Not replaceChildren: the web view of an older phone does not have it.
+  list.textContent = "";
   let litres = 0;
   const today = new Date().toDateString();
   for (const r of records) {
@@ -66,5 +67,7 @@ by("add").addEventListener("submit", async (event) => {
 });
 
 start().catch(() => {
-  by("who").textContent = "Open this app from inside Kibiina.";
+  by("who").textContent = window.kibiina
+    ? "Something went wrong. Close this and open the app again."
+    : "Open this app from inside Kibiina.";
 });

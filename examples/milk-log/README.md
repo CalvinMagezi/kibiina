@@ -16,6 +16,11 @@ call `kibiinaStarted()` when the first screen works, so a broken update is put
 aside by itself (ADR-0048). There is no network and no inline script. Records
 from other devices are other people's words: set them with `textContent`.
 
+**Write for an old phone.** The page runs in the phone's own web view, which on
+a cheap phone that was never updated may be years old (Chrome 58 on a plain
+Android 8). Do not use newer syntax such as `?.` or newer calls such as
+`replaceChildren`, and try the app on such a phone before handing it out.
+
 ```sh
 kibiina app key new publisher.key
 kibiina app pack examples/milk-log --app milk-log --version 1 --key publisher.key --out milk-log-1.kibapp

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import org.kibiina.app.freeBytes
+import org.kibiina.app.logic.looksLikeApp
 import java.io.File
 import java.io.IOException
 
@@ -61,6 +62,15 @@ fun copyIncoming(context: Context, from: Uri): File {
     }
     return to
 }
+
+/** Is it an app rather than records? The two are handed over the same way. */
+fun holdsApp(file: File): Boolean = runCatching {
+    file.inputStream().use { input ->
+        val start = ByteArray(64)
+        val n = input.read(start)
+        n > 0 && looksLikeApp(start.copyOf(n))
+    }
+}.getOrDefault(false)
 
 /**
  * A saved file to get records back from, copied where the engine can rewrite it (ADR-0065).

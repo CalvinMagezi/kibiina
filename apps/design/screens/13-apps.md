@@ -16,7 +16,8 @@ survive a lost phone, and an update never breaks the only copy.
 
 Title `screen.apps.title`; on More the row is `screen.more.apps`. A button
 `screen.apps.add_file` picks a `.kibapp` file; a file shared to Kibiina from a
-chat lands on the same screen. After adding: `screen.apps.file_added`. No
+chat lands on the same screen, which first asks `screen.apps.add_confirm`.
+After adding: `screen.apps.file_added`. No
 signal: everything already on this phone works. Engine: `apps.list`,
 `apps.add_file`.
 

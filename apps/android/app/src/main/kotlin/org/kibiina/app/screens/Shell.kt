@@ -1,6 +1,8 @@
 package org.kibiina.app.screens
 
 import android.content.Context
+import org.kibiina.app.SHORTCUT
+import org.kibiina.app.logic.isAppName
 import org.kibiina.app.KibiinaApp
 import org.kibiina.app.R
 import org.kibiina.app.ui.Nav
@@ -59,10 +61,18 @@ fun screenFor(route: String): Screen? = when (route) {
     "updates" -> UpdatesScreen()
     "keeper" -> KeeperScreen()
     "carry" -> CarryScreen()
+    "apps" -> AppsScreen()
     "data" -> DataScreen()
     "doctor" -> DoctorScreen()
     "invite" -> InviteScreen()
-    else -> null
+    else -> appScreen(route)
+}
+
+/** `app:<name>` shows one circle app; `open-app:<name>`, from a shortcut, also starts it. */
+private fun appScreen(route: String): Screen? {
+    val openNow = route.startsWith(SHORTCUT)
+    val name = route.removePrefix(if (openNow) SHORTCUT else "app:")
+    return if ((openNow || route.startsWith("app:")) && isAppName(name)) AppScreen(name, openNow) else null
 }
 
 /** The bar at the bottom: always with words under the pictures. */

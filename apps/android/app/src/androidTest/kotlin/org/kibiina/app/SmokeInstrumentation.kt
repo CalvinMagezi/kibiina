@@ -20,6 +20,8 @@ import java.util.concurrent.TimeUnit
  * but the platform: no test libraries. `step=make` makes a circle and a record, `step=check`
  * finds them again after the phone restarted. `step=walk` draws every screen on a real Android,
  * so that one that cannot be drawn fails here; `-e shots 1` also saves a picture of each.
+ * `step=add_app` takes the signed app the test script left in the cache, adds it to the circle
+ * and installs it, so that the script can then open it as a person would (ADR-0058).
  */
 class SmokeInstrumentation : Instrumentation() {
     private lateinit var arguments: Bundle
@@ -40,7 +42,8 @@ class SmokeInstrumentation : Instrumentation() {
                 "make" -> make(app)
                 "check" -> check(app)
                 "walk" -> walk(app)
-                else -> error("say -e step make, check or walk")
+                "add_app" -> addApp(app)
+                else -> error("say -e step make, check, walk or add_app")
             }
             finish(Activity.RESULT_OK, out)
         } catch (e: Throwable) {
@@ -69,6 +72,17 @@ class SmokeInstrumentation : Instrumentation() {
         check(app.hasCircle) { "the app forgot the circle" }
         val total = ask(app, "records.list").getInt("total")
         check(total == 1) { "records after the restart: $total" }
+    }
+
+    private fun addApp(app: KibiinaApp) {
+        app.chooseLanguage("en")
+        Setup.set(app, Setup.DONE)
+        val file = File(app.cacheDir, "test-app.kibapp")
+        val added = ask(app, "apps.add_file", JSONObject().put("path", file.path))
+        val name = added.getString("app")
+        ask(app, "apps.install", JSONObject().put("app", name).put("pin", added.getString("publisher")))
+        app.addedApps = listOf(name)
+        app.prefs.edit().commit()
     }
 
     private fun walk(app: KibiinaApp) {
@@ -101,6 +115,8 @@ class SmokeInstrumentation : Instrumentation() {
             "restore_words" to { RestoreWordsScreen("Test phone") },
             "restore_from" to { RestoreFromScreen(List(8) { "able" }, null) },
             "home" to { HomeScreen() },
+            "apps" to { AppsScreen() },
+            "app" to { AppScreen("milk-log") },
             "problems" to { ProblemsScreen() },
             "records" to { RecordsScreen() },
             "person_filter" to { PersonFilterScreen(listOf(device), null) {} },

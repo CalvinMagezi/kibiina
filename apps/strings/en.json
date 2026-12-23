@@ -646,5 +646,6 @@
   "error.app.withdrawn": "The person who looks after your circle took this app away.",
   "error.app.none_before": "There is no version before this one on this phone.",
   "error.app.too_many": "The app is saving too fast. Wait a moment.",
-  "error.app.closed": "Close this and open the app again."
+  "error.app.closed": "Close this and open the app again.",
+  "screen.apps.add_confirm": "This file is an app. Add it to your circle? Nothing runs until you choose to."
 }

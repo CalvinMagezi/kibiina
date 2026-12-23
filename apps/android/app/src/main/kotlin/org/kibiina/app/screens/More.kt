@@ -30,6 +30,7 @@ class MoreScreen : TabScreen(4) {
     override fun render(page: Page) {
         page.title(words["screen.more.title"])
         fun row(key: String, open: () -> Screen) = page.item(words[key], "") { nav.push(open()) }
+        row("screen.more.apps") { AppsScreen() }
         page.heading(words["screen.more.group_data"])
         row("screen.more.data") { DataScreen() }
         row("screen.more.keeper") { if (nav.isAdmin) KeeperScreen() else LinkScreen() }

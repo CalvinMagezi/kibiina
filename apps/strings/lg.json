@@ -646,5 +646,6 @@
   "error.app.withdrawn": "Oyo alabirira ekibiina kyo aggyeewo puloguramu eno.",
   "error.app.none_before": "Tewali eyasooka ku ssimu eno.",
   "error.app.too_many": "Puloguramu etereka mangu nnyo. Linda katono.",
-  "error.app.closed": "Ggalawo kino oddemu oggulewo puloguramu."
+  "error.app.closed": "Ggalawo kino oddemu oggulewo puloguramu.",
+  "screen.apps.add_confirm": "Fayiro eno puloguramu. Ogyongere mu kibiina kyo? Tewali kikola okutuusa ng'osazeewo."
 }

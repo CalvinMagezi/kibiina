@@ -81,6 +81,10 @@ class HomeScreen : TabScreen(0) {
         failed?.let { page.warning(Sign.WARN, it) }
         val all = problems(state, now)
         if (all.size > 1) page.link(words["screen.home.more_problems"]) { nav.push(ProblemsScreen()) }
+        // One tap to each circle app (ADR-0058).
+        for (app in nav.app.addedApps) {
+            page.secondary(words["screen.apps.open_named", "name" to app]) { nav.push(AppScreen(app, openNow = true)) }
+        }
         facts(page, s)
         val button = first.button
         if (button != null) {

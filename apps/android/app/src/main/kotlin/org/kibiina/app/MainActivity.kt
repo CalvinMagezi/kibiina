@@ -12,7 +12,10 @@ import android.window.OnBackInvokedDispatcher
 import org.json.JSONObject
 import org.kibiina.app.files.TooBig
 import org.kibiina.app.files.copyIncoming
+import org.kibiina.app.files.holdsApp
 import org.kibiina.app.files.incomingFile
+import org.kibiina.app.logic.isAppName
+import org.kibiina.app.screens.AppsScreen
 import org.kibiina.app.screens.CarryInScreen
 import org.kibiina.app.system.KeepService
 import org.kibiina.app.ui.Nav
@@ -24,6 +27,9 @@ import kotlin.concurrent.thread
 private val NOTIFIED = setOf("home", "invite", "people", "updates", "words")
 
 private const val CONFIRM = 1
+
+/** A home screen shortcut to one circle app says `open-app:<name>`. */
+const val SHORTCUT = "open-app:"
 
 /** What a notification says to open. */
 const val EXTRA_OPEN = "open"
@@ -55,7 +61,9 @@ class MainActivity : Activity() {
         takeFile(intent)
     }
 
-    private fun notified(intent: Intent?): String? = intent?.getStringExtra(EXTRA_OPEN)?.takeIf { it in NOTIFIED }
+    private fun notified(intent: Intent?): String? = intent?.getStringExtra(EXTRA_OPEN)?.takeIf {
+        it in NOTIFIED || (it.startsWith(SHORTCUT) && isAppName(it.removePrefix(SHORTCUT)))
+    }
 
     override fun onStart() {
         super.onStart()
@@ -182,10 +190,11 @@ class MainActivity : Activity() {
         val context = applicationContext
         thread {
             val copy = runCatching { copyIncoming(context, uri) }
+            val isApp = copy.map(::holdsApp).getOrDefault(false)
             app.onMain {
                 val failed = copy.exceptionOrNull()
                 val problem = failed?.let { app.words().error(if (it is TooBig) "file.too_large" else "file.not_found") }
-                nav.openWhenReady(CarryInScreen(copy.getOrNull(), problem))
+                nav.openWhenReady(if (isApp) AppsScreen(copy.getOrNull()) else CarryInScreen(copy.getOrNull(), problem))
             }
         }
     }

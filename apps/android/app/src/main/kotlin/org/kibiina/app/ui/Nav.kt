@@ -1,5 +1,6 @@
 package org.kibiina.app.ui
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -78,6 +79,9 @@ class Nav(val app: KibiinaApp) : Engine.Observer {
 
     private var leftAtMs = 0L
 
+    /** A circle app's box is open. It is part of the app, so time in it is not time away. */
+    private var inBox = false
+
     /** The app went out of sight. [nowMs] counts while the phone sleeps. */
     fun left(nowMs: Long) {
         leftAtMs = nowMs
@@ -85,7 +89,7 @@ class Nav(val app: KibiinaApp) : Engine.Observer {
 
     /** Back in sight. A picker or a settings page left open for long is leaving all the same. */
     fun cameBack(nowMs: Long) {
-        if (app.appLock && awayForSystem && leftAtMs > 0 && nowMs - leftAtMs > AWAY_LOCK_MS) locked = true
+        if (app.appLock && awayForSystem && !inBox && leftAtMs > 0 && nowMs - leftAtMs > AWAY_LOCK_MS) locked = true
         leftAtMs = 0
     }
 
@@ -370,6 +374,17 @@ class Nav(val app: KibiinaApp) : Engine.Observer {
             said = words.error("file.not_allowed")
             render()
         }
+    }
+
+    /** Open a circle app's box, and hear when it is gone. */
+    fun openBox(intent: Intent, done: () -> Unit) {
+        pick(intent) { result, _ ->
+            inBox = false
+            // It closed because the phone was left, not by its Close button: lock, as the app does.
+            if (app.appLock && result != Activity.RESULT_OK) locked = true
+            done()
+        }
+        inBox = awayForSystem
     }
 
     fun result(code: Int, resultCode: Int, data: Intent?) {
