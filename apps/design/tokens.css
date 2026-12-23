@@ -1,0 +1,27 @@
+/* Made from tokens.json. Neutral greys until the owner picks colours. */
+:root {
+  --kb-bg: #f7f7f7;
+  --kb-surface: #ffffff;
+  --kb-text: #111111;
+  --kb-text-muted: #4a4a4a;
+  --kb-line: #6e6e6e;
+  --kb-hairline: #d6d6d6;
+  --kb-primary: #1f1f1f;
+  --kb-on-primary: #ffffff;
+  --kb-disabled: #e0e0e0;
+  --kb-on-disabled: #5c5c5c;
+}
+@media (prefers-color-scheme: dark) {
+:root {
+  --kb-bg: #000000;
+  --kb-surface: #1c1c1c;
+  --kb-text: #ffffff;
+  --kb-text-muted: #cfcfcf;
+  --kb-line: #8c8c8c;
+  --kb-hairline: #444444;
+  --kb-primary: #eeeeee;
+  --kb-on-primary: #111111;
+  --kb-disabled: #333333;
+  --kb-on-disabled: #b0b0b0;
+}
+}
