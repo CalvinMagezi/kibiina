@@ -43,12 +43,11 @@ are left, with one new one (G-486). `python3 -I scripts/gaps.py --open` lists th
 Code a cloud session can still write, most urgent first:
 
 - **G-467**, lock the publisher key file with a passphrase. Do this before the real key is made (ADR-0044).
-- **G-120**, a browser without Web Locks lets two windows write.
-- **G-326, G-327**, show which circle an invite came from, and the check number in the browser testbed.
+- **G-326**, show the invite number in the `kibiina` command (the browser does).
 - **G-486, G-466**, fuzz the app delivery readers, and sign the key changes in a carried file.
-- **G-092, G-090, G-353**, a new device on a cheap phone: do the first sync in steps.
+- **G-092, G-090**, a new device on a cheap phone: the browser takes the first sync in parts; opening a long history is still slow.
 - **G-334, G-376, G-377, G-386, G-473**, smaller safety and data cost work.
-- **G-447, G-485, G-483, G-484, G-347**, the local gate misses the browser target, and tests that fail now and then.
+- **G-483, G-347**, a browser scenario that times out now and then. The next failure says what the page was waiting on.
 
 The rest needs a device (below), a key or a reading by a person (G-067, G-069, G-070,
 G-100, G-166, G-181), or a decision or a repository setting (section 2).

@@ -23,7 +23,7 @@
 {"v":1,"id":9,"cmd":"devices.remove","params":{"device_id":"d200000000000000000000000000000000000000000000000000000000000000","confirm":true}}
 {"v":1,"re":9,"ok":false,"error":{"code":"role.not_allowed","params":{}}}
 {"v":1,"id":10,"cmd":"records.add","params":{"text":"Morning milk: 24 litres"}}
-{"v":1,"event":"attention.raised","params":{"code":"clock_wrong"}}
+{"v":1,"event":"attention.raised","params":{"code":"clock_wrong","device_id":"d200000000000000000000000000000000000000000000000000000000000000","device_name":"Manager phone"}}
 {"v":1,"re":10,"ok":true,"result":{"id":"e500000000000000000000000000000000000000000000000000000000000000"}}
 {"v":1,"id":11,"cmd":"words.test","params":{"words":["abandon","ability","able","about","above","absent","absorb","abstract"]}}
 {"v":1,"re":11,"ok":false,"error":{"code":"words.unknown","params":{"position":3}}}

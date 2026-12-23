@@ -15,6 +15,7 @@ export interface RawEngine {
   joinRequestCode(): string;
   joinCheckNumber(): string;
   requestCheckNumber(request: string): string;
+  inviteCheckNumber(invite: string): string;
   takeOverRestoreTurn(): void;
   restoreWaitsToSend(): boolean;
   invite(request: string, role: string, kinds: string[]): string;
@@ -30,6 +31,8 @@ export interface RawEngine {
   setPlace(who: string, place: string): void;
   syncPrefixes(): string[];
   syncWanted(names: string[]): string[];
+  restoreFromBundle(words: string, bytes: Uint8Array): string;
+  syncTake(names: string[], fileNames: string[], files: Uint8Array[]): string;
   syncRun(names: string[], fileNames: string[], files: Uint8Array[]): string;
   takeUploads(): [string, Uint8Array][];
   exportBundle(): Uint8Array;

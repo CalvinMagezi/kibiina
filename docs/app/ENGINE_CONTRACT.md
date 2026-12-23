@@ -69,7 +69,8 @@ background.
 ## Words belong to the app
 
 The engine sends codes and values, never sentences. The app maps them to text in
-`apps/strings`: `error.<code>`, `attention.<code>`, `step.<code>`. Unknown codes
+`apps/strings`: `error.<code>`, `attention.<code>`, `step.<code>`,
+`skip.<why>`, `check.<code>` and `fix.<code>`. Unknown codes
 show the general text for `internal`.
 
 ## Build against the fake engine
@@ -293,10 +294,18 @@ Get the records back on a blank device from the eight words.
 
 ### `records.list`
 
-Records, newest first, up to 100 a page. Kept files are not records.
+Records, newest first, up to 100 a page. Kept files are not records. `photo_path` is a small picture, when there is one.
 
 - Sends: `before?` (string), `limit?` (number), `query?*` (string), `author_id?` (string)
 - Gets: `records` (list of objects of `id` (string), `author_id` (string), `author_name` (string), `ms` (number), `kind` (string), `text*` (string), `photo_path?` (string)), `next?` (string), `total` (number)
+
+### `records.photo`
+
+Get the full photo of a record, from a keeper if it is not here.
+
+- Sends: `id` (string)
+- Gets: `path` (string)
+- Meanwhile: `progress`
 
 ### `records.add`
 
@@ -318,7 +327,7 @@ Kept folders and files. `changed_twice` files were changed on two devices.
 Keep a folder in the circle.
 
 - Sends: `folder` (string), `prune?` (true or false)
-- Gets: `files` (number), `bytes` (number)
+- Gets: `files` (number), `bytes` (number), `skipped` (list of objects of `path` (string), `why` (`link`, `not_a_file`, `bad_name`, `too_large`, `changed_while_reading`, `unreadable`, `local_changes`, `not_available`))
 - Meanwhile: `progress`
 
 ### `files.fetch_plan`
@@ -333,7 +342,7 @@ What fetching would cost, before any data is used.
 Write kept files into a folder. Fails with `confirm.needed` above the agreed size.
 
 - Sends: `folder` (string), `agreed_bytes` (number)
-- Gets: `files` (number), `skipped` (number)
+- Gets: `files` (number), `skipped` (list of objects of `path` (string), `why` (`link`, `not_a_file`, `bad_name`, `too_large`, `changed_while_reading`, `unreadable`, `local_changes`, `not_available`))
 - Meanwhile: `progress`
 
 ### `files.versions`
@@ -351,12 +360,19 @@ Write an old version to a new file.
 - Gets: nothing
 - Meanwhile: `progress`
 
+### `files.tidy_plan`
+
+What tidying would free, and how many pieces stay because nothing else holds them or they are new.
+
+- Sends: `days?` (number)
+- Gets: `bytes` (number), `unsent` (number), `too_new` (number)
+
 ### `files.tidy`
 
 Free sealed copies that a keeper already holds.
 
-- Sends: nothing
-- Gets: `freed_bytes` (number)
+- Sends: `days?` (number)
+- Gets: `freed_bytes` (number), `unsent` (number)
 - Meanwhile: `progress`
 
 ### `files.sweep_plan`
@@ -423,7 +439,7 @@ Stop keeping.
 What the keeper screen shows.
 
 - Sends: nothing
-- Gets: `on` (true or false), `address?` (string), `devices_seen` (number), `used_bytes` (number), `limit_bytes` (number), `warnings` (list of objects of `code` (string))
+- Gets: `on` (true or false), `address?` (string), `devices_seen` (number), `used_bytes` (number), `limit_bytes` (number), `devices` (list of objects of `device_id` (string), `name` (string), `used_bytes` (number), `share_bytes?` (number), `last_seen_ms?` (number)), `warnings` (list of objects of `code` (string))
 
 ### `link.set`
 
@@ -512,7 +528,7 @@ Write everything in a form a person can read, unsealed.
 Check this device and say what to fix.
 
 - Sends: `keeper?` (true or false)
-- Gets: `checks` (list of objects of `code` (string), `ok` (true or false), `fix?` (string))
+- Gets: `checks` (list of objects of `code` (`private_files`, `storage`, `free_space`, `clock`, `in_circle`, `road`, `keeper`, `other_devices`, `words_tested`), `ok` (true or false), `fix?` (`start_or_join`, `link_keeper`, `check_wifi`, `check_folder`, `add_device`, `test_words`, `set_clock`, `free_space`, `restart`, `restore`))
 - Meanwhile: `progress`
 
 ### `report.build`
@@ -531,7 +547,7 @@ A report to share, with names and addresses removed. Shown before it is sent.
 - `peer.seen`: A device was heard from. Carries `device_id` (string), `ms` (number).
 - `pair.request`: Someone scanned this device's pairing code. Carries `for` (number), `invite_id` (string), `request_id` (string), `device_name` (string), `check_number` (string).
 - `pair.check_number`: Show this number; the other screen shows it too. Carries `for` (number), `check_number` (string).
-- `attention.raised`: Something a person should know. Carries `code` (string).
+- `attention.raised`: Something a person should know. Carries `code` (string), `device_id?` (string), `device_name?` (string), `days?` (number), `count?` (number).
 - `attention.cleared`: It is over. Carries `code` (string).
 - `status.changed`: Ask `circle.status` again. Carries nothing.
 - `records.changed`: Ask `records.list` again. Carries nothing.
@@ -591,4 +607,16 @@ A report to share, with names and addresses removed. Shown before it is sent.
 ## Progress steps
 
 `unlock`, `connect`, `search`, `check`, `send`, `fetch`, `write`, `wait_approval`, `wait_network`.
+
+## Why a file was left out
+
+`link`, `not_a_file`, `bad_name`, `too_large`, `changed_while_reading`, `unreadable`, `local_changes`, `not_available`.
+
+## Doctor checks
+
+`private_files`, `storage`, `free_space`, `clock`, `in_circle`, `road`, `keeper`, `other_devices`, `words_tested`.
+
+## Doctor fixes
+
+`start_or_join`, `link_keeper`, `check_wifi`, `check_folder`, `add_device`, `test_words`, `set_clock`, `free_space`, `restart`, `restore`.
 <!-- end generated -->
