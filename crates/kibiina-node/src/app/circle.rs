@@ -24,7 +24,7 @@ use kibiina_crypto::Suite;
 use kibiina_sync::BlindStore;
 
 use super::install::{Checked, Installer, Refusal};
-use super::release::{Carried, SignedRelease};
+use super::release::{Carried, Manifest, SignedRelease};
 use crate::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, chunk_size};
 use crate::keep::write_atomic;
 use crate::profile::{Profile, io};
@@ -130,6 +130,36 @@ pub struct UpdateReport {
     pub reused_bytes: u64,
     /// Releases in the circle that were passed over, with the reason.
     pub passed_over: Vec<String>,
+    /// The installed release does not follow the one this device had (G-244).
+    pub missed: bool,
+}
+
+/// Signature checks one member's releases may fail before the rest of theirs
+/// are not looked at (G-238). An honest device never fails one.
+const BAD_SIGNATURES_PER_AUTHOR: usize = 4;
+
+/// Say each reason once, with how often, so junk cannot fill the screen.
+fn tally(reasons: &[String]) -> Vec<String> {
+    let mut seen: Vec<(&str, usize)> = Vec::new();
+    for r in reasons {
+        match seen.iter_mut().find(|(s, _)| *s == r.as_str()) {
+            Some((_, n)) => *n += 1,
+            None => seen.push((r, 1)),
+        }
+    }
+    let more = seen.len().saturating_sub(5);
+    let mut out: Vec<String> = seen
+        .into_iter()
+        .take(5)
+        .map(|(r, n)| match n {
+            1 => r.to_string(),
+            _ => format!("{r} ({n} times)"),
+        })
+        .collect();
+    if more > 0 {
+        out.push(format!("and {more} other reasons"));
+    }
+    out
 }
 
 impl Profile {
@@ -220,7 +250,7 @@ impl Profile {
         store: Option<&dyn BlindStore>,
         pin: Option<[u8; 32]>,
     ) -> Result<UpdateReport, Refusal> {
-        let (mut offers, unreadable) = self
+        let (offers, unreadable) = self
             .app_offers()
             .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
         let mut report = UpdateReport {
@@ -228,32 +258,59 @@ impl Profile {
             fetched_bytes: 0,
             reused_bytes: 0,
             passed_over: Vec::new(),
+            missed: false,
         };
+        let mut reasons = Vec::new();
         if unreadable > 0 {
-            report
-                .passed_over
-                .push(format!("{unreadable} entries that are not valid releases"));
+            reasons.push(format!("{unreadable} entries that are not valid releases"));
         }
         // Newest version first. The order the entries were written in does not
         // matter: a writer cannot make an older release win (ADR-0033).
+        let trusted = inst.pin().or(pin);
         let mut no_pin = false;
+        let mut bad: BTreeMap<DeviceId, usize> = BTreeMap::new();
+        let mut checked_before: BTreeMap<Vec<u8>, Result<Checked, Refusal>> = BTreeMap::new();
         let mut found: BTreeMap<u64, Vec<(Checked, Vec<BlobRef>)>> = BTreeMap::new();
-        offers.retain(|o| {
-            o.release
-                .open()
-                .ok()
-                .flatten()
-                .is_some_and(|x| x.manifest.app == inst.app())
-        });
-        for o in offers {
-            match inst.check(&o.release, pin) {
+        for o in offers.into_iter().rev() {
+            // Cheap checks before the costly ones: which app, then whose keys.
+            // Both are read unchecked here and checked again with the
+            // signatures, so a lie only gets the entry passed over.
+            let Ok(manifest) = Manifest::decode(&o.release.manifest_bytes) else {
+                reasons.push("an entry that is not a valid release".to_string());
+                continue;
+            };
+            if manifest.app != inst.app() {
+                continue;
+            }
+            if let Some(want) = trusted {
+                let got = o.release.identity().fingerprint();
+                if want != got {
+                    reasons.push(Refusal::WrongPublisher { want, got }.to_string());
+                    continue;
+                }
+            }
+            if bad.get(&o.author).copied().unwrap_or(0) >= BAD_SIGNATURES_PER_AUTHOR {
+                reasons.push("more from a device whose releases did not verify".to_string());
+                continue;
+            }
+            // The same release carried twice is checked once.
+            let result = checked_before
+                .entry(o.release.encode())
+                .or_insert_with(|| inst.check(&o.release, pin))
+                .clone();
+            match result {
                 Ok(c) => found
                     .entry(c.opened.manifest.version)
                     .or_default()
                     .push((c, o.blobs)),
                 Err(Refusal::AlreadyCurrent | Refusal::OlderThanSeen { .. }) => {}
                 Err(Refusal::NoPin) => no_pin = true,
-                Err(other) => report.passed_over.push(other.to_string()),
+                Err(other) => {
+                    if matches!(other, Refusal::Damaged(_)) {
+                        *bad.entry(o.author).or_default() += 1;
+                    }
+                    reasons.push(other.to_string());
+                }
             }
         }
         if found.is_empty() && no_pin {
@@ -262,15 +319,15 @@ impl Profile {
             return Err(Refusal::NoPin);
         }
         let Some((version, candidates)) = found.into_iter().next_back() else {
+            report.passed_over = tally(&reasons);
             return Ok(report);
         };
         // Two different releases under one number: the publisher made a mistake
         // or its key is in two hands. Take neither and say so.
         let first = candidates[0].0.opened.id;
         if candidates.iter().any(|(c, _)| c.opened.id != first) {
-            report
-                .passed_over
-                .push(Refusal::SameNumberOtherRelease { version }.to_string());
+            reasons.push(Refusal::SameNumberOtherRelease { version }.to_string());
+            report.passed_over = tally(&reasons);
             return Ok(report);
         }
         // The same release may be in the circle more than once, carried by
@@ -278,10 +335,17 @@ impl Profile {
         let mut last = None;
         for (checked, blobs) in candidates {
             match self.app_fetch(inst, store, &checked, &blobs, &mut report) {
-                Ok(()) => return Ok(report),
+                Ok(()) => {
+                    report.passed_over = tally(&reasons);
+                    return Ok(report);
+                }
                 Err(e) => {
-                    report.passed_over.push(e.to_string());
-                    last = Some(e);
+                    reasons.push(e.to_string());
+                    // A store that cannot be read is what the person needs to
+                    // hear, whatever a later copy of the release says.
+                    if !matches!(last, Some(Refusal::Road(_))) {
+                        last = Some(e);
+                    }
                 }
             }
         }
@@ -321,8 +385,10 @@ impl Profile {
             } else {
                 match self
                     .keep_pieces(blob, store.as_slice())
-                    .map_err(|e| Refusal::Damaged(format!("{e:?}")))?
-                {
+                    .map_err(|e| match e {
+                        Error::Storage(why) => Refusal::Road(why),
+                        other => Refusal::Damaged(format!("{other:?}")),
+                    })? {
                     Some(p) => self
                         .blob_open(blob, &p)
                         .map_err(|e| Refusal::Damaged(format!("{e:?}")))?,
@@ -343,6 +409,7 @@ impl Profile {
             return Ok(());
         }
         let s = inst.activate(checked)?;
+        report.missed = s.missed;
         report.outcome = Outcome::Updated {
             from: s.was,
             to: s.version,

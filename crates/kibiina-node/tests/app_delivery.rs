@@ -70,6 +70,7 @@ fn release(key: &ReleaseKey, version: u64, js_salt: usize, prev: Option<[u8; 32]
             created_ms: 1_800_000_000_000 + version,
             prev,
             entry: "index.html",
+            allow_secrets: &[],
         },
         app_files(js_salt),
         &OsEntropy,
@@ -167,6 +168,7 @@ fn a_release_cannot_be_made_of_files_that_would_be_refused() {
         created_ms: 0,
         prev: None,
         entry: "index.html",
+        allow_secrets: &[],
     };
     let go = |files: Vec<(&str, &[u8])>, input: &PackInput<'_>| {
         pack(
@@ -196,6 +198,7 @@ fn a_release_cannot_be_made_of_files_that_would_be_refused() {
             created_ms: 0,
             prev: None,
             entry: "index.html",
+            allow_secrets: &[],
         }
     };
     assert!(go(vec![("index.html", b"x")], &zero).is_err());
@@ -207,6 +210,7 @@ fn a_release_cannot_be_made_of_files_that_would_be_refused() {
             created_ms: 0,
             prev: None,
             entry: "index.html",
+            allow_secrets: &[],
         }
     };
     assert!(go(vec![("index.html", b"x")], &upper).is_err());
@@ -271,6 +275,7 @@ fn install_from_a_carried_file_and_the_pin_decides_who_may_publish() {
             created_ms: 0,
             prev: None,
             entry: "index.html",
+            allow_secrets: &[],
         },
         vec![("index.html".into(), b"x".to_vec())],
         &OsEntropy,
@@ -435,9 +440,13 @@ fn old_files_are_cleaned_but_the_step_back_stays() {
         prev = Some(id_of(&c));
         inst.install_carried(&c, Some(pin_of(&k))).unwrap();
     }
-    let freed = inst.clean().unwrap();
-    // Versions 1 and 2 had a script each that only they used.
-    assert!(freed.bytes >= 2 * 180_000, "freed {freed:?}");
+    // Each update already removed what only older versions used (G-247).
+    assert_eq!(inst.clean().unwrap().files, 0);
+    let objects = std::fs::read_dir(t.path("apps").join("dairy").join("objects"))
+        .unwrap()
+        .count();
+    // Four files do not change, and two versions keep a script each.
+    assert_eq!(objects, 6);
     let back = inst.rollback().unwrap();
     assert_eq!(back.version, 3);
     assert_eq!(inst.current().unwrap().unwrap().opened.manifest.version, 3);

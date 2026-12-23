@@ -1078,33 +1078,27 @@ fn a_record_added_while_sync_every_runs_reaches_the_other_device() {
 /// G-287. A reader that stops early (`kibiina help | head -1`) is not an error
 /// in this program. It ends quietly, with no panic text, and exits the way a
 /// command killed by a closed pipe does (141).
+#[cfg(unix)]
 #[test]
 fn a_closed_pipe_ends_quietly() {
+    use std::os::fd::OwnedFd;
+    use std::os::unix::net::UnixStream;
     use std::process::Stdio;
     let base = scratch("pipe");
     let home = base.join("a").to_string_lossy().into_owned();
     kibiina(&["init", "farm", "--home", &home]);
     for args in [vec!["help"], vec!["status", "--home", &home]] {
-        // A pipe whose reader is already gone when the command starts. Closing
-        // it after the start was a race: on a busy machine `help` had written
-        // everything first and ended 0. The write end is the input of a process
-        // that has finished.
-        let mut reader = Command::new(env!("CARGO_BIN_EXE_kibiina"))
-            .arg("--version")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .spawn()
-            .expect("the kibiina binary runs");
-        let closed = reader.stdin.take().unwrap();
-        reader.wait().unwrap();
-        let out = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+        // The reader is gone before the command starts, so it cannot finish
+        // writing first however busy the machine is (G-379).
+        let (reader, writer) = UnixStream::pair().unwrap();
+        drop(reader);
+        let child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
             .args(&args)
-            .stdout(closed)
+            .stdout(Stdio::from(OwnedFd::from(writer)))
             .stderr(Stdio::piped())
             .spawn()
-            .expect("the kibiina binary runs")
-            .wait_with_output()
-            .unwrap();
+            .expect("the kibiina binary runs");
+        let out = child.wait_with_output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
             !err.contains("panicked") && !err.contains("Broken pipe") && err.is_empty(),
