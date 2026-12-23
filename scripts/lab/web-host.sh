@@ -50,7 +50,7 @@ case "$tunnel" in auto|tailscale|cloudflared|none) ;; *) echo "--tunnel must be 
 command -v node >/dev/null 2>&1 || { echo "node is needed (the shared place is a small Node program)" >&2; exit 69; }
 
 dist="$repo/examples/ledger-pwa/dist"
-if [ ! -f "$dist/release.json" ]; then
+if [ ! -f "$dist/release.kib" ]; then
   echo "== building the app (needs the wasm tools, see scripts/build-web.sh)"
   (cd "$repo" && ./scripts/build-web.sh) || { echo "the build failed. Fix it or copy a built dist/ into $dist" >&2; exit 70; }
 fi

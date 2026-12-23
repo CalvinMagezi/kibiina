@@ -146,7 +146,10 @@ registers and goes active, and **after the server was stopped the page still
 opened from its worker**. The same script checks that an open page keeps its
 version during an update and that a version which does not start is put aside. So the server is needed to update, not to run.
 
-Not checked: Safari and iOS (no way to run the command there, G-232), Chrome on
+A device with only a browser does not run `app serve`. Its guard worker reads
+the same release from a web host and applies the same rules (ADR-0061).
+
+Not checked: Safari and iOS (G-822), Chrome on
 a real Android phone after a restart (G-242), and install to the home screen.
 
 ## Numbers measured here
@@ -217,9 +220,12 @@ Add each result to `LAB-RUN-1.md` under the device.
 
 | Path | What |
 |------|------|
-| `crates/kibiina-node/src/app/keys.rs` | the working key, the spare on 24 words, the key change (ADR-0044) |
-| `crates/kibiina-node/src/app/release.rs` | the manifest, the two signatures, the carried file, `pack` |
-| `crates/kibiina-node/src/app/install.rs` | the pin, the rules, stage and switch, rollback, clean |
+| `crates/kibiina-release/src/keys.rs` | the working key, the spare on 24 words, the key change (ADR-0044) |
+| `crates/kibiina-release/src/release.rs` | the manifest, the two signatures, the carried file |
+| `crates/kibiina-release/src/rules.rs`, `trial.rs` | who may publish, which version runs, did it start |
+| `crates/kibiina-node/src/app/pack.rs` | `pack` |
+| `crates/kibiina-node/src/app/install.rs` | the files: stage and switch, rollback, clean |
+| `crates/kibiina-guard`, `packages/kibiina-web/guard` | the browser's guard worker (ADR-0061) |
 | `crates/kibiina-node/src/app/circle.rs` | `app.release` entries, `app_put`, `app_update` |
 | `crates/kibiina-node/src/app/serve.rs` | the loopback server and the port of each app |
 | `crates/kibiina-node/src/app/trial.rs` | did the new version start |

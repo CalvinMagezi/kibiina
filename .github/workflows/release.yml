@@ -3,6 +3,10 @@ name: release
 # DRAFT release. A person reads the draft and publishes it. See docs/RELEASING.md.
 #   git tag v0.0.1 && git push origin v0.0.1     makes a draft release
 #   Run workflow (Actions tab)                   a dry run: builds and tests, publishes nothing
+#
+# Linux and macOS are two roads that never wait for each other (G-488, ADR-0050): GitHub is often
+# short of Mac runners, and that must not hold back the Linux files. Linux makes SHA256SUMS. The
+# Macs make their own SHA256SUMS-macos, signed separately, and only while the release is a draft.
 on:
   push:
     tags: ['v[0-9]*']
@@ -113,9 +117,8 @@ jobs:
         include:
           - { target: x86_64-unknown-linux-musl, os: ubuntu-24.04, native: true }
           - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm, native: true }
-          - { target: aarch64-apple-darwin, os: macos-15, native: true }
-          - { target: x86_64-apple-darwin, os: macos-15, native: false } # cross-built: not run here
-    steps:
+    # The macOS job runs these same steps (the anchor), so the two cannot drift apart.
+    steps: &build_steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
@@ -175,7 +178,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
-        run: gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          # Never add to, or replace in, a release that a person has already published.
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft --repo "$GITHUB_REPOSITORY")" != true ]; then
+            echo "::error::$TAG is already published, so these files are not added to it"; exit 1
+          fi
+          gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
 
   # Builds one target twice from the same commit, in folders with different names, and compares
   # the bytes, then compares them with the file the build job made on another machine. No signed
@@ -222,9 +230,10 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           mkdir -p sums out
-          gh release download "$TAG" --pattern '*.sha256' --dir sums --repo "$GITHUB_REPOSITORY"
+          # Linux only: the Mac files may be arriving at the same time, and have their own list.
+          gh release download "$TAG" --pattern '*-linux-musl.tar.gz.sha256' --dir sums --repo "$GITHUB_REPOSITORY"
           count="$(find sums -name '*.sha256' | wc -l)"
-          if [ "$count" -ne 4 ]; then echo "expected 4 checksum files, found $count"; exit 1; fi
+          if [ "$count" -ne 2 ]; then echo "expected 2 checksum files, found $count"; exit 1; fi
           # The key comes from the tagged commit. sed's delimiter is # because a key never holds one.
           key="$(cat release/allowed_signers)"
           sed -e "s#__KIBIINA_REPO__#$GITHUB_REPOSITORY#g" -e "s#__KIBIINA_VERSION__#$VERSION#g" \
@@ -234,4 +243,51 @@ jobs:
           # install.sh is signed too, because it is the file a person runs.
           { cat sums/*.sha256; (cd out && sha256sum install.sh); } | sort -k 2 > out/SHA256SUMS
           cat out/SHA256SUMS
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft --repo "$GITHUB_REPOSITORY")" != true ]; then
+            echo "::error::$TAG is already published, so its list is not replaced"; exit 1
+          fi
           gh release upload "$TAG" out/SHA256SUMS out/install.sh --clobber --repo "$GITHUB_REPOSITORY"
+
+  # ---- the macOS road. Nothing above may ever `need` a job below this line. ----
+
+  build-macos:
+    name: Build ${{ matrix.target }}
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: write # uploads files to the draft release, tags only
+      id-token: write # lets the attestation step ask for a short-lived signing certificate, tags only
+      attestations: write # stores the build record for each tarball, tags only
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-15, native: true }
+          - { target: x86_64-apple-darwin, os: macos-15, native: false } # cross-built: not run here
+    steps: *build_steps
+
+  finish-macos:
+    name: macOS checksums
+    needs: [prepare, build-macos]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # adds the Mac list to the draft release
+    steps:
+      - name: SHA256SUMS-macos
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p sums
+          gh release download "$TAG" --pattern '*-apple-darwin.tar.gz.sha256' --dir sums --repo "$GITHUB_REPOSITORY"
+          count="$(find sums -name '*.sha256' | wc -l)"
+          if [ "$count" -ne 2 ]; then echo "expected 2 checksum files, found $count"; exit 1; fi
+          cat sums/*.sha256 | sort -k 2 > SHA256SUMS-macos
+          cat SHA256SUMS-macos
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft --repo "$GITHUB_REPOSITORY")" != true ]; then
+            echo "::error::$TAG is already published, so the Mac list is not added to it"; exit 1
+          fi
+          gh release upload "$TAG" SHA256SUMS-macos --clobber --repo "$GITHUB_REPOSITORY"

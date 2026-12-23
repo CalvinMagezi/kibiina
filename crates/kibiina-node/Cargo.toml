@@ -12,13 +12,14 @@ publish.workspace = true
 kibiina-backup = { path = "../kibiina-backup" }
 kibiina-core = { path = "../kibiina-core" }
 kibiina-crypto = { path = "../kibiina-crypto" }
+kibiina-release = { path = "../kibiina-release", optional = true }
 kibiina-store = { path = "../kibiina-store", default-features = false }
 kibiina-sync = { path = "../kibiina-sync" }
 
 [features]
 default = ["native", "pq-checkpoint"]
 # Keys in a file and SQLite on disk. Off for the browser build.
-native = ["kibiina-store/sqlite"]
+native = ["kibiina-store/sqlite", "dep:kibiina-release"]
 # Opens a few private parsers to crates/kibiina-fuzz. Never for production.
 fuzzing = []
 # Checkpoints carry a second, post-quantum signature (ADR-0019 point 3). Off for the
