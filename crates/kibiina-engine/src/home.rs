@@ -197,6 +197,7 @@ pub const OWN_FILES: &[&str] = &[
     "hub-link.line",
     "hub-roster.sent",
     "hub-secret.sent",
+    "hub.seen",
     STATE,
 ];
 pub const OWN_FOLDERS: &[&str] = &["chunks", "apps", "hub-store", "kept-base", "kept-told"];
