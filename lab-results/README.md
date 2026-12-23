@@ -11,4 +11,4 @@ Rules:
 - Text only. No photos, no databases, no logs, no binaries.
 - A plain label for the device. No names of people, places or accounts. The scripts remove your home folder, user name and computer name from what they write. Read the file before you commit it.
 - Do not edit a result afterwards. Add a new file for the next run and say what changed.
-- Anything surprising goes in `docs/GAPS.md` as its own gap, with the file name.
+- Anything surprising gets its own file in `docs/gaps/`, with the result's file name.

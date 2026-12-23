@@ -109,7 +109,7 @@ bundles go to the byte readers.
 
 libFuzzer writes the input to `$KIBIINA_FUZZ_DIR/artifacts/<target>/`. Replay
 it with `./scripts/fuzz.sh replay <target> <file>`, or paste the bytes into a
-unit test next to the code. Before fixing it, add a row to `docs/GAPS.md`
+unit test next to the code. Before fixing it, add a file in `docs/gaps/`
 (hard rule: every surprise goes in the same session). Fix it in its own small
 change with a regression test that fails without the fix. Do not change a wire
 format to fix a reader: tighten the reader.

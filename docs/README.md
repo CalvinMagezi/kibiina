@@ -37,7 +37,7 @@ Pick the line that sounds like you.
 | `LINK-BUDGET.md` | what a sync costs in bytes, time and shillings on weak and costly links, measured |
 | `THREAT_MODEL.md` | what Kibiina does and does not protect |
 | `RED-TEAM-2026-12.md` | an adversarial read of the code, ranked, with what was fixed and what is open |
-| `GAPS.md` | everything surprising we found, numbered, with its status |
+| `GAPS.md`, `gaps/` | everything surprising we found, one file each, with its status |
 | `OPEN_QUESTIONS.md` | decisions waiting on the maintainers, with defaults |
 | `NEXT.md` | the ordered checklist of what to do next |
 | `HANDOVER.md` | state of things for a session starting fresh |

@@ -101,7 +101,7 @@ at the first checkpoint. Do not apply them without the maintainers' yes.
 - One branch per task, small commits, a pull request for each. The gates run in CI
   (`.github/workflows/check.yml`) and must pass.
 - Stop at each checkpoint in the brief and summarise in plain words for the maintainer.
-- Every surprise goes to `docs/GAPS.md` before it is fixed.
+- Every surprise gets a file in `docs/gaps/` before it is fixed (`docs/GAPS.md`).
 - The two questions to ask of every choice: what problem does this solve for the
   farm, and does the same design still hold on the estate? Say who it helps and
   what it costs the people this is for.
