@@ -2,6 +2,7 @@
 //! over `kibiina_node::app`. Most verbs need no circle: a release can be made
 //! on one machine, carried by any road and installed on another.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use kibiina_core::hex;
@@ -9,12 +10,13 @@ use kibiina_crypto::{OsEntropy, passlock};
 use kibiina_node::Profile;
 use kibiina_node::app::keyfile::{self, KeyFileError, leads_to};
 use kibiina_node::app::keys::MAX_CHANGES;
+use kibiina_node::app::release::Manifest;
 use kibiina_node::app::rule::Rule;
 use kibiina_node::app::serve::{Server, choose_port, remember_port, remembered_port};
 use kibiina_node::app::{
     Applied, Carried, Installer, KeyChange, Outcome, PackInput, Refusal, ReleaseKey, SpareKey,
-    UpdateReport, find_secrets, pack, parse_fingerprint, promises_to_confirm, read_folder,
-    show_fingerprint,
+    UpdateReport, file_hash, find_secrets, pack, parse_fingerprint, promises_to_confirm,
+    read_folder, show_fingerprint,
 };
 
 use super::{Args, friendly, hub};
@@ -273,6 +275,32 @@ fn say_rule(rule: &Rule) {
     );
 }
 
+/// Is the release exactly this folder? A witness who built or read the app says
+/// so here, because a release cannot be tried before it is approved.
+fn same_as(m: &Manifest, folder: &str) -> Result<(), String> {
+    let (files, _) = read_folder(Path::new(folder)).map_err(|e| friendly::plain(&e))?;
+    let mut here: BTreeMap<&str, [u8; 32]> = files
+        .iter()
+        .map(|(path, bytes)| (path.as_str(), file_hash(bytes)))
+        .collect();
+    let mut differ: Vec<&str> = m
+        .files
+        .iter()
+        .filter(|f| here.remove(f.path.as_str()) != Some(f.hash))
+        .map(|f| f.path.as_str())
+        .collect();
+    differ.extend(here.keys());
+    if differ.is_empty() {
+        return Ok(());
+    }
+    for path in differ {
+        println!("  differs: {path}");
+    }
+    Err(format!(
+        "the release is not the folder {folder}. Nothing was approved"
+    ))
+}
+
 /// `app approve`: a witness's yes to one release.
 fn approve(a: &Args, file: &str) -> Result<(), String> {
     let e = |e: kibiina_core::Error| friendly::plain(&e);
@@ -289,6 +317,10 @@ fn approve(a: &Args, file: &str) -> Result<(), String> {
     let Some(rule) = m.rule.clone() else {
         return Err("this release asks for no approval".into());
     };
+    if let Some(folder) = opt(a, "--same-as") {
+        same_as(m, folder)?;
+        println!("The files are the same as in {folder}.");
+    }
     println!(
         "{} version {}: {} files, {} bytes.",
         m.app,
@@ -834,7 +866,9 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
             println!(
                 "kibiina app key witness-id <file>       (to name a witness: key new or change --witness ID [--need N])"
             );
-            println!("kibiina app approve <file> --key <witness key> --out <file>");
+            println!(
+                "kibiina app approve <file> --key <witness key> --out <file> [--same-as <folder>]"
+            );
             println!(
                 "kibiina app key change <old key file or release> --last-good APP=N --out <new key file> [--show]"
             );

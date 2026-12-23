@@ -171,7 +171,7 @@ kibiina app key new publisher.key --witness <id> --witness <id> --need 1 # one o
 # Each release:
 kibiina app pack ./site --app dairy --version 1 --key publisher.key --out v1.kibapp
 # send v1.kibapp to a witness, and tell them the release id by phone
-kibiina app approve v1.kibapp --key witness.key --out v1.kibapp
+kibiina app approve v1.kibapp --key witness.key --out v1.kibapp --same-as ./site
 ```
 
 - Name the witness when you make the key. Adding, changing or dropping one later
@@ -181,8 +181,10 @@ kibiina app approve v1.kibapp --key witness.key --out v1.kibapp
   uses their own words to name another.
 - Name two and need one if a release must not wait for one person's phone or
   travel.
-- A witness should look at the app, or build it, before they approve. The
-  release id shows it is the publisher's release, not that the release is good.
+- A witness should read or build the app before they approve, and give that
+  folder as `--same-as`: it refuses if one file differs. A release cannot be
+  tried on a phone until it is approved. The release id only shows it is the
+  publisher's release, not that the release is good.
 - Each approval adds about 5.4 KB to what a phone downloads.
 
 ## The secure context (measured)

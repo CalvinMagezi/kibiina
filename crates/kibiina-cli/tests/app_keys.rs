@@ -284,7 +284,30 @@ fn a_release_waits_for_the_witness_and_only_the_spare_drops_one() {
     // The publisher's own key is not a witness.
     let (good, said) = approve("v1.kibapp", "one.key", "v1a.kibapp");
     assert!(!good && said.contains("does not ask this key"), "{said}");
-    let (good, said) = approve("v1.kibapp", "witness.key", "v1a.kibapp");
+    // A witness can say which folder they reviewed. Another one stops it.
+    std::fs::create_dir_all(t.0.join("other")).unwrap();
+    std::fs::write(t.0.join("other/index.html"), "<!doctype html>not dairy").unwrap();
+    let reviewed = |folder: &str| {
+        run(
+            &t,
+            &[
+                "app",
+                "approve",
+                "v1.kibapp",
+                "--key",
+                "witness.key",
+                "--out",
+                "v1a.kibapp",
+                "--same-as",
+                folder,
+            ],
+            PASS,
+        )
+    };
+    let (good, said) = reviewed("other");
+    assert!(!good && said.contains("differs: index.html"), "{said}");
+    assert!(!t.0.join("v1a.kibapp").exists());
+    let (good, said) = reviewed("site");
     assert!(good && said.contains("1 of the 1"), "{said}");
     ok(&t, &install, "");
 
