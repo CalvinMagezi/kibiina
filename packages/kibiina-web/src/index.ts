@@ -1,5 +1,5 @@
 export { Kibiina, keepSecret, readSecret } from "./kibiina.js";
-export type { OpenOptions } from "./kibiina.js";
+export type { OpenOptions, SyncProgress } from "./kibiina.js";
 export { HttpStore } from "./http-store.js";
 export { KibiinaError } from "./types.js";
 export { prepareImage } from "./image.js";

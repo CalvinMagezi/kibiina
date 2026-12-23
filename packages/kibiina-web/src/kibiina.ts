@@ -27,12 +27,27 @@ export interface OpenOptions {
   lock?: boolean;
   /** Most photograph bytes this device may add. Default 256 MB. */
   maxBlobBytes?: number;
+  /** Most files of the shared place held in memory at once while catching up. */
+  partFiles?: number;
 }
 
 type Listener = () => void;
 
 const MAX_ROUNDS = 6;
 const FETCH_AT_ONCE = 6;
+/** A long catch-up is read in parts of about this size, each saved before the next (G-092, G-353). */
+const PART_FILES = 48;
+const PART_BYTES = 512 * 1024;
+
+/** How far a long catch-up has got, in files of the shared place. */
+export type SyncProgress = (done: number, total: number) => void;
+
+/** A place in the chain of each author: the names end `<first seq>-<last seq>`, padded. */
+const bySeq = (a: string, b: string): number => {
+  const x = a.slice(a.lastIndexOf("/") + 1);
+  const y = b.slice(b.lastIndexOf("/") + 1);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
 /** Without Web Locks: how often the writing window says it is there, and how long it may be quiet. */
 const BEAT_MS = 2000;
 const STALE_MS = 15000;
@@ -60,6 +75,7 @@ export class Kibiina {
   /** The place under which the state in memory was read. Null where Web Locks do the work. */
   private fence: string | null = null;
   private beat?: ReturnType<typeof setInterval>;
+  private syncing: Promise<unknown> = Promise.resolve();
 
   private constructor(
     private readonly opts: OpenOptions,
@@ -451,18 +467,58 @@ export class Kibiina {
    * this device wrote. Safe to repeat and to cut off. A key change learned on
    * the way needs another round, which this runs.
    */
-  async sync(): Promise<SyncResult> {
+  sync(onProgress?: SyncProgress): Promise<SyncResult> {
+    // One at a time: two running together would fetch the same files twice.
+    const next = this.syncing.then(() => this.syncOnce(onProgress));
+    this.syncing = next.catch(() => undefined);
+    return next;
+  }
+
+  private async syncOnce(onProgress?: SyncProgress): Promise<SyncResult> {
     this.needWriter();
     const store = this.need();
     const total: SyncResult = {
       stored: 0, duplicates: 0, rejected: {}, unreadable: 0, held: 0, uploads: 0,
       forks: 0, newKeys: false, rounds: 0, uploaded: 0, chunksSent: 0, chunksPending: 0,
     };
+    const add = (r: SyncResult) => {
+      total.stored += r.stored;
+      total.duplicates += r.duplicates;
+      total.unreadable += r.unreadable;
+      total.forks += r.forks;
+      for (const [k, v] of Object.entries(r.rejected)) total.rejected[k] = (total.rejected[k] ?? 0) + v;
+    };
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const names = await this.listAll(store, this.engine.syncPrefixes());
-      const wanted = this.engine.syncWanted(names);
-      const fetched = await this.fetchAll(store, wanted);
-      const r = JSON.parse(this.engine.syncRun(names, fetched.names, fetched.files)) as SyncResult;
+      const wanted = this.engine.syncWanted(names).sort(bySeq);
+      // Everything but the last part is taken in and saved as it comes, so a
+      // connection that drops keeps what arrived and the next try goes on.
+      let at = 0;
+      let newKeys = false;
+      let part: { names: string[]; files: Uint8Array[] };
+      for (;;) {
+        part = { names: [], files: [] };
+        let bytes = 0;
+        const most = this.opts.partFiles ?? PART_FILES;
+        while (at < wanted.length && part.names.length < most && bytes < PART_BYTES) {
+          const chunk = wanted.slice(at, at + Math.min(FETCH_AT_ONCE, most));
+          const got = await this.fetchAll(store, chunk);
+          at += chunk.length;
+          part.names.push(...got.names);
+          part.files.push(...got.files);
+          bytes += got.files.reduce((n, f) => n + f.length, 0);
+        }
+        if (at >= wanted.length) break;
+        const t = JSON.parse(this.engine.syncTake(names, part.names, part.files)) as SyncResult;
+        await this.commit();
+        add(t);
+        newKeys ||= t.newKeys;
+        onProgress?.(at, wanted.length);
+        this.emit();
+        // Let the screen draw between parts.
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      const r = JSON.parse(this.engine.syncRun(names, part.names, part.files)) as SyncResult;
       await this.commit();
       const uploads = this.engine.takeUploads();
       for (const [name, bytes] of uploads) {
@@ -470,13 +526,9 @@ export class Kibiina {
         total.uploaded++;
       }
       total.rounds++;
-      total.stored += r.stored;
-      total.duplicates += r.duplicates;
-      total.unreadable += r.unreadable;
+      add(r);
       total.held = r.held;
-      total.forks += r.forks;
-      for (const [k, v] of Object.entries(r.rejected)) total.rejected[k] = (total.rejected[k] ?? 0) + v;
-      if (!r.newKeys) break;
+      if (!r.newKeys && !newKeys) break;
     }
     const blobs = await this.sendPendingChunks(store);
     total.chunksSent = blobs.sent;
@@ -607,7 +659,7 @@ export class Kibiina {
    */
   async restore(
     words: string,
-    opts: { takeOver?: boolean } = {},
+    opts: { takeOver?: boolean; onProgress?: SyncProgress } = {},
   ): Promise<{ entries: number; newestMs: number | null }> {
     this.needWriter();
     const store = this.need();
@@ -621,7 +673,7 @@ export class Kibiina {
       // An earlier try signed and did not finish sending. Only send.
       await this.sync();
     } else {
-      await this.sync(); // read the whole log
+      await this.sync(opts.onProgress); // read the whole log
       this.engine.restoreCheck(); // refuses a card that was replaced
       // Take a turn at the recovery member's log. Two devices restoring at once
       // would fork it, so each puts a numbered claim that only one can win (G-030).

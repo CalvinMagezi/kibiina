@@ -54,6 +54,29 @@ fn json_str(s: &str) -> String {
     out
 }
 
+/// What JavaScript listed and fetched, as a store the sync logic can read.
+fn listed(names: &[String], file_names: &[String], files: &Array) -> ListedStore {
+    let store = ListedStore::new();
+    for n in names {
+        store.list_name(n);
+    }
+    for (n, f) in file_names.iter().zip(files.iter()) {
+        store.add_file(n, bytes_of(&f));
+    }
+    store
+}
+
+/// A map of counts as a JSON object.
+fn json_counts<'a, K: AsRef<str> + 'a, V: std::fmt::Display + 'a>(
+    counts: impl IntoIterator<Item = (&'a K, &'a V)>,
+) -> String {
+    let rows: Vec<String> = counts
+        .into_iter()
+        .map(|(k, v)| format!("{}:{}", json_str(k.as_ref()), v))
+        .collect();
+    format!("{{{}}}", rows.join(","))
+}
+
 fn bytes_of(v: &JsValue) -> Vec<u8> {
     Uint8Array::new(v).to_vec()
 }
@@ -423,13 +446,7 @@ impl Engine {
         file_names: Vec<String>,
         files: Array,
     ) -> Result<String, JsError> {
-        let store = ListedStore::new();
-        for n in &names {
-            store.list_name(n);
-        }
-        for (n, f) in file_names.iter().zip(files.iter()) {
-            store.add_file(n, bytes_of(&f));
-        }
+        let store = listed(&names, &file_names, &files);
         let keys_before = self.profile.key_count();
         let listed_before = self.profile.sync_prefixes().map_err(err)?.len();
         let r = self.profile.sync_with(&store).map_err(err)?;
@@ -437,19 +454,39 @@ impl Engine {
         // leaves keys in) needs another round.
         let listed_more = self.profile.sync_prefixes().map_err(err)?.len() > listed_before;
         self.uploads.extend(store.take_written());
-        let rejected: Vec<String> = r
-            .rejected
-            .iter()
-            .map(|(k, v)| format!("{}:{}", json_str(k), v))
-            .collect();
         Ok(format!(
-            "{{\"stored\":{},\"duplicates\":{},\"rejected\":{{{}}},\"unreadable\":{},\"held\":{},\"uploads\":{},\"forks\":{},\"newKeys\":{}}}",
+            "{{\"stored\":{},\"duplicates\":{},\"rejected\":{},\"unreadable\":{},\"held\":{},\"uploads\":{},\"forks\":{},\"newKeys\":{}}}",
             r.stored,
             r.duplicates,
-            rejected.join(","),
+            json_counts(&r.rejected),
             r.unreadable,
             r.held,
             self.uploads.len(),
+            r.store_forks.len(),
+            self.profile.key_count() > keys_before || listed_more
+        ))
+    }
+
+    /// Take in one part of a long catch-up: nothing else happens and nothing is
+    /// to be uploaded. The last part goes to [`Engine::sync_run`].
+    #[wasm_bindgen(js_name = syncTake)]
+    pub fn sync_take(
+        &mut self,
+        names: Vec<String>,
+        file_names: Vec<String>,
+        files: Array,
+    ) -> Result<String, JsError> {
+        let store = listed(&names, &file_names, &files);
+        let keys_before = self.profile.key_count();
+        let listed_before = self.profile.sync_prefixes().map_err(err)?.len();
+        let r = self.profile.take_in(&store).map_err(err)?;
+        let listed_more = self.profile.sync_prefixes().map_err(err)?.len() > listed_before;
+        Ok(format!(
+            "{{\"stored\":{},\"duplicates\":{},\"rejected\":{},\"unreadable\":{},\"forks\":{},\"newKeys\":{}}}",
+            r.stored,
+            r.duplicates,
+            json_counts(&r.rejected),
+            r.unreadable,
             r.store_forks.len(),
             self.profile.key_count() > keys_before || listed_more
         ))

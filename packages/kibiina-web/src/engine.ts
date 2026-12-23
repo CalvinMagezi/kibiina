@@ -31,6 +31,7 @@ export interface RawEngine {
   setPlace(who: string, place: string): void;
   syncPrefixes(): string[];
   syncWanted(names: string[]): string[];
+  syncTake(names: string[], fileNames: string[], files: Uint8Array[]): string;
   syncRun(names: string[], fileNames: string[], files: Uint8Array[]): string;
   takeUploads(): [string, Uint8Array][];
   exportBundle(): Uint8Array;

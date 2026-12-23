@@ -217,15 +217,17 @@ function paintStart(): void {
   $("join").onclick = () => run(async () => {
     if (!compared("invsame", "invok")) throw new Error("First check the invite number with the person who sent it, then tick the box.");
     await k.join(($("inv") as HTMLTextAreaElement).value);
-    const getting = "Joined. Getting the records.";
-    notice(getting);
-    await k.sync();
+    notice("Joined. Getting the records.");
+    await k.sync((done, all) => notice(`Joined. Getting the records: ${percent(done, all)}.`));
     // Take back only our own words: "Sync now" may have finished and said so meanwhile.
-    if ($("notice").textContent === getting) notice("");
+    if ($("notice").textContent?.startsWith("Joined. Getting")) notice("");
   });
   $("restore").onclick = () => run(async () => {
     notice("Getting your records back. This can take a minute.");
-    const r = await k.restore(($("words") as HTMLInputElement).value, { takeOver: ($("takeover") as HTMLInputElement).checked });
+    const r = await k.restore(($("words") as HTMLInputElement).value, {
+      takeOver: ($("takeover") as HTMLInputElement).checked,
+      onProgress: (done, all) => notice(`Getting your records back: ${percent(done, all)}.`),
+    });
     notice(`Got ${r.entries} entries back.`);
   });
 }
@@ -325,7 +327,7 @@ function mountLedger(): void {
     render();
   };
   $("sync").onclick = () => run(async () => {
-    const r = await k.sync();
+    const r = await k.sync((done, all) => notice(`Getting the records: ${percent(done, all)}.`));
     notice(`Done: ${r.stored} new, ${r.uploaded} sent.`);
   });
   showNumber("rq", "rqsame", "rqnumber", "rqok", (code) => k.checkNumberOf(code));
@@ -458,6 +460,8 @@ function updateLedger(): void {
     .join("");
   if (keep) gone.value = keep;
 }
+
+const percent = (done: number, all: number): string => `${Math.min(99, Math.round((100 * done) / all))}%`;
 
 /** Under a box for a pasted code, show its number once the code reads right. */
 function showNumber(input: string, box: string, number: string, tick: string, of: (code: string) => string): void {

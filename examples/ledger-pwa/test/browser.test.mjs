@@ -77,6 +77,40 @@ test("G-326, G-327: letting in and joining both wait for the numbers, and a swap
   for (const d of [owner, other, b]) await d.context.close();
 });
 
+test("G-092, G-353: a long history comes in parts, and a cut connection keeps what arrived", async () => {
+  const a = await device("parts-owner");
+  await startCircle(a);
+  // Twelve syncs, so twelve files in the shared place.
+  for (let i = 0; i < 12; i++) {
+    await addRecord(a, "ledger.note", `row ${i}`);
+    await syncNow(a);
+  }
+  const b = await device("parts-new");
+  await b.page.evaluate(() => (window.__kibiina.opts.partFiles = 3));
+  // The line drops after eight files of the history.
+  let files = 0;
+  await b.context.route(`${STORE()}/**`, (route) => {
+    const read = route.request().method() === "GET" && !route.request().url().includes("?");
+    return read && ++files > 8 ? route.abort("internetdisconnected") : route.continue();
+  });
+  await letIn(a, b);
+  await b.page.waitForFunction(() => document.getElementById("notice")?.className === "bad", null, { timeout: 120000 });
+  const kept = (await rows(b.page)).filter((r) => r.includes("row ")).length;
+  assert.ok(kept > 0 && kept < 12, `part of the history is kept, got ${kept}`);
+  // Kept on disk, not only on screen.
+  await b.page.reload();
+  await b.page.waitForFunction(() => window.__kibiina);
+  assert.equal((await rows(b.page)).filter((r) => r.includes("row ")).length, kept);
+
+  await b.context.unroute(`${STORE()}/**`);
+  await b.page.evaluate(() => (window.__kibiina.opts.partFiles = 3));
+  await syncNow(b);
+  assert.equal((await rows(b.page)).filter((r) => r.includes("row ")).length, 12);
+  assert.equal(await b.page.evaluate(() => window.__kibiina.forkCount()), 0);
+  await a.context.close();
+  await b.context.close();
+});
+
 test("S43: a second window of the same device cannot write, and takes over when the first closes", async () => {
   const a = await device("lock");
   const second = await a.context.newPage();
