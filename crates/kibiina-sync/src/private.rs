@@ -156,7 +156,9 @@ mod imp {
     }
 
     pub(super) fn close_dir(dir: &Path) -> io::Result<()> {
-        restrict(dir, true, false)?;
+        // Reset first: an empty folder that was there may name other people
+        // itself, and narrowing alone would leave those entries.
+        restrict(dir, true, true)?;
         remember(dir);
         Ok(())
     }
