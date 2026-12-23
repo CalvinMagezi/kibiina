@@ -3,10 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use kibiina_node::Profile;
 use kibiina_node::keep::{Needed, Roads};
 use kibiina_node::keep_history::Brought;
 use kibiina_node::keep_sweep::SweepOptions;
+use kibiina_node::{Profile, skip_code};
 use kibiina_sync::BlindStore;
 
 use super::{Cx, confirmed, flag, nothing, number, size, sync, text, uint};
@@ -38,7 +38,7 @@ fn folder(p: &Json) -> Result<PathBuf, Failure> {
 
 /// Bytes free where `path` is, or would be once made. `None` where the system
 /// cannot be asked, and then nothing is checked.
-fn free_bytes(path: &Path) -> Option<u64> {
+pub(super) fn free_bytes(path: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
         let real = path
@@ -108,7 +108,19 @@ pub(crate) fn keep(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure> {
     Ok(Json::obj([
         ("files", size(files)),
         ("bytes", uint(r.bytes_sealed)),
+        (
+            "skipped",
+            skipped(r.skipped.into_iter().map(|(p, why)| (p, skip_code(&why)))),
+        ),
     ]))
+}
+
+/// The files left out, each with its `skip.<why>` code.
+fn skipped(all: impl Iterator<Item = (String, &'static str)>) -> Json {
+    Json::Arr(
+        all.map(|(path, why)| Json::obj([("path", Json::Str(path)), ("why", Json::str(why))]))
+            .collect(),
+    )
 }
 
 /// The roads of a fetch: the free ones first, then the one that costs data.
@@ -226,12 +238,15 @@ pub(crate) fn fetch(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure> 
             return Err(Failure::with("disk.full", "needed_bytes", uint(n.need)));
         }
     }
+    let left = r
+        .skipped
+        .into_iter()
+        .map(|(p, why)| (p, skip_code(&why)))
+        .chain(r.waiting.into_iter().map(|p| (p, "not_available")))
+        .chain(r.no_room.into_iter().map(|n| (n.path, "too_large")));
     Ok(Json::obj([
         ("files", size(r.written)),
-        (
-            "skipped",
-            size(r.skipped.len() + r.waiting.len() + r.no_room.len()),
-        ),
+        ("skipped", skipped(left)),
     ]))
 }
 
@@ -298,19 +313,40 @@ pub(crate) fn bring_back(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Fail
     }
 }
 
-pub(crate) fn tidy(w: &mut Worker, cx: &Cx) -> Result<Json, Failure> {
+/// How old a sealed copy must be before tidying gives it back.
+const TIDY_DAYS: u64 = 1;
+
+pub(crate) fn tidy(w: &mut Worker, cx: &Cx, p: &Json, apply: bool) -> Result<Json, Failure> {
+    let age = Duration::from_secs(
+        number(p, "days")
+            .unwrap_or(TIDY_DAYS)
+            .saturating_mul(86_400),
+    );
     let home = w.home();
     let prof = circle(w)?;
     let ways = Ways::new(prof, &home);
     if ways.roads.is_empty() {
         return Err(Failure::new("keeper.unreachable"));
     }
-    cx.progress("check");
+    if apply {
+        cx.progress("check");
+    }
     let stores: Vec<&dyn BlindStore> = ways.roads.iter().map(|r| r.store.as_ref()).collect();
-    let r = prof
-        .keep_free_sent(&stores, Duration::from_secs(86_400))
-        .map_err(|e| fail::of(&e))?;
-    Ok(Json::obj([("freed_bytes", uint(r.bytes))]))
+    let r = if apply {
+        prof.keep_free_sent(&stores, age)
+    } else {
+        prof.keep_free_plan(&stores, age)
+    }
+    .map_err(|e| fail::of(&e))?;
+    Ok(if apply {
+        Json::obj([("freed_bytes", uint(r.bytes)), ("unsent", size(r.unsent))])
+    } else {
+        Json::obj([
+            ("bytes", uint(r.bytes)),
+            ("unsent", size(r.unsent)),
+            ("too_new", size(r.too_new)),
+        ])
+    })
 }
 
 /// The folder a sweep works on: the keeper's store, or else the shared folder.

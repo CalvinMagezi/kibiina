@@ -44,6 +44,12 @@ pub(crate) fn load_or_make(
         write_new(&path, &render(&seed, &secret, wrap))?;
         return Ok((seed, secret));
     }
+    // A key file another account could read is closed again, best effort.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    }
     let text = fs::read_to_string(&path).map_err(io)?;
     let text = text.trim();
     if let Some(rest) = text.strip_prefix(SEALED) {

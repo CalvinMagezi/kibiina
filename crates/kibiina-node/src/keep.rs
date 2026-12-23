@@ -771,6 +771,24 @@ impl Profile {
         stores: &[&dyn BlindStore],
         min_age: std::time::Duration,
     ) -> Result<FreeReport, Error> {
+        self.free_sent(stores, min_age, true)
+    }
+
+    /// What [`Self::keep_free_sent`] would give back, removing nothing.
+    pub fn keep_free_plan(
+        &self,
+        stores: &[&dyn BlindStore],
+        min_age: std::time::Duration,
+    ) -> Result<FreeReport, Error> {
+        self.free_sent(stores, min_age, false)
+    }
+
+    fn free_sent(
+        &self,
+        stores: &[&dyn BlindStore],
+        min_age: std::time::Duration,
+        remove: bool,
+    ) -> Result<FreeReport, Error> {
         let mut r = FreeReport::default();
         if stores.is_empty() {
             return Ok(r); // nothing to be sure of
@@ -816,7 +834,12 @@ impl Profile {
                     r.too_new += 1;
                     continue;
                 }
-                match fs::remove_file(f.path()) {
+                let gone = if remove {
+                    fs::remove_file(f.path())
+                } else {
+                    Ok(())
+                };
+                match gone {
                     Ok(()) => {
                         r.freed += 1;
                         r.bytes += meta.len();

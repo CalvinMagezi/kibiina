@@ -763,6 +763,7 @@ const NOT_BUILT: &[&str] = &[
     "keeper.stop",
     "link.check",
     "link.set",
+    "records.photo",
     "restore.start",
 ];
 

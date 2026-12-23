@@ -139,6 +139,7 @@ const LONG: &[&str] = &[
     "files.fetch_plan",
     "files.fetch",
     "files.bring_back",
+    "files.tidy_plan",
     "files.tidy",
     "files.sweep_plan",
     "files.sweep",

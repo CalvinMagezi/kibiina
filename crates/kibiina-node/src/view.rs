@@ -158,3 +158,59 @@ impl Profile {
             .map(u64::from_be_bytes))
     }
 }
+
+/// A code for why `keep` or `fetch` left a file out, for screens (`skip.<why>`).
+pub fn skip_code(why: &str) -> &'static str {
+    let has = |part: &str| why.contains(part);
+    if has("a link") {
+        "link"
+    } else if has("not an ordinary") || has("in the way") {
+        "not_a_file"
+    } else if has("16 GiB") {
+        "too_large"
+    } else if has("changed while") {
+        "changed_while_reading"
+    } else if has("never kept") {
+        "local_changes"
+    } else if has("path") || has("name") {
+        "bad_name"
+    } else {
+        "unreadable"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::skip_code;
+    use crate::keep::check_path;
+
+    #[test]
+    fn every_reason_keep_and_fetch_give_has_its_code() {
+        for (why, code) in [
+            ("a link, not followed", "link"),
+            ("a link is in the way", "link"),
+            ("not an ordinary file", "not_a_file"),
+            ("something else is in the way", "not_a_file"),
+            ("bigger than 16 GiB", "too_large"),
+            ("it changed while being kept", "changed_while_reading"),
+            ("could not look at it", "unreadable"),
+            (
+                "this copy has changes that were never kept: run keep first",
+                "local_changes",
+            ),
+            (
+                "removed elsewhere, but this copy has changes that were never kept",
+                "local_changes",
+            ),
+            (
+                "Windows keeps this name for a device: rename it elsewhere",
+                "bad_name",
+            ),
+        ] {
+            assert_eq!(skip_code(why), code, "{why}");
+        }
+        for bad in ["a/../b", ".hidden", "a\\b", "trailing ", ""] {
+            assert_eq!(skip_code(check_path(bad).unwrap_err()), "bad_name", "{bad}");
+        }
+    }
+}

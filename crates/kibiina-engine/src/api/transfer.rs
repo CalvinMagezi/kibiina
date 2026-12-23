@@ -8,6 +8,7 @@ use std::sync::atomic::Ordering;
 use kibiina_node::{NoteFilter, Profile};
 use kibiina_sync::BlindStore;
 
+use super::files::free_bytes;
 use super::{Cx, flag, size, sync, text};
 use crate::contract::Failure;
 use crate::fail;
@@ -182,35 +183,54 @@ fn check(code: &str, ok: bool, fix: &str) -> Json {
 /// The end of 2025: a clock before it cannot be right.
 const EARLIEST_MS: u64 = 1_767_000_000_000;
 
+/// Below this a phone cannot take in a day's records and pictures.
+const LOW_SPACE: u64 = 100 << 20;
+
 pub(crate) fn doctor(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure> {
     cx.progress("check");
     let home = w.home();
     let state = held(&w.shared.state).clone();
-    let mut out = vec![check("clock", home::now_ms() > EARLIEST_MS, "set_clock")];
-    let open = !too_open(&home.join("device.key"));
-    out.push(check("key_private", open, "restrict_folder"));
-    let prof = circle(w)?;
-    out.push(check(
-        "storage",
-        prof.check_everything().is_ok(),
-        "restore_from_keeper",
-    ));
-    let report = prof.status().map_err(|e| fail::of(&e))?;
-    out.push(check(
-        "words",
-        !state.words_unchecked && (!report.tests_restore || report.last_restore_ms.is_some()),
-        "test_words",
-    ));
-    out.push(check("copies", report.rows.len() > 1, "add_device"));
-    let roads = road::roads(prof, &home);
-    out.push(check("place", !roads.is_empty(), "set_keeper"));
-    if flag(p, "keeper") == Some(true) {
-        cx.progress("connect");
-        let ok = roads
-            .iter()
-            .filter(|r| r.stats.is_some())
-            .all(|r| r.store.list("0000000000000000/").is_ok());
-        out.push(check("keeper", ok, "check_wifi"));
+    let mut out = vec![
+        check("clock", home::now_ms() > EARLIEST_MS, "set_clock"),
+        // Opening the home at the next start closes a key file left open.
+        check(
+            "private_files",
+            !too_open(&home.join("device.key")),
+            "restart",
+        ),
+        check(
+            "free_space",
+            free_bytes(&home).is_none_or(|n| n >= LOW_SPACE),
+            "free_space",
+        ),
+    ];
+    let joined = w.has_circle()?;
+    out.push(check("in_circle", joined, "start_or_join"));
+    if joined {
+        let prof = circle(w)?;
+        out.push(check("storage", prof.check_everything().is_ok(), "restore"));
+        let report = prof.status().map_err(|e| fail::of(&e))?;
+        out.push(check(
+            "words_tested",
+            !state.words_unchecked && (!report.tests_restore || report.last_restore_ms.is_some()),
+            "test_words",
+        ));
+        out.push(check("other_devices", report.rows.len() > 1, "add_device"));
+        let roads = road::roads(prof, &home);
+        let gone = prof.folder().is_some_and(|f| !f.is_dir());
+        out.push(check(
+            "road",
+            !roads.is_empty() && !gone,
+            if gone { "check_folder" } else { "link_keeper" },
+        ));
+        if flag(p, "keeper") == Some(true) {
+            cx.progress("connect");
+            let ok = roads
+                .iter()
+                .filter(|r| r.stats.is_some())
+                .all(|r| r.store.list("0000000000000000/").is_ok());
+            out.push(check("keeper", ok, "check_wifi"));
+        }
     }
     w.shared.event("status.changed", super::nothing());
     Ok(Json::obj([("checks", Json::Arr(out))]))
