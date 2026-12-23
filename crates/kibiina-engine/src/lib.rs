@@ -23,3 +23,4 @@ pub mod reference;
 mod road;
 pub mod schedule;
 pub mod serve;
+pub mod update;

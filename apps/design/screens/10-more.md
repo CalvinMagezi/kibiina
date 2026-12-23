@@ -58,16 +58,26 @@ No signal: testing against a keeper needs it in reach. Engine: `words.test`, `wo
 
 | State | Shows |
 |-------|-------|
+| This build cannot update itself | `screen.updates.{version,off}` |
 | Up to date | `screen.updates.{version,current,what_changed}` |
-| Update ready | `screen.updates.{ready,install,not_now}` with size |
+| Newer one in the circle | `screen.updates.{found,download,not_now}` with size; over a paid link the size is the consent |
 | Downloading | Progress; resumes |
+| Ready to install | `screen.updates.{ready,install,not_now}` with size |
+| Installing | `screen.updates.installing`; the system may ask first: `screen.updates.allow` |
 | Installed | `screen.updates.installed` |
-| Going back | `screen.updates.{go_back,go_back_body}` |
+| Did not install | `screen.updates.install_failed` |
+| Going back | `screen.updates.{go_back,go_back_body}` (computers only: Android never installs an older version) |
 | Failed and rolled back | `attention.update_rolled_back` |
 | Not from our publisher | `screen.updates.untrusted`: not installed |
 | No way to check | `screen.updates.offline` |
+| A file arrives | `screen.updates.open_file`, with the switch `screen.updates.pass_on`; then `screen.updates.passed_on`, or `screen.updates.other_device` |
+| Phones only: give the app away | `screen.updates.share_app` and `screen.updates.share_app_body` |
 
-Updates arrive from the keeper or a file, never from a third party store. Signed releases are T12's work (ADR-0033). Engine: not in the contract yet (T12).
+Updates arrive from the keeper, the circle or a file, never from a third party
+store. A build takes one only from the publisher it was built with
+([ADR-0057](../../../docs/adr/0057-installers-and-updates.md)). Engine:
+`update.status`, `update.download`, `update.open`, `update.prepare`,
+`update.failed`.
 
 ## Check this device `doctor`
 

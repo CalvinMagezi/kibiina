@@ -99,6 +99,8 @@ pub const ROLES: &[&str] = &["admin", "writer", "contributor", "reader"];
 pub const HEALTH: &[&str] = &["green", "amber", "red"];
 /// The network the app's host is on. The engine cannot ask the system.
 pub const NETWORKS: &[&str] = &["wifi", "mobile", "other", "none"];
+/// What `update.status` says.
+pub const UPDATE_STATES: &[&str] = &["off", "none", "found", "ready"];
 /// Where a restore reads from.
 pub const SOURCES: &[&str] = &["keeper", "folder", "file"];
 /// What a kept file is doing.
@@ -261,7 +263,8 @@ macro_rules! commands {
 
 /// Every command of version 1.
 pub const COMMANDS: &[Command] = commands! {
-    "engine.hello" => [req("protocol", Type::Uint), opt("app_version", Type::Str)]
+    "engine.hello" => [req("protocol", Type::Uint), opt("app_version", Type::Str),
+                       opt("app_build", Type::Uint), opt("app_kind", Type::OneOf(crate::update::KINDS))]
         -> &[req("protocol", Type::Uint), req("engine_version", Type::Str), req("locked", Type::Bool),
              req("has_circle", Type::Bool), req("features", Type::Strs)], [],
         "First message. Says what this engine can do.";
@@ -437,6 +440,20 @@ pub const COMMANDS: &[Command] = commands! {
         -> &[req("records", Type::Uint), req("files", Type::Uint)], ["progress"],
         "Write everything in a form a person can read, unsealed.";
 
+    "update.status" => []
+        -> &[req("state", Type::OneOf(UPDATE_STATES)), req("build", Type::Uint), opt("version", Type::Uint),
+             opt("bytes", Type::Uint), opt("failed_version", Type::Uint)], [],
+        "Whether a newer build of the app waits: `off` (this build cannot update itself), `none`, `found` (in the circle, not here yet) or `ready` (checked and kept, to install).";
+    "update.download" => [req("agreed_bytes", Type::Uint)] -> &[req("version", Type::Uint)], ["progress"],
+        "Fetch the newer build the circle carries. Fails with `confirm.needed` above the agreed size.";
+    "update.open" => [req("path", Type::Str), opt("pass_on", Type::Bool)]
+        -> &[req("for_this_device", Type::Bool), req("version", Type::Uint), req("passed_on", Type::Bool)], ["progress"],
+        "Check a `.kibapp` update file. With `pass_on`, also put it into the circle for other devices.";
+    "update.prepare" => [] -> &[req("folder", Type::Str), req("file", Type::Str), req("version", Type::Uint)], [],
+        "Write the checked files where the app installs them from.";
+    "update.failed" => [req("version", Type::Uint)] -> &[], [],
+        "That version was installed and did not work. It is not offered again.";
+
     "doctor.run" => [opt("keeper", Type::Bool)] -> &[req("checks", Type::List(CHECK))], ["progress"],
         "Check this device and say what to fix.";
     "report.build" => [] -> &[secret(req("text", Type::Str))], [],
@@ -530,6 +547,12 @@ pub const ERRORS: &[ErrorCode] = errors! {
     "file.too_large" => [], "Larger than the engine takes.";
     "clock.wrong" => [], "This device's clock cannot be right.";
     "confirm.needed" => ["bytes"], "Ask the person, then send the command again with their answer.";
+    "update.off" => [], "This build cannot update itself.";
+    "update.none" => [], "There is no newer version to install.";
+    "update.untrusted" => [], "Not from our publisher. Nothing was installed.";
+    "update.damaged" => [], "The update is damaged or forged.";
+    "update.old" => [], "Not newer than what this device has.";
+    "update.not_here" => [], "The files of the update have not arrived yet.";
     "cancelled" => [], "Stopped by `engine.cancel`.";
     "not_built" => [], "Named in the contract, not built in this engine yet.";
     "internal" => [], "A fault in the engine. The log has the detail.";

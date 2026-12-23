@@ -39,6 +39,16 @@ const MAGIC: &str = "kibiina-app-entry/1";
 /// Entries are at most 1 MiB (spec 03). A release leaves room for the signatures.
 const MAX_PAYLOAD: usize = 900 << 10;
 
+type Candidates = Vec<(Checked, Vec<BlobRef>)>;
+
+/// The releases of the highest version a device would take, with the file
+/// references each was carried with, and why others were passed over.
+struct Found {
+    /// The version, and each copy of it with its file references.
+    newest: Option<(u64, Candidates)>,
+    reasons: Vec<String>,
+}
+
 /// A release found in the circle.
 #[derive(Debug, Clone)]
 pub struct Offer {
@@ -299,6 +309,72 @@ impl Profile {
         store: Option<&dyn BlindStore>,
         pin: Option<[u8; 32]>,
     ) -> Result<UpdateReport, Refusal> {
+        self.app_update_over(inst, store.as_slice(), pin)
+    }
+
+    /// [`Profile::app_update`] with several places to look for the pieces, tried
+    /// in order: put the ones that cost no data first.
+    pub fn app_update_over(
+        &self,
+        inst: &Installer,
+        stores: &[&dyn BlindStore],
+        pin: Option<[u8; 32]>,
+    ) -> Result<UpdateReport, Refusal> {
+        let Found {
+            newest,
+            mut reasons,
+        } = self.app_newest(inst, pin)?;
+        let mut report = UpdateReport {
+            outcome: Outcome::UpToDate,
+            fetched_bytes: 0,
+            reused_bytes: 0,
+            passed_over: Vec::new(),
+            missed: false,
+        };
+        let Some((_, candidates)) = newest else {
+            report.passed_over = tally(&reasons);
+            return Ok(report);
+        };
+        // The same release may be in the circle more than once, carried by
+        // different devices. One with wrong references must not block another.
+        let mut last = None;
+        for (checked, blobs) in candidates {
+            match self.app_fetch(inst, stores, &checked, &blobs, &mut report) {
+                Ok(()) => {
+                    report.passed_over = tally(&reasons);
+                    return Ok(report);
+                }
+                Err(e) => {
+                    reasons.push(e.to_string());
+                    // A store that cannot be read is what the person needs to
+                    // hear, whatever a later copy of the release says.
+                    if !matches!(last, Some(Refusal::Road(_))) {
+                        last = Some(e);
+                    }
+                }
+            }
+        }
+        Err(last.unwrap_or(Refusal::MissingFiles(0)))
+    }
+
+    /// The newest release in the circle that this device would take, without
+    /// fetching anything: its number, and the plain bytes of the files not here
+    /// yet. `None` when there is nothing newer.
+    pub fn app_peek(
+        &self,
+        inst: &Installer,
+        pin: Option<[u8; 32]>,
+    ) -> Result<Option<(u64, u64)>, Refusal> {
+        let found = self.app_newest(inst, pin)?;
+        Ok(found.newest.and_then(|(version, c)| {
+            let (checked, _) = c.first()?;
+            let bytes = inst.missing(checked).iter().map(|f| f.size).sum();
+            Some((version, bytes))
+        }))
+    }
+
+    /// The releases of the highest version this device would take.
+    fn app_newest(&self, inst: &Installer, pin: Option<[u8; 32]>) -> Result<Found, Refusal> {
         // A key change comes first: it decides which releases count.
         let changes = self
             .app_changes()
@@ -308,13 +384,6 @@ impl Profile {
         let (offers, unreadable) = self
             .app_offers()
             .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
-        let mut report = UpdateReport {
-            outcome: Outcome::UpToDate,
-            fetched_bytes: 0,
-            reused_bytes: 0,
-            passed_over: Vec::new(),
-            missed: false,
-        };
         let mut reasons = Vec::new();
         if unreadable > 0 {
             reasons.push(format!("{unreadable} entries that are not valid releases"));
@@ -377,44 +446,32 @@ impl Profile {
             return Err(Refusal::NoPin);
         }
         let Some((version, candidates)) = found.into_iter().next_back() else {
-            report.passed_over = tally(&reasons);
-            return Ok(report);
+            return Ok(Found {
+                newest: None,
+                reasons,
+            });
         };
         // Two different releases under one number: the publisher made a mistake
         // or its key is in two hands. Take neither and say so.
         let first = candidates[0].0.opened.id;
         if candidates.iter().any(|(c, _)| c.opened.id != first) {
             reasons.push(Refusal::SameNumberOtherRelease { version }.to_string());
-            report.passed_over = tally(&reasons);
-            return Ok(report);
+            return Ok(Found {
+                newest: None,
+                reasons,
+            });
         }
-        // The same release may be in the circle more than once, carried by
-        // different devices. One with wrong references must not block another.
-        let mut last = None;
-        for (checked, blobs) in candidates {
-            match self.app_fetch(inst, store, &checked, &blobs, &mut report) {
-                Ok(()) => {
-                    report.passed_over = tally(&reasons);
-                    return Ok(report);
-                }
-                Err(e) => {
-                    reasons.push(e.to_string());
-                    // A store that cannot be read is what the person needs to
-                    // hear, whatever a later copy of the release says.
-                    if !matches!(last, Some(Refusal::Road(_))) {
-                        last = Some(e);
-                    }
-                }
-            }
-        }
-        Err(last.unwrap_or(Refusal::MissingFiles(0)))
+        Ok(Found {
+            newest: Some((version, candidates)),
+            reasons,
+        })
     }
 
     /// Fetch what is missing for one candidate and switch to it if all is here.
     fn app_fetch(
         &self,
         inst: &Installer,
-        store: Option<&dyn BlindStore>,
+        stores: &[&dyn BlindStore],
         checked: &Checked,
         blobs: &[BlobRef],
         report: &mut UpdateReport,
@@ -441,12 +498,10 @@ impl Profile {
             let bytes = if blob.chunks.is_empty() {
                 Vec::new()
             } else {
-                match self
-                    .keep_pieces(blob, store.as_slice())
-                    .map_err(|e| match e {
-                        Error::Storage(why) => Refusal::Road(why),
-                        other => Refusal::Damaged(format!("{other:?}")),
-                    })? {
+                match self.keep_pieces(blob, stores).map_err(|e| match e {
+                    Error::Storage(why) => Refusal::Road(why),
+                    other => Refusal::Damaged(format!("{other:?}")),
+                })? {
                     Some(p) => self
                         .blob_open(blob, &p)
                         .map_err(|e| Refusal::Damaged(format!("{e:?}")))?,

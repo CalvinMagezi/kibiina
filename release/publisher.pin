@@ -1,0 +1,8 @@
+# Who may sign updates of the Kibiina app itself (ADR-0057).
+#
+# One line: the 64 hex characters that `kibiina app key show publisher.key`
+# prints. It is public. The app is built with it and takes an update only from
+# that key (and the spare keys the key itself names, ADR-0044).
+#
+# There is no line here until the owner makes the real key on their own machine
+# (docs/app/UPDATES.md). Until then every build says it cannot update itself.

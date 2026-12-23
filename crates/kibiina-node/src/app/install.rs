@@ -68,6 +68,9 @@ pub struct Cleaned {
 pub struct Installer {
     app: String,
     dir: PathBuf,
+    /// The version that already runs outside this folder (the app's own build,
+    /// ADR-0057). Nothing at or below it is taken.
+    floor: u64,
 }
 
 impl Installer {
@@ -81,7 +84,16 @@ impl Installer {
         Ok(Self {
             app: app.to_string(),
             dir,
+            floor: 0,
         })
+    }
+
+    /// Refuse every release at or below `version`: it is what runs already,
+    /// installed by some other road, and an update never goes back from it.
+    #[must_use]
+    pub fn above(mut self, version: u64) -> Self {
+        self.floor = version;
+        self
     }
 
     pub fn app(&self) -> &str {
@@ -163,6 +175,18 @@ impl Installer {
             .map_err(Refusal::not_opened)?
             .ok_or_else(|| Refusal::Damaged("a signature does not verify".into()))?;
         let mut s = self.state()?;
+        if opened.manifest.app == self.app && self.floor > 0 {
+            let v = opened.manifest.version;
+            if v == self.floor {
+                return Err(Refusal::AlreadyCurrent);
+            }
+            if v < self.floor {
+                return Err(Refusal::OlderThanSeen {
+                    have: self.floor,
+                    got: v,
+                });
+            }
+        }
         // The pin and the keys left behind are what is on the disk; the trial
         // only changes which version runs.
         let new_pin = {
@@ -344,6 +368,59 @@ impl Installer {
             was: Some(left),
             missed: false,
         })
+    }
+
+    /// Put one version aside, so it is not offered again. For a build that was
+    /// installed by the system, not from this folder, and did not work
+    /// (ADR-0057). A higher number is still taken.
+    pub fn put_aside(&self, version: u64) -> Result<(), Refusal> {
+        let mut s = self.state()?;
+        let is_current = self
+            .load(s.current)
+            .is_some_and(|i| i.opened.manifest.version == version);
+        if is_current {
+            s.go_back(version);
+        } else {
+            s.put_aside.insert(version);
+        }
+        s.highest = s.highest.max(version);
+        self.save_state(&s)
+    }
+
+    /// Whether this version was put aside here.
+    pub fn is_put_aside(&self, version: u64) -> Result<bool, Refusal> {
+        Ok(self.state()?.put_aside.contains(&version))
+    }
+
+    /// Write the files of a release into `to`, emptied first. Each is read back
+    /// and hashed, so what is written is what the publisher signed.
+    pub fn export(&self, inst: &Installed, to: &Path) -> Result<(), Refusal> {
+        match fs::remove_dir_all(to) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        for f in &inst.opened.manifest.files {
+            let bytes = self
+                .read(inst, &f.path)?
+                .ok_or_else(|| Refusal::FileMismatch(f.path.clone()))?;
+            let at = to.join(&f.path);
+            if let Some(dir) = at.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            write_atomic(&at, &bytes).map_err(|e| Refusal::Disk(format!("{e:?}")))?;
+        }
+        Ok(())
+    }
+
+    /// Delete the file bytes but keep what was learned: the pin, the highest
+    /// version and what was put aside. For a phone with little room, once the
+    /// version is installed.
+    pub fn forget_files(&self) -> Result<(), Refusal> {
+        for item in fs::read_dir(self.dir.join("objects"))? {
+            fs::remove_file(item?.path())?;
+        }
+        Ok(())
     }
 
     /// One file of the running version, read from the disk and hashed again

@@ -206,7 +206,14 @@ pub const OWN_FILES: &[&str] = &[
     "hub.seen",
     STATE,
 ];
-pub const OWN_FOLDERS: &[&str] = &["chunks", "apps", "hub-store", "kept-base", "kept-told"];
+pub const OWN_FOLDERS: &[&str] = &[
+    "chunks",
+    "apps",
+    "updates",
+    "hub-store",
+    "kept-base",
+    "kept-told",
+];
 
 /// Delete this device's records and keys. The lock file stays, and is let go of
 /// when the engine ends.
