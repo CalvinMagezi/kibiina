@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use kibiina_engine::doctor::{self, Folder, Words};
 use kibiina_node::Profile;
 
 #[derive(Default)]
@@ -40,18 +41,6 @@ fn on_path() -> Option<bool> {
     Some(std::env::split_paths(&path).any(|p| p.canonicalize().is_ok_and(|c| c == dir)))
 }
 
-#[cfg(unix)]
-fn too_open(path: &Path) -> Option<bool> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = std::fs::metadata(path).ok()?.permissions().mode();
-    Some(mode & 0o077 != 0)
-}
-
-#[cfg(not(unix))]
-fn too_open(_path: &Path) -> Option<bool> {
-    None
-}
-
 pub fn run(home: &Path, label: &str, ask_hub: bool) -> Result<Findings, String> {
     let e = |e: kibiina_core::Error| crate::friendly::plain(&e);
     let mut f = Findings::default();
@@ -73,23 +62,25 @@ pub fn run(home: &Path, label: &str, ask_hub: bool) -> Result<Findings, String> 
         ),
     }
     if home.exists() {
-        match too_open(home) {
-            Some(true) => fix(
+        if doctor::open_to_others(home) {
+            fix(
                 &mut f,
                 "other people on this machine can look inside your Kibiina folder",
                 &format!("chmod 700 {}", home.display()),
-            ),
-            _ => ok("the Kibiina folder is closed to other people on this machine"),
+            );
+        } else {
+            ok("the Kibiina folder is closed to other people on this machine");
         }
         let key = home.join("device.key");
         if key.exists() {
-            match too_open(&key) {
-                Some(true) => fix(
+            if doctor::open_to_others(&key) {
+                fix(
                     &mut f,
                     "the device key can be read by other people on this machine",
                     &format!("chmod 600 {}", key.display()),
-                ),
-                _ => ok("the device key is private to you"),
+                );
+            } else {
+                ok("the device key is private to you");
             }
         }
     }
@@ -126,34 +117,28 @@ pub fn run(home: &Path, label: &str, ask_hub: bool) -> Result<Findings, String> 
 
     println!();
     println!("How your devices reach each other");
-    match p.folder() {
+    match doctor::folder(&p) {
         // A hub is the other road (G-291): no folder is needed on this device.
-        None if p.hub().is_some() => ok(&format!(
+        Folder::Unset if p.hub().is_some() => ok(&format!(
             "this device syncs through the hub at {}",
             p.hub().unwrap_or_default()
         )),
-        None => fix(
+        Folder::Unset => fix(
             &mut f,
             "no shared folder or hub is set, so nothing can reach your other devices",
             "kibiina sync --folder <the shared folder>   (or, if a hub is running: kibiina link <the link line>)",
         ),
-        Some(dir) => {
-            if !dir.is_dir() {
-                fix(
-                    &mut f,
-                    &format!("the shared folder {} is not there right now", dir.display()),
-                    "if the circle is new, run `kibiina sync` and the folder is made. Otherwise a disk may be unplugged or a drive not mounted: reconnect it, or point at another with kibiina sync --folder <folder>",
-                );
-            } else if std::fs::read_dir(dir).is_err() {
-                fix(
-                    &mut f,
-                    &format!("the shared folder {} cannot be read", dir.display()),
-                    "check who may open that folder",
-                );
-            } else {
-                ok(&format!("{} is there and can be read", dir.display()));
-            }
-        }
+        Folder::Gone(dir) => fix(
+            &mut f,
+            &format!("the shared folder {} is not there right now", dir.display()),
+            "if the circle is new, run `kibiina sync` and the folder is made. Otherwise a disk may be unplugged or a drive not mounted: reconnect it, or point at another with kibiina sync --folder <folder>",
+        ),
+        Folder::Unreadable(dir) => fix(
+            &mut f,
+            &format!("the shared folder {} cannot be read", dir.display()),
+            "check who may open that folder",
+        ),
+        Folder::Fine(dir) => ok(&format!("{} is there and can be read", dir.display())),
     }
 
     if ask_hub {
@@ -179,7 +164,7 @@ pub fn run(home: &Path, label: &str, ask_hub: bool) -> Result<Findings, String> 
     println!();
     println!("Is your history safe?");
     let r = p.status().map_err(e)?;
-    let other_devices = r.rows.iter().filter(|x| !x.is_me).count();
+    let other_devices = doctor::other_devices(&r);
     if other_devices == 0 {
         note(
             &mut f,
@@ -189,18 +174,16 @@ pub fn run(home: &Path, label: &str, ask_hub: bool) -> Result<Findings, String> 
     } else {
         ok(&format!("{other_devices} other device(s) in the circle"));
     }
-    match r.last_restore_ms {
-        // The words are kept by whoever looks after the circle (G-292). A
-        // writer is not asked to test them, and has no way to.
-        _ if !r.tests_restore => ok(
+    match doctor::words(&r) {
+        Words::KeptElsewhere => ok(
             "the eight words are kept by whoever looks after the circle, so they are not tested here",
         ),
-        None => fix(
+        Words::NeverTested => fix(
             &mut f,
             "the eight words have never been tested",
             "kibiina restore-test   (it asks for the eight words and keeps them hidden)",
         ),
-        Some(_) => ok("the eight words were tested"),
+        Words::Tested => ok("the eight words were tested"),
     }
     match r.health.level {
         kibiina_backup::Level::Green => ok("health is GREEN"),
