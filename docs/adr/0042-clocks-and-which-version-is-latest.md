@@ -1,6 +1,7 @@
 # ADR-0042: A wrong clock must not decide which version is the latest
 
-Status: proposed. Not accepted and not built. It answers G-136, and names G-393 and G-396.
+Status: accepted 2026-12-23 and built. It answers G-136 and G-393. G-396 was
+already fixed by ADR-0049. See "As built" at the end.
 
 ## The problem
 
@@ -79,7 +80,48 @@ An app that needs "latest" for records written far apart by devices that never
 see each other, where asking a person to pick is not possible. Then the admin
 "distrust this clock" entry is the next step.
 
-## Question for the maintainer
+## The maintainer's answer
 
-Yes to keeping replay order as it is, and making each record say what it
-replaces (instead of the order-by-arrival fix in G-136)?
+Yes, 2026-12-23: keep replay order as it is, and make each record say what it
+replaces.
+
+## As built
+
+The record is `keep/2`, with these lines between `path` and the rest
+(`kibiina-node::keep_links`):
+
+```text
+(from <entry id>)*   what this version was made from: what the folder held
+(over <entry id>)*   other tips the writer could see and is replacing
+```
+
+* **Two lists, not one.** The recommendation above has one list. A save must
+  replace every tip the device can see, or a far-dated one it never put in the
+  folder would still win. But the other writer must still hear that a change was
+  made apart. `from` keeps that: ADR-0049 finds clashes by it, `over` only
+  decides which version is in use.
+* **Entry ids, not a device and a number.** An id is a hash of the sealed entry,
+  so nobody can name a version before it exists. A number could be guessed, and
+  one record could then beat everything a device will ever write.
+* **In use** is the tip that comes last in replay order. `keep`, `fetch`,
+  `versions` and `bring-back` all follow it. `keep` says when it replaced a
+  version dated more than a day ahead.
+* **Old `keep/1` records are still read.** One with a `keep.over` note was made
+  from what the note says. One without replaces the earlier `keep/1` versions,
+  as "the last one wins" did when it was written. A new save can replace any of
+  them, so a wrong value already in a circle goes away by saving again.
+  `keep.over` is no longer written.
+* **Sweep** never retires a tip. It counts the newest N back from the version in
+  use along what replaced what, and still counts N for each writer (ADR-0049).
+* **Heartbeat** (point 6): each device notes when it last wrote by its own clock.
+  A noted time later than now counts as quiet. The warning about dates ahead was
+  already in `status`.
+* **The app guide** (point 5) is in `docs/CONSUMERS.md`.
+
+Cost: about 70 bytes of record for each version replaced, in practice one or two
+lines, no extra entry and no extra round trip. `keep.over` entries are gone, so
+a save costs one entry less than before.
+
+One limit to know. If an entry stops counting (its author was removed, and it is
+past the removal), what it replaced is a tip again, and if it is dated ahead it
+wins. Saving again settles it.

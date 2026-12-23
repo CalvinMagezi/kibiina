@@ -10,7 +10,7 @@
 //! kind `keep.big` skips the entry, as it skips any kind it does not know.
 //!
 //! ```text
-//! keep.big   keep/1 / path <p> / total <n> / size <m> / epoch <n> /
+//! keep.big   keep/2 / path <p> / links / total <n> / size <m> / epoch <n> /
 //!            content <hex> / identity <hex> / chunk <hex> ...
 //! manifest   keepbig/1 / (part <size> <epoch> <content> / chunk <hex> ...)*
 //! ```
@@ -38,11 +38,11 @@ use kibiina_crypto::Suite;
 use kibiina_sync::BlindStore;
 
 use crate::blob::{BlobRef, MAX_BLOB_BYTES, content_hash};
-use crate::keep::{check_path, read_chunks, write_atomic, write_atomic_with};
+use crate::keep::{read_chunks, write_atomic, write_atomic_with};
+use crate::keep_links::{self, Links};
 use crate::profile::{Profile, io};
 
 pub const KIND_BIG: &str = "keep.big";
-const MAGIC: &str = "keep/1";
 const MANIFEST_MAGIC: &str = "keepbig/1";
 /// Bytes in a part: the most one blob can hold.
 pub const PART_BYTES: usize = MAX_BLOB_BYTES;
@@ -133,10 +133,11 @@ pub(crate) fn identity_of_file(path: &Path) -> Result<[u8; 32], Error> {
     })
 }
 
-fn encode_big(path: &str, big: &BigRef) -> Vec<u8> {
+fn encode_big(path: &str, links: &Links, big: &BigRef) -> Vec<u8> {
     let m = &big.manifest;
-    let mut s = format!(
-        "{MAGIC}\npath {path}\ntotal {}\nsize {}\nepoch {}\ncontent {}\nidentity {}\n",
+    let mut s = keep_links::head(path, links);
+    s += &format!(
+        "total {}\nsize {}\nepoch {}\ncontent {}\nidentity {}\n",
         big.total,
         m.size,
         m.epoch.0,
@@ -149,15 +150,23 @@ fn encode_big(path: &str, big: &BigRef) -> Vec<u8> {
     s.into_bytes()
 }
 
+/// A `keep.big` record. `links` is `None` for `keep/1`.
+#[derive(Debug)]
+pub(crate) struct Decoded {
+    pub path: String,
+    pub links: Option<Links>,
+    pub big: BigRef,
+}
+
 /// Read a `keep.big` payload. Strict: anything unexpected is refused.
-pub(crate) fn decode(payload: &[u8]) -> Result<(String, BigRef), Error> {
+pub(crate) fn decode(payload: &[u8]) -> Result<Decoded, Error> {
     let text = std::str::from_utf8(payload).map_err(|_| bad())?;
-    let mut lines = text.strip_suffix('\n').ok_or_else(bad)?.split('\n');
-    if lines.next() != Some(MAGIC) {
-        return Err(bad());
-    }
-    let path = field(lines.next(), "path")?.to_string();
-    check_path(&path).map_err(|_| bad())?;
+    let mut lines = text
+        .strip_suffix('\n')
+        .ok_or_else(bad)?
+        .split('\n')
+        .peekable();
+    let (path, links) = keep_links::read_head(&mut lines)?;
     let total: u64 = field(lines.next(), "total")?.parse().map_err(|_| bad())?;
     let size: u64 = field(lines.next(), "size")?.parse().map_err(|_| bad())?;
     let epoch: u32 = field(lines.next(), "epoch")?.parse().map_err(|_| bad())?;
@@ -171,9 +180,10 @@ pub(crate) fn decode(payload: &[u8]) -> Result<(String, BigRef), Error> {
         return Err(bad());
     }
     let chunks = read_chunks(lines, size, bad)?;
-    Ok((
+    Ok(Decoded {
         path,
-        BigRef {
+        links,
+        big: BigRef {
             total,
             identity,
             manifest: BlobRef {
@@ -183,7 +193,7 @@ pub(crate) fn decode(payload: &[u8]) -> Result<(String, BigRef), Error> {
                 chunks,
             },
         },
-    ))
+    })
 }
 
 fn encode_manifest(parts: &[BlobRef]) -> Vec<u8> {
@@ -285,6 +295,7 @@ impl Profile {
         path: &str,
         full: &Path,
         before: Option<[u8; 32]>,
+        links: &Links,
     ) -> Result<Kept, Error> {
         let now = identity_of_file(full)?;
         if before == Some(now) {
@@ -325,7 +336,7 @@ impl Profile {
         let written = self.write_entry(
             kibiina_core::entry::EntryClass::Data,
             KIND_BIG,
-            &encode_big(path, &big),
+            &encode_big(path, links, &big),
         )?;
         Ok(Kept::Written(total, written.header.seq, id))
     }
@@ -393,6 +404,10 @@ mod tests {
         }
     }
 
+    fn encode(path: &str, big: &BigRef) -> Vec<u8> {
+        encode_big(path, &Links::default(), big)
+    }
+
     /// 32 MiB at 64 KiB a piece.
     const FULL: usize = PART_BYTES / (64 * 1024);
 
@@ -403,32 +418,35 @@ mod tests {
             identity: [3; 32],
             manifest: part(100, 1, 7),
         };
-        let ok = encode_big("backup/vault.db", &big);
-        let (p, back) = decode(&ok).unwrap();
-        assert_eq!((p.as_str(), back), ("backup/vault.db", big.clone()));
+        let ok = encode("backup/vault.db", &big);
+        let got = decode(&ok).unwrap();
+        assert_eq!(
+            (got.path.as_str(), got.big),
+            ("backup/vault.db", big.clone())
+        );
         // A file that fits one blob is not written this way, nor one past the cap.
         for total in [0, 1, PART_BYTES as u64, MAX_BIG_BYTES + 1] {
             let mut b = big.clone();
             b.total = total;
-            assert!(decode(&encode_big("a", &b)).is_err(), "{total}");
+            assert!(decode(&encode("a", &b)).is_err(), "{total}");
         }
         // A manifest of no size, one past a blob, the wrong number of pieces.
         for (size, chunks) in [(0, 0), (MAX_BLOB_BYTES as u64 + 1, 513), (100, 2), (100, 0)] {
             let mut b = big.clone();
             b.manifest = part(size, chunks, 7);
-            assert!(decode(&encode_big("a", &b)).is_err(), "{size} {chunks}");
+            assert!(decode(&encode("a", &b)).is_err(), "{size} {chunks}");
         }
         // Extra lines, a missing newline, another version, a bad path.
         let mut extra = ok.clone();
         extra.extend_from_slice(b"x y\n");
         assert!(decode(&extra).is_err());
         assert!(decode(&ok[..ok.len() - 1]).is_err());
-        let v2 = String::from_utf8(ok.clone())
+        let v3 = String::from_utf8(ok.clone())
             .unwrap()
-            .replacen("keep/1", "keep/2", 1);
-        assert!(decode(v2.as_bytes()).is_err());
-        assert!(decode(&encode_big("../a", &big)).is_err());
-        assert!(decode(&encode_big(".hidden", &big)).is_err());
+            .replacen("keep/2", "keep/3", 1);
+        assert!(decode(v3.as_bytes()).is_err());
+        assert!(decode(&encode("../a", &big)).is_err());
+        assert!(decode(&encode(".hidden", &big)).is_err());
     }
 
     #[test]

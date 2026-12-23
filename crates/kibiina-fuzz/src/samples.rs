@@ -371,6 +371,20 @@ pub fn samples() -> Vec<Sample> {
         "empty-file",
         format!("\0keep/1\npath a\nsize 0\nepoch 0\ncontent {hex}\n").into_bytes(),
     ));
+    out.push(s(
+        "keep_record",
+        "linked",
+        format!("\0keep/2\npath a\nfrom {hex}\nover {hex}\nsize 0\nepoch 0\ncontent {hex}\n")
+            .into_bytes(),
+    ));
+    out.push(s(
+        "keep_big",
+        "linked-entry",
+        format!(
+            "\0keep/2\npath backup/vault.enc\nover {hex}\ntotal 33554437\nsize 100\nepoch 0\ncontent {hex}\nidentity {hex}\nchunk {hex}\n"
+        )
+        .into_bytes(),
+    ));
     // A big file: its entry, and a two-part manifest for a file of 32 MiB and 5 bytes.
     out.push(s(
         "keep_big",
