@@ -269,3 +269,50 @@ fn a_bad_build_changes_nothing() {
     assert_eq!(fs::read_to_string(&live).unwrap(), "old");
     assert!(!target.staged().exists() && !dir.0.join("update.json").exists());
 }
+
+/// Two real builds of the app: the newer one replaces the older as on a
+/// person's computer, starts, finds its engine working and says so.
+#[cfg(unix)]
+#[test]
+#[ignore = "needs a display and two builds: KIBIINA_APP_DIR=<empty folder> KIBIINA_REAL_OLD=<app> KIBIINA_REAL_NEW=<app> KIBIINA_REAL_BUILD=<new build> xvfb-run cargo test -p kibiina-desktop-core -- --ignored a_real_build"]
+fn a_real_build_replaces_another() {
+    let env = |name: &str| PathBuf::from(std::env::var_os(name).expect(name));
+    let (old, new) = (env("KIBIINA_REAL_OLD"), env("KIBIINA_REAL_NEW"));
+    let build: u64 = std::env::var("KIBIINA_REAL_BUILD")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let dirs = crate::paths::Dirs::new(env("KIBIINA_APP_DIR"));
+    let dir = Tmp::new("real");
+    let live = dir.0.join("kibiina-app");
+    let folder = dir.0.join("checked");
+    fs::create_dir_all(&folder).unwrap();
+    fs::copy(&old, &live).unwrap();
+    fs::copy(&new, folder.join("kibiina-app")).unwrap();
+    let marker = dirs.root.join("update.json");
+    fs::create_dir_all(&dirs.root).unwrap();
+    let target = Target::of(&live);
+    let args = ["--background".to_string()];
+    let got = apply(
+        &Install {
+            target: &target,
+            folder: &folder,
+            entry: "kibiina-app",
+            version: build,
+            marker: &marker,
+            args: &args,
+            alive: ALIVE,
+            works: WORKS,
+        },
+        || {},
+    );
+    // End the new app before looking, whatever happened.
+    let _ = crate::instance::ask_to_exit(&dirs);
+    assert_eq!(got, Applied::Updated);
+    assert_eq!(Marker::read(&marker).unwrap().stage, Stage::Works);
+    assert_eq!(fs::read(&live).unwrap(), fs::read(&new).unwrap());
+    assert_eq!(
+        fs::read(target.previous()).unwrap(),
+        fs::read(&old).unwrap()
+    );
+}
