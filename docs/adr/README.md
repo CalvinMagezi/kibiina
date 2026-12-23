@@ -53,6 +53,8 @@ says it supersedes the old one.
 | 0051 | The engine as a service: one owner of a home, JSON lines, cancel, back off, a sealed device key | proposed |
 | 0052 | A hub that changed its address is found again, with no typing | proposed, amends 0021 and 0023 |
 | 0053 | Pairing by a scanned code: a short lived secret on screen, two people's yes, then keys and records over the room's network | proposed |
+| 0054 | The Android shell: supervised engine, sealed device secret, staying alive | proposed |
+| 0059 | Private files on Windows: a list of their own, set with the tools Windows ships | accepted |
 | 0060 | The publisher key file is locked with a passphrase | accepted |
 | 0061 | A guard worker in the browser that only runs whole, signed releases | proposed, amends 0015 and 0034 |
 | 0062 | A browser and a hub on the same network | proposed, nothing built |

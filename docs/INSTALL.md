@@ -16,8 +16,8 @@ put records you cannot afford to lose into it yet (`SECURITY.md`).
 | The browser testbed (a ledger page that works offline) | `./scripts/build-web.sh`, or a host (`docs/HOSTING.md`) | passes eighteen scenarios in desktop Chromium. Not yet run on Safari or an iPad |
 | The hosting probe (what a device and a host can do) | open `apps/hosting-probe` from any static host | works. This is the first thing to run on an iPad or a phone |
 
-There is no app in a store, and no installer for Windows. On Windows use WSL2
-and follow the Linux steps, or build from source.
+There is no app in a store, and no installer for Windows. On Windows, build
+from source (below), or use WSL2 and follow the Linux steps.
 
 ## Which route for which device
 
@@ -29,9 +29,32 @@ and follow the Linux steps, or build from source.
 | Android phone, 64-bit | release file inside Termux | install Termux from F-Droid (the Play Store build is out of date). The static Linux build should run there. Not yet tried. If it does not run, use "Build from source". Step by step, with the browser app too: `ANDROID.md` |
 | Android phone, 32-bit (`armv7l` or `armv8l`) | build from source inside Termux | no prebuilt file. Many cheap phones are 32-bit, so this matters. Slow. Say how long it took |
 | iPad and iPhone | no command | use the browser: the hosting probe, then the ledger page |
-| Windows | WSL2, or build from source | not tested |
+| Windows | build from source, or WSL2 | every change is tested on Windows in CI. Not yet run on a real Windows computer (see below) |
 
 To see which one you are: run `uname -sm`.
+
+## Windows
+
+Install Rust from <https://rustup.rs>, and when it asks, the Visual Studio
+build tools with "Desktop development with C++" (the database is built from C).
+Then, in the folder of the source:
+
+```powershell
+cargo install --path crates/kibiina-cli --locked
+kibiina setup
+```
+
+* Your data is in `%LOCALAPPDATA%\kibiina`. Only your account and Windows itself
+  can read it. A FAT or exFAT drive cannot keep other people out, so Kibiina
+  refuses to keep its keys there.
+* The first time a hub listens (`kibiina hub --lan`), Windows may ask whether to
+  let it receive connections. Allow it on private networks, or your other
+  devices cannot reach it.
+* A file that another program holds open is skipped and named. Close it and run
+  the command again.
+* Not yet seen on a real Windows computer: that firewall question, a virus
+  scanner, a USB stick, Windows 10, and a long-running `sync --every` through
+  sleep (G-521).
 
 ## Route 0: the bootstrap (needs a connection once)
 

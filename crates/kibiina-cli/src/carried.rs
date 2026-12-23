@@ -71,5 +71,7 @@ fn replace(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut f = std::fs::File::create(part)?;
     f.write_all(bytes)?;
     f.sync_all()?;
-    std::fs::rename(part, file)
+    // Windows will not move a file that is still held.
+    drop(f);
+    kibiina_sync::place::replace(part, file)
 }

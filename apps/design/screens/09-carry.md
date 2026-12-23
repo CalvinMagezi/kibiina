@@ -25,6 +25,7 @@ tapping the file opens it here.
 
 | State | Shows |
 |-------|-------|
+| Asked first (Android) | `screen.carry.confirm`: any app on the phone can hand over a file |
 | Reading | `screen.carry.reading` |
 | New records | `screen.carry.got` with the count |
 | Nothing new | `screen.carry.nothing_new` (opening the same file twice is fine) |

@@ -14,6 +14,7 @@ use kibiina_core::crypto::{Aead, Entropy};
 use kibiina_core::error::Error;
 use kibiina_core::hex;
 use kibiina_crypto::{OsEntropy, Suite};
+use kibiina_sync::{place, private};
 
 use crate::profile::{io, random32};
 
@@ -45,11 +46,7 @@ pub(crate) fn load_or_make(
         return Ok((seed, secret));
     }
     // A key file another account could read is closed again, best effort.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-    }
+    let _ = private::close_again(&path);
     let text = fs::read_to_string(&path).map_err(io)?;
     let text = text.trim();
     if let Some(rest) = text.strip_prefix(SEALED) {
@@ -102,14 +99,7 @@ fn open(rest: &str, key: &[u8; 32]) -> Result<([u8; 32], [u8; 32]), Error> {
 
 /// Create the file, readable by its owner only. Fails if it is there.
 fn write_new(path: &Path, text: &str) -> Result<(), Error> {
-    let mut o = fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    let mut f = o.open(path).map_err(io)?;
+    let mut f = private::create_new(path).map_err(io)?;
     f.write_all(text.as_bytes()).map_err(io)?;
     f.sync_all().map_err(io)
 }
@@ -119,7 +109,7 @@ fn replace(path: &Path, text: &str) -> Result<(), Error> {
     let tmp = path.with_extension(format!("key.new-{}", std::process::id()));
     let _ = fs::remove_file(&tmp);
     write_new(&tmp, text)?;
-    fs::rename(&tmp, path).map_err(io)
+    place::replace(&tmp, path).map_err(io)
 }
 
 #[cfg(test)]

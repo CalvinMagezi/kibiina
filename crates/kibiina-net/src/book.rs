@@ -9,6 +9,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use kibiina_core::hex;
+use kibiina_sync::{place, private};
 
 const MAGIC: &str = "kibiina-hub-addresses 1";
 /// Home, the shed, a phone's hotspot and a few more.
@@ -70,15 +71,11 @@ impl AddressBook {
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
     let _ = fs::remove_file(&tmp);
-    let mut o = fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    o.open(&tmp)?.write_all(text.as_bytes())?;
-    fs::rename(&tmp, path)
+    let mut f = private::create_new(&tmp)?;
+    f.write_all(text.as_bytes())?;
+    // Windows will not move a file that is still held.
+    drop(f);
+    place::replace(&tmp, path)
 }
 
 #[cfg(test)]

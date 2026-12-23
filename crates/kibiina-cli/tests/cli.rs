@@ -283,7 +283,11 @@ fn kibiina_env(
         .args(args)
         .env("KIBIINA_HINTS", "1")
         .env("HOME", home_env)
+        // Where Windows keeps the same things.
+        .env("USERPROFILE", home_env)
+        .env("LOCALAPPDATA", home_env)
         .env("KIBIINA_LABEL", "test-machine")
+        .env_remove("KIBIINA_HOME")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1645,6 +1649,47 @@ fn a_member_hub_takes_a_new_secret_from_its_own_copy() {
     assert_eq!(kept.lines().count(), 4, "{kept}");
     drop(hub);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// With no `--home`, the folder is the person's own: `~/.kibiina`, and on
+/// Windows the folder for a program's data on this machine.
+#[test]
+fn the_default_home_is_the_persons_own_folder() {
+    let base = scratch("default-home");
+    let (code, _, err) = kibiina_env(&["init", "farm"], "", &base);
+    assert_eq!(code, Some(0), "{err}");
+    let name = if cfg!(windows) { "kibiina" } else { ".kibiina" };
+    let home = base.join(name);
+    assert!(home.join("device.key").is_file(), "{}", home.display());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The same on Windows, where a closed pipe has another name (G-287, G-261).
+#[cfg(windows)]
+#[test]
+// `std::io::pipe` is newer than the oldest compiler the crates support; this is
+// only a test, and only on Windows.
+#[allow(clippy::incompatible_msrv)]
+fn a_closed_pipe_ends_quietly_on_windows() {
+    use std::process::Stdio;
+    let base = scratch("pipe-windows");
+    let home = base.join("a").to_string_lossy().into_owned();
+    kibiina(&["init", "farm", "--home", &home]);
+    for args in [vec!["help"], vec!["status", "--home", &home]] {
+        // The reader is gone before the command starts (G-379).
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
+            .args(&args)
+            .stdout(Stdio::from(writer))
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the kibiina binary runs");
+        let out = child.wait_with_output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.is_empty(), "{args:?} was not quiet: {err}");
+        assert_eq!(out.status.code(), Some(141), "{args:?}");
+    }
 }
 
 /// G-535, ADR-0065. No folder and no hub: a `.circle` file and the eight words

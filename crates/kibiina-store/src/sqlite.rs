@@ -23,10 +23,35 @@ fn db_err(e: rusqlite::Error) -> Error {
     Error::Storage(e.to_string())
 }
 
+#[cfg(not(windows))]
+fn connect(path: &Path) -> rusqlite::Result<Connection> {
+    Connection::open(path)
+}
+
+/// Windows stops a path at 260 characters unless it says otherwise, and SQLite
+/// takes a longer one only through its long path layer.
+#[cfg(windows)]
+fn connect(path: &Path) -> rusqlite::Result<Connection> {
+    let long = std::path::absolute(path).ok().and_then(|full| {
+        let text = full.to_str()?;
+        // The files SQLite keeps beside this one are a few characters longer.
+        // A path that starts with two backslashes is a share or long already.
+        (text.len() >= 240 && !text.starts_with(r"\\")).then(|| format!(r"\\?\{text}"))
+    });
+    match long {
+        Some(long) => Connection::open_with_flags_and_vfs(
+            long,
+            rusqlite::OpenFlags::default(),
+            "win32-longpath",
+        ),
+        None => Connection::open(path),
+    }
+}
+
 impl SqliteStore {
     /// Open or create the file.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let db = Connection::open(path).map_err(db_err)?;
+        let db = connect(path).map_err(db_err)?;
         Self::init(db)
     }
 
