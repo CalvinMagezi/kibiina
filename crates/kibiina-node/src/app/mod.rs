@@ -4,6 +4,8 @@
 //! from its own storage. See `docs/APP_DELIVERY.md`.
 
 pub mod circle;
+#[cfg(all(feature = "fuzzing", feature = "native"))]
+pub(crate) use circle::{decode as entry_decode, encode as entry_encode};
 pub mod install;
 pub mod keys;
 pub mod page;

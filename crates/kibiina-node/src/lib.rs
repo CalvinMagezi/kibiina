@@ -42,7 +42,17 @@ pub mod fuzzing {
     use kibiina_core::error::Error;
     use kibiina_core::ids::{CircleId, DeviceId, EntryId};
 
+    use crate::app::SignedRelease;
     use crate::blob::BlobRef;
+
+    /// An `app.release` entry's payload: the signed release and where its files are.
+    pub fn app_entry_decode(payload: &[u8]) -> Result<(SignedRelease, Vec<BlobRef>), Error> {
+        crate::app::entry_decode(payload)
+    }
+
+    pub fn app_entry_encode(release: &SignedRelease, blobs: &[BlobRef]) -> Vec<u8> {
+        crate::app::entry_encode(release, blobs)
+    }
 
     pub type Heads = Vec<(DeviceId, u64, EntryId)>;
 

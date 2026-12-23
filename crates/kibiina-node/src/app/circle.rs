@@ -53,7 +53,7 @@ fn bad(why: &'static str) -> Error {
     Error::BadEncoding(why)
 }
 
-fn encode(release: &SignedRelease, blobs: &[BlobRef]) -> Vec<u8> {
+pub(crate) fn encode(release: &SignedRelease, blobs: &[BlobRef]) -> Vec<u8> {
     let mut e = Enc::new();
     e.array(3)
         .text(MAGIC)
@@ -72,7 +72,7 @@ fn encode(release: &SignedRelease, blobs: &[BlobRef]) -> Vec<u8> {
     e.finish()
 }
 
-fn decode(payload: &[u8]) -> Result<(SignedRelease, Vec<BlobRef>), Error> {
+pub(crate) fn decode(payload: &[u8]) -> Result<(SignedRelease, Vec<BlobRef>), Error> {
     let mut d = Dec::new(payload);
     if d.array()? != 3 || d.text(32)? != MAGIC {
         return Err(bad("not an app entry this version reads"));
