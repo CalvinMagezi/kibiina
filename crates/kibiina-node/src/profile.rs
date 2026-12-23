@@ -687,17 +687,27 @@ impl Profile {
             // Another command may have used a sequence number this profile also
             // used. Skipping the stored count would lose our entry without a word
             // while the store went on to carry two entries at one number (G-271).
-            if let (Some(id), Some(mine)) =
-                (stored_head, c.log().chain(author).get(held.wrapping_sub(1)))
-            {
-                if mine.id != id {
+            // Compare the last place both sides reach: the other writer may be
+            // several entries ahead (G-513).
+            let mine = c.log().chain(author);
+            let both = held.min(mine.len());
+            if let Some(last) = both.checked_sub(1).and_then(|i| mine.get(i)) {
+                let theirs = if both == held {
+                    stored_head
+                } else {
+                    self.store
+                        .range(author, both as u64, both as u64)
+                        .first()
+                        .map(|e| e.id)
+                };
+                if theirs != Some(last.id) {
                     return Err(Error::Fork {
                         author: *author,
-                        seq: held as u64,
+                        seq: both as u64,
                     });
                 }
             }
-            new.extend(c.log().chain(author).iter().skip(held).cloned());
+            new.extend(mine.iter().skip(held).cloned());
         }
         if !new.is_empty() {
             self.store.append_all(new)?;
@@ -753,7 +763,35 @@ impl Profile {
 
     /// Write one entry for each payload and keep them together: the history is
     /// looked at once however many there are (G-190).
+    ///
+    /// Another writer on this home (the app's other thread, or a command) may
+    /// take the next number first. A record is then written again after it
+    /// (G-513): what was not saved was never sent, so no number is used twice.
+    /// A control entry is not, because what it says was worked out from a
+    /// history that has since moved.
     fn write_entries(
+        &mut self,
+        signer: &Ed25519Signer,
+        class: EntryClass,
+        kind: &str,
+        payloads: &[&[u8]],
+        sealed_at: Option<Epoch>,
+    ) -> Result<Vec<Entry>, Error> {
+        let me = signer.device_id();
+        let mut tries = 0;
+        loop {
+            match self.write_entries_once(signer, class, kind, payloads, sealed_at) {
+                Err(Error::Fork { author, .. })
+                    if author == me && class == EntryClass::Data && tries < 20 =>
+                {
+                    tries += 1;
+                }
+                done => return done,
+            }
+        }
+    }
+
+    fn write_entries_once(
         &mut self,
         signer: &Ed25519Signer,
         class: EntryClass,
