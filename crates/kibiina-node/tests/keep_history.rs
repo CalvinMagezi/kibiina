@@ -194,6 +194,39 @@ fn keeping_over_a_change_not_yet_fetched_says_so() {
 }
 
 #[test]
+fn an_untouched_old_copy_is_not_saved_over_a_newer_one() {
+    let mut w = World::new("stale");
+    let (da, db, store) = (w.dir("da"), w.dir("db"), w.store());
+    write(&da, "start");
+    keep(&mut w.a, &da);
+    w.sync();
+    fetch(&w.b, &db, &store);
+    write(&da, "newer");
+    keep(&mut w.a, &da);
+    w.sync();
+
+    // The phone's nightly keep, before it has fetched.
+    let r = keep(&mut w.b, &db);
+    assert_eq!((r.changed, r.behind.len()), (0, 1), "{r:?}");
+    assert_eq!(w.b.keep_versions("book.txt").unwrap().len(), 2);
+    fetch(&w.b, &db, &store);
+    assert_eq!(read(&db), "newer");
+
+    // Putting the old words back on purpose is a change, and is saved.
+    write(&db, "start");
+    assert_eq!(keep(&mut w.b, &db).changed, 1);
+
+    // A removal elsewhere is not undone by an untouched copy either.
+    w.sync();
+    fetch(&w.a, &da, &store);
+    std::fs::remove_file(da.join("book.txt")).unwrap();
+    w.a.keep_folder(&da, true).unwrap();
+    w.sync();
+    let r = keep(&mut w.b, &db);
+    assert_eq!((r.added, r.behind.len()), (0, 1), "{r:?}");
+}
+
+#[test]
 fn a_swept_version_is_called_retired_on_every_device() {
     let mut w = World::new("retired");
     let (da, out) = (w.dir("da"), w.dir("out"));

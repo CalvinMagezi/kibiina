@@ -353,7 +353,7 @@ impl Profile {
     /// note says, since a sweep never retires one.
     pub(crate) fn keep_retired_pieces(&self) -> Result<BTreeSet<String>, Error> {
         let mut gone = BTreeSet::new();
-        if self.keep_view().is_err() {
+        if self.need_circle().is_err() {
             return Ok(gone); // not in a circle: nothing is retired
         }
         let log = self.keep_log()?;
@@ -368,7 +368,10 @@ impl Profile {
         let nowhere = ListedStore::new();
         let mut needed = BTreeSet::new();
         for (k, _) in &log.entries {
-            let n = self.sweep_needs(k, &nowhere)?;
+            // One record that cannot be worked out must not stop a sync.
+            let Ok(n) = self.sweep_needs(k, &nowhere) else {
+                continue;
+            };
             let retired = log.retired.contains_key(&(k.author, k.seq))
                 && newest.get(&(&k.path, k.author)) != Some(&k.seq);
             let into = if retired { &mut gone } else { &mut needed };

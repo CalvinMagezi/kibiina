@@ -66,6 +66,12 @@ pub fn keep(p: &mut Profile, root: &Path, prune: bool) -> Result<(), String> {
     for (path, why) in &r.skipped {
         println!("  left out: {path} ({why})");
     }
+    for path in &r.behind {
+        println!(
+            "  not sent: {} is unchanged here and newer elsewhere. Get it with: kibiina fetch <folder>",
+            clean(path)
+        );
+    }
     let names = names(p);
     for other in &r.rivals {
         if !r.outranked.iter().any(|o| o.path == other.path) {

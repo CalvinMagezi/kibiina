@@ -15,7 +15,10 @@ things could hurt them:
 * The losing figure was still in the history, and no command could get it (G-285).
 * A record can claim any size, and `fetch` found out by filling the disk (G-281).
 
-While building the second fix, a fifth turned up: the next `sync` of any device
+Also, `keep` from a folder that had not fetched saved its untouched old copy
+over somebody else's newer one (G-410).
+
+While building the second fix, another turned up: the next `sync` of any device
 that still held a swept piece sent it straight back, at the cost of the data
 (G-403).
 
@@ -38,7 +41,8 @@ that removes something, and no extra round trip. Nobody has to remember anything
    device's home. Two versions made from the same one, apart, are said once in
    each folder, with the command that gets the other back. A save made after
    being told is noted as made from both, which settles it. Nothing about which
-   version wins changes.
+   version wins changes. The same memory stops a folder that has not fetched from
+   saving its untouched old copy over a newer version, which `keep` did before.
 3. **A sweep notes what it removed** (`keep.retired`) and puts the note in the
    store it swept. A device that has the note does not send those pieces again,
    does not count them as waiting, and may `tidy` its own copies. Asked for such a

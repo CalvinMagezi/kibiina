@@ -129,6 +129,9 @@ pub struct KeepReport {
     /// Another device changed these since this folder last had them. What was
     /// just saved replaces them, and they are still in the history.
     pub rivals: Vec<Rival>,
+    /// Not touched here since this folder last had them, but changed elsewhere.
+    /// Nothing was saved over the newer version: `fetch` brings it here.
+    pub behind: Vec<String>,
     /// Saved, but this other version still counts as the newest: it is dated
     /// later, which on a phone usually means a wrong date.
     pub outranked: Vec<Rival>,
@@ -539,6 +542,15 @@ impl Profile {
             let meta = fs::metadata(&full).map_err(io)?;
             if meta.len() > MAX_BIG_BYTES {
                 r.skipped.push((path, "bigger than 16 GiB".into()));
+                continue;
+            }
+            // A folder that has not fetched must not save its old copy over a
+            // newer one just because the two differ.
+            if let Some(was) = held_before(&seen, &log, &path, view.latest.get(&path))
+                && keep_big::identity_of_file(&full)? == was
+            {
+                r.unchanged += 1;
+                r.behind.push(path);
                 continue;
             }
             if meta.len() > MAX_BLOB_BYTES as u64 {
@@ -1172,6 +1184,20 @@ fn view_of(log: &KeepLog) -> KeepView {
         v.latest.insert(kept.path.clone(), kept.clone());
     }
     v
+}
+
+/// What the folder last held of `path`, when that is no longer the newest and
+/// says something else than the newest does.
+fn held_before(seen: &Seen, log: &KeepLog, path: &str, latest: Option<&Kept>) -> Option<[u8; 32]> {
+    let (base, latest) = (seen.base(path)?, latest?);
+    if base == (latest.author, latest.seq) {
+        return None;
+    }
+    let (was, _) = log
+        .entries
+        .iter()
+        .find(|(k, _)| k.path == path && (k.author, k.seq) == base)?;
+    was.identity().filter(|w| latest.identity() != Some(*w))
 }
 
 /// The version what is being saved was made from: the one this folder last
