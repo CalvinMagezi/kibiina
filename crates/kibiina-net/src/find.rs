@@ -99,6 +99,9 @@ pub fn search(
         let _ = s.set_broadcast(true);
     }
     let v6 = client_socket((std::net::Ipv6Addr::UNSPECIFIED, 0).into()).ok();
+    if v4.is_none() && v6.is_none() {
+        return Vec::new();
+    }
     let targets: Vec<SocketAddr> = match &how.targets {
         Some(t) => t.clone(),
         None => ports.iter().flat_map(|p| lan::search_targets(*p)).collect(),
