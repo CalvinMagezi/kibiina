@@ -61,3 +61,25 @@ fun copyIncoming(context: Context, from: Uri): File {
     }
     return to
 }
+
+/**
+ * A saved file to get records back from, copied where the engine can rewrite it (ADR-0065).
+ * Kept outside the cache: it may be the newest copy until it is written back.
+ */
+fun keepCarried(context: Context, from: Uri): File {
+    val folder = File(context.noBackupFilesDir, "carried")
+    folder.mkdirs()
+    val copy = copyIncoming(context, from)
+    val to = File(folder, "restore.circle")
+    copy.copyTo(to, overwrite = true)
+    copy.delete()
+    return to
+}
+
+/** Write what the engine made of [file] back over the file it came from. */
+fun returnCarried(context: Context, file: File, to: Uri) {
+    (context.contentResolver.openOutputStream(to, "wt") ?: throw IOException("cannot write there")).use { out ->
+        file.inputStream().use { it.copyTo(out) }
+    }
+    file.delete()
+}

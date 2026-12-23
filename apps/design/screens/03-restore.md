@@ -63,6 +63,7 @@ Engine: `restore.start`, `engine.cancel`, events `progress`, `data.used`.
 | Done | `screen.restore_done.{title,count,newest,older_warning}` |
 | Restored, but the keeper does not know this device yet | `screen.restore_done.keeper_unknown`: ask someone who looks after the circle to open their app once, or, if nobody is left, restart the keeper (G-298) |
 | Restored from a file | Also `screen.restore_done.no_pictures` (G-840) |
+| The file could not be written back | `screen.restore_done.keep_file` |
 | Lost device | Main button `screen.restore_done.remove_lost`, goes to [Lost my phone](07-people.md#lost-my-phone-lost). Quiet `screen.restore_done.later` |
 
 Then the normal first run steps: where this device lives, keep it running.

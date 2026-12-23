@@ -20,6 +20,7 @@ import org.kibiina.app.logic.Words
 import org.kibiina.app.system.KeepService
 import org.kibiina.app.system.KeystoreSealer
 import org.kibiina.app.system.PhoneWatch
+import org.kibiina.app.ui.Nav
 import java.io.File
 import java.security.SecureRandom
 import java.util.concurrent.Executor
@@ -48,6 +49,9 @@ class KibiinaApp : Application() {
     }
     private var words: Words? = null
     private var visible = 0
+
+    /** The screens. Made when the first one is wanted: the service needs none. */
+    val nav: Nav by lazy { Nav(this).also { it.locked = appLock } }
 
     /** Where the engine keeps this device's records and keys. Never backed up. */
     val home: File get() = File(noBackupFilesDir, "home")
@@ -148,6 +152,38 @@ class KibiinaApp : Application() {
 
     val languageChosen: Boolean get() = prefs.contains(LANGUAGE)
 
+    val language: String get() = prefs.getString(LANGUAGE, null) ?: "en"
+
+    /** Ask for the screen lock when the app is opened. */
+    var appLock: Boolean
+        get() = prefs.getBoolean(APP_LOCK, false)
+        set(on) {
+            prefs.edit().putBoolean(APP_LOCK, on).apply()
+        }
+
+    /**
+     * The engine deleted its records and keys. What the app itself kept about the circle goes
+     * too: drafts of notes, shrunk pictures and files on their way in or out.
+     */
+    fun forgetCircle() {
+        val edit = prefs.edit()
+        prefs.all.keys.filter { it.startsWith("draft_") }.forEach(edit::remove)
+        listOf("circle_since", "unsent_since", "keeper_away_since", "shown_notices").forEach(edit::remove)
+        edit.apply()
+        listOf(
+            File(filesDir, "pictures"),
+            File(noBackupFilesDir, "carried"),
+            File(cacheDir, "incoming"),
+            File(cacheDir, "share"),
+            File(cacheDir, "capture"),
+        ).forEach { it.deleteRecursively() }
+        noteCircle(false)
+    }
+
+    fun onMain(run: () -> Unit) {
+        main.post(run)
+    }
+
     private fun load(code: String): Map<String, String> {
         val json = JSONObject(assets.open("strings/$code.json").bufferedReader().use { it.readText() })
         return json.keys().asSequence().filterNot { it.startsWith("_") }.associateWith { json.getString(it) }
@@ -181,6 +217,7 @@ class KibiinaApp : Application() {
         const val TAG = "kibiina"
         private const val HAS_CIRCLE = "has_circle"
         private const val LANGUAGE = "language"
+        private const val APP_LOCK = "app_lock"
 
         fun of(context: Context) = context.applicationContext as KibiinaApp
     }

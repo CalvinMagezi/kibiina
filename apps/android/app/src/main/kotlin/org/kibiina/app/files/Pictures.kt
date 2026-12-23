@@ -1,0 +1,61 @@
+package org.kibiina.app.files
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
+import android.net.Uri
+import org.kibiina.app.logic.sampleSize
+import org.kibiina.app.logic.shrunk
+import java.io.File
+import java.io.IOException
+
+private const val QUALITY = 80
+
+/** Where a camera writes the one photo being taken. */
+fun captureFile(context: Context): File = File(File(context.cacheDir, "capture").apply { mkdirs() }, "capture.jpg")
+
+/** A picture read small enough for the screen, or null when it cannot be read. */
+fun thumbnail(path: String, side: Int): Bitmap? = try {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(path, bounds)
+    if (bounds.outWidth <= 0) {
+        null
+    } else {
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, side) }
+        BitmapFactory.decodeFile(path, options)
+    }
+} catch (_: OutOfMemoryError) {
+    null
+}
+
+/**
+ * A copy for a record: the longest side 1600 pixels, turned upright, written afresh so that
+ * where it was taken goes no further. The original is not touched. Off the main thread.
+ */
+fun shrinkPicture(context: Context, from: Uri): File {
+    val bytes = (context.contentResolver.openInputStream(from) ?: throw IOException("nothing there")).use { it.readBytes() }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0) throw IOException("not a picture")
+    val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight) }
+    var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: throw IOException("not a picture")
+    val degrees = when (
+        ExifInterface(bytes.inputStream()).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+    ) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+        else -> 0f
+    }
+    if (degrees != 0f) {
+        bitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(degrees) }, true)
+    }
+    val (w, h) = shrunk(bitmap.width, bitmap.height)
+    if (w != bitmap.width) bitmap = Bitmap.createScaledBitmap(bitmap, w, h, true)
+    val out = File(context.filesDir, "pictures").apply { mkdirs() }
+    val to = File(out, "p-${System.currentTimeMillis()}.jpg")
+    to.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }
+    return to
+}
