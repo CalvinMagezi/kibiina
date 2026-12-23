@@ -145,17 +145,13 @@ fn write_private(path: &Path, text: &str) -> io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("tmp-secrets");
     let _ = fs::remove_file(&tmp);
-    let mut o = fs::OpenOptions::new();
-    o.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    let mut f = o.open(&tmp)?;
+    let mut f = kibiina_sync::private::create_new(&tmp)?;
     f.write_all(text.as_bytes())?;
     f.sync_all()?;
-    fs::rename(&tmp, path)
+    // A new private file lets nobody else at it while it is open, which on
+    // Windows includes renaming it.
+    drop(f);
+    kibiina_sync::place::replace(&tmp, path)
 }
 
 #[cfg(test)]

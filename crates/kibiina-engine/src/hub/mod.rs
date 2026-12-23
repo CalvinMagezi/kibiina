@@ -64,25 +64,9 @@ impl std::fmt::Display for Fault {
 
 /// A secret kept in a file only its owner can read.
 pub(crate) fn write_secret(path: &Path, text: &str) -> Result<(), String> {
-    use std::fs::OpenOptions;
-    let mut o = OpenOptions::new();
-    o.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    let mut f = o
-        .open(path)
+    let mut f = kibiina_sync::private::create(path)
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        // A file that already existed keeps its old mode; set it again.
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    f.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
 pub(crate) fn read_secret(path: &Path) -> Option<String> {

@@ -495,3 +495,150 @@ fn fetch_reads_the_free_store_first_and_tells_the_size_before_paying() {
     assert_eq!(told.unwrap().bytes, 0);
     assert_eq!(paid.meter().gets, 2);
 }
+
+/// Does this folder treat `a` and `A` as one name? Windows and macOS do.
+fn capitals_are_one(t: &Tmp) -> bool {
+    std::fs::write(t.path("probe"), b"").unwrap();
+    t.path("PROBE").exists()
+}
+
+#[test]
+fn files_that_differ_only_in_capitals_never_write_over_each_other() {
+    let t = Tmp::new("capitals");
+    let (mut a, mut b, folder) = pair(&t);
+    let store = kibiina_sync::DirBlindStore::new(folder.clone());
+    // Two people name two files before either has the other's.
+    let (one, two) = (t.path("one"), t.path("two"));
+    put(&one, "Book.txt", b"the first");
+    put(&two, "book.txt", b"the second");
+    a.keep_folder(&one, false).unwrap();
+    b.keep_folder(&two, false).unwrap();
+    sync_both(&mut a, &mut b, &folder);
+    sync_both(&mut a, &mut b, &folder);
+
+    let dst = t.path("dst");
+    let f = a.keep_fetch(&dst, Some(&store)).unwrap();
+    if capitals_are_one(&t) {
+        assert_eq!((f.written, f.skipped.len()), (1, 1), "{:?}", f.skipped);
+        // The one that could not be written is not taken as removed.
+        let r = a.keep_folder(&dst, true).unwrap();
+        assert_eq!((r.removed, r.added, r.changed), (0, 0, 0));
+    } else {
+        assert_eq!(f.written, 2);
+    }
+}
+
+#[test]
+fn a_folder_that_ignores_capitals_keeps_one_file_under_one_name() {
+    let t = Tmp::new("respell");
+    let (mut a, _b, _folder) = pair(&t);
+    let src = t.path("src");
+    put(&src, "Docs/Book.txt", b"the same");
+    a.keep_folder(&src, false).unwrap();
+    std::fs::rename(src.join("Docs"), src.join("tmp")).unwrap();
+    std::fs::rename(src.join("tmp"), src.join("docs")).unwrap();
+    let r = a.keep_folder(&src, true).unwrap();
+    if capitals_are_one(&t) {
+        assert_eq!((r.added, r.removed, r.unchanged), (0, 0, 1));
+    } else {
+        assert_eq!((r.added, r.removed), (1, 1));
+    }
+}
+
+#[test]
+fn a_very_deep_folder_is_no_different() {
+    // Past the 260 characters that Windows once stopped at.
+    let t = Tmp::new("deep");
+    let deep = (0..8).fold(t.path("deep"), |p, _| {
+        p.join("a-folder-with-a-long-name-of-forty-letters")
+    });
+    assert!(deep.as_os_str().len() > 300);
+    let mut a = Profile::open(&deep.join("home"), "laptop").unwrap();
+    a.init("notes").unwrap();
+    drop(a);
+    let mut a = Profile::open(&deep.join("home"), "laptop").unwrap();
+    let src = deep.join("src");
+    put(&src, "note.txt", b"deep down");
+    assert_eq!(a.keep_folder(&src, false).unwrap().added, 1);
+    let folder = deep.join("shared");
+    a.set_folder(&folder).unwrap();
+    a.sync().unwrap();
+    let store = kibiina_sync::DirBlindStore::new(folder);
+    a.keep_send_chunks(&store).unwrap();
+    let dst = deep.join("dst");
+    assert_eq!(a.keep_fetch(&dst, Some(&store)).unwrap().written, 1);
+}
+
+/// A junction is the link any Windows account can make.
+#[cfg(windows)]
+#[test]
+fn a_junction_in_the_way_is_never_followed() {
+    let junction = |at: &Path, to: &Path| {
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(at)
+            .arg(to)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "mklink /J failed");
+    };
+    let t = Tmp::new("junction");
+    let (mut a, mut b, folder) = pair(&t);
+    let store = kibiina_sync::DirBlindStore::new(folder.clone());
+    let src = t.path("src-a");
+    put(&src, "docs/note.txt", b"inside");
+    a.keep_folder(&src, false).unwrap();
+    sync_both(&mut a, &mut b, &folder);
+
+    let outside = t.path("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let dst = t.path("dst-b");
+    std::fs::create_dir_all(&dst).unwrap();
+    junction(&dst.join("docs"), &outside);
+    if std::fs::symlink_metadata(dst.join("docs")).is_ok_and(|m| m.is_dir()) {
+        eprintln!("skipped: this system (Wine) does not make junctions");
+        return;
+    }
+    let f = b.keep_fetch(&dst, Some(&store)).unwrap();
+    assert_eq!((f.written, f.skipped.len()), (0, 1));
+    assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+
+    put(&outside, "secret.txt", b"not ours");
+    junction(&src.join("sneaky"), &outside);
+    let r = a.keep_folder(&src, false).unwrap();
+    assert_eq!((r.added, r.skipped.len()), (0, 1));
+}
+
+/// A spreadsheet program holds the file it has open.
+#[cfg(windows)]
+#[test]
+fn a_file_another_program_holds_is_left_and_the_rest_is_done() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let t = Tmp::new("held");
+    let (mut a, mut b, folder) = pair(&t);
+    let store = kibiina_sync::DirBlindStore::new(folder.clone());
+    let src = t.path("src-a");
+    put(&src, "book.csv", b"one");
+    put(&src, "note.txt", b"one");
+    a.keep_folder(&src, false).unwrap();
+    sync_both(&mut a, &mut b, &folder);
+    let dst = t.path("dst-b");
+    assert_eq!(b.keep_fetch(&dst, Some(&store)).unwrap().written, 2);
+    put(&src, "book.csv", b"two two");
+    put(&src, "note.txt", b"two two");
+    a.keep_folder(&src, false).unwrap();
+    sync_both(&mut a, &mut b, &folder);
+
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(dst.join("book.csv"))
+        .unwrap();
+    let f = b.keep_fetch(&dst, Some(&store)).unwrap();
+    assert_eq!((f.written, f.skipped.len()), (1, 1), "{:?}", f.skipped);
+    let k = b.keep_folder(&dst, true).unwrap();
+    assert_eq!((k.removed, k.changed), (0, 0), "{:?}", k.skipped);
+    drop(held);
+    assert_eq!(b.keep_fetch(&dst, Some(&store)).unwrap().written, 1);
+    assert_eq!(std::fs::read(dst.join("book.csv")).unwrap(), b"two two");
+}

@@ -180,7 +180,7 @@ impl Roster {
         };
         let tmp = path.with_extension("tmp");
         fs::write(&tmp, render(inner))?;
-        fs::rename(&tmp, path)
+        kibiina_sync::place::replace(&tmp, path)
     }
 }
 

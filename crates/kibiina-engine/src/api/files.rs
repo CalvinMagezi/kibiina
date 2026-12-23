@@ -48,7 +48,15 @@ pub(super) fn free_bytes(path: &Path) -> Option<u64> {
         let v = rustix::fs::statvfs(real).ok()?;
         Some(v.f_bavail.saturating_mul(v.f_frsize))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        let real = path
+            .ancestors()
+            .find(|p| !p.as_os_str().is_empty() && p.exists())
+            .unwrap_or(Path::new("."));
+        fs4::available_space(real).ok()
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         let _ = path;
         None

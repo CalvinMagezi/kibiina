@@ -2,25 +2,10 @@
 //! `kibiina doctor` and the app's `doctor.run` each say them in their own words,
 //! so the two cannot come to disagree.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use kibiina_node::Profile;
 use kibiina_node::health::Report;
-
-/// Whether others on this machine can read or enter `path`. Not known on a
-/// system without unix modes, and so `false` there.
-pub fn open_to_others(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o077 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        false
-    }
-}
 
 /// The shared folder, as it is right now.
 pub enum Folder {
