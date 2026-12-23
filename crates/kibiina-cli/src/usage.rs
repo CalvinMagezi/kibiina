@@ -63,7 +63,7 @@ fn add(home: &Path, bytes: u64, now: u64) {
     // Written beside and renamed, so a reader never sees half a number.
     let tmp = home.join(format!("{FILE}.tmp-{}", std::process::id()));
     if std::fs::write(&tmp, format!("{} {}\n", t.since_ms, t.bytes)).is_ok()
-        && std::fs::rename(&tmp, home.join(FILE)).is_err()
+        && kibiina_sync::place::replace(&tmp, &home.join(FILE)).is_err()
     {
         let _ = std::fs::remove_file(&tmp);
     }

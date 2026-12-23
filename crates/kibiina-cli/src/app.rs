@@ -350,45 +350,23 @@ fn install_change(home: &Path, change: &KeyChange) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(unix)]
 fn write_private(path: &Path, text: &str) -> Result<(), String> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| {
-            format!(
-                "could not make {} (it must not exist yet): {e}",
-                path.display()
-            )
-        })?;
-    keep(f, text)
+    let mut f = kibiina_sync::private::create_new(path).map_err(|e| {
+        format!(
+            "could not make {} (it must not exist yet): {e}",
+            path.display()
+        )
+    })?;
+    keep(&mut f, text)
 }
 
 /// Write it and wait for the drive: a new key that a power cut leaves empty is
 /// found out only when it is needed.
-fn keep(mut f: std::fs::File, text: &str) -> Result<(), String> {
+fn keep(f: &mut std::fs::File, text: &str) -> Result<(), String> {
     use std::io::Write;
     f.write_all(text.as_bytes())
         .and_then(|()| f.sync_all())
         .map_err(|e| e.to_string())
-}
-
-#[cfg(not(unix))]
-fn write_private(path: &Path, text: &str) -> Result<(), String> {
-    let f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|e| {
-            format!(
-                "could not make {} (it must not exist yet): {e}",
-                path.display()
-            )
-        })?;
-    keep(f, text)
 }
 
 fn pin_arg(a: &Args) -> Result<Option<[u8; 32]>, String> {

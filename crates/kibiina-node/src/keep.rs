@@ -53,6 +53,9 @@ use crate::keep_history::{
     self, Brought, KIND_OVER, KIND_RETIRED, Parents, Rival, Seen, VersionId,
 };
 use crate::keep_links::{self, Links, Pending};
+use crate::keep_names::{
+    HELD_OPEN, cannot_hold, case_twins, folds_case, held_open, known_spelling, windows_own,
+};
 use crate::keep_space::{self, FreeSpace, NoRoom, Wants};
 use crate::profile::{Profile, io, now_ms};
 
@@ -250,23 +253,6 @@ impl<'a> Write<'a> {
     }
 }
 
-/// Names Windows keeps for devices, with or without an ending. Writing to one
-/// there does not make a file, so such a path is not written on Windows.
-fn windows_reserved(part: &str) -> bool {
-    let stem = part.split('.').next().unwrap_or("").trim_end_matches(' ');
-    let up = stem.to_ascii_uppercase();
-    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&up.as_str()) {
-        return true;
-    }
-    let Some(n) = up.strip_prefix("COM").or_else(|| up.strip_prefix("LPT")) else {
-        return false;
-    };
-    matches!(
-        n,
-        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
-    )
-}
-
 fn encode_file(path: &str, links: &Links, r: &BlobRef) -> Vec<u8> {
     let mut s = keep_links::head(path, links);
     s += &format!(
@@ -381,7 +367,7 @@ pub(crate) fn walk(root: &Path) -> Result<Walked, Error> {
             } else {
                 format!("{rel}/{name}")
             };
-            if name.starts_with('.') {
+            if name.starts_with('.') || windows_own(&name, rel.is_empty()) {
                 continue; // hidden: .git, .DS_Store and friends, left alone without a word
             }
             let meta = fs::symlink_metadata(item.path()).map_err(io)?;
@@ -440,7 +426,7 @@ pub(crate) fn write_atomic_with(
         let _ = fs::remove_file(&tmp);
         return Err(io(e));
     }
-    fs::rename(&tmp, path).map_err(|e| {
+    kibiina_sync::place::replace(&tmp, path).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         io(e)
     })
@@ -453,8 +439,8 @@ fn safe_to_write(root: &Path, rel: &str) -> Result<(), &'static str> {
     let parts: Vec<&str> = rel.split('/').collect();
     let mut at = root.to_path_buf();
     for (i, part) in parts.iter().enumerate() {
-        if cfg!(windows) && windows_reserved(part) {
-            return Err("Windows keeps this name for a device: rename it elsewhere");
+        if let Some(why) = cannot_hold(part) {
+            return Err(why);
         }
         at.push(part);
         let meta = match fs::symlink_metadata(&at) {
@@ -558,7 +544,8 @@ impl Profile {
         let mut seen = self.keep_seen(root)?;
         let mine = self.device_id();
         let wrote_before = log.entries.iter().any(|(k, _)| k.author == mine);
-        let (files, skipped) = walk(root)?;
+        let (mut files, skipped) = walk(root)?;
+        known_spelling(&mut files, &view.latest, || folds_case(root));
         let mut r = KeepReport {
             skipped,
             ..KeepReport::default()
@@ -566,6 +553,10 @@ impl Profile {
         let mut on_disk = BTreeSet::new();
         for (path, full) in files {
             on_disk.insert(path.clone());
+            if held_open(&full) && fs::File::open(&full).is_err() {
+                r.skipped.push((path, HELD_OPEN.into()));
+                continue;
+            }
             let meta = fs::metadata(&full).map_err(io)?;
             if meta.len() > MAX_BIG_BYTES {
                 r.skipped.push((path, "bigger than 16 GiB".into()));
@@ -658,8 +649,16 @@ impl Profile {
             }
         }
         if prune {
+            // What this folder could not have held is not gone from it: a name
+            // this system cannot write, or the twin in capitals of a file that
+            // is there.
+            let folded: BTreeSet<String> = on_disk.iter().map(|p| p.to_lowercase()).collect();
+            let twins_share = folds_case(root);
             for (path, k) in &view.latest {
-                if k.is_there() && !on_disk.contains(path) {
+                let could_not_hold = cannot_hold(path).is_some()
+                    || path.split('/').any(|n| windows_own(n, false))
+                    || (twins_share && folded.contains(&path.to_lowercase()));
+                if k.is_there() && !on_disk.contains(path) && !could_not_hold {
                     let from = made_from(&seen, &log, path, Some(k), mine, wrote_before);
                     let links = links_for(&log, &seen, path, Some(k), from);
                     let record = encode_gone(path, &links);
@@ -968,14 +967,33 @@ impl Profile {
         let mut writes = Vec::new();
         // Paths this folder holds the newest of when this is done.
         let mut held: Vec<&Kept> = Vec::new();
+        let there = view.latest.iter().filter(|(_, k)| k.is_there());
+        let mut twins = case_twins(there.map(|(p, _)| p));
+        if !twins.is_empty() && !folds_case(root) {
+            twins.clear();
+        }
         for (path, k) in &view.latest {
+            if twins.contains(path) {
+                r.skipped.push((
+                    path.clone(),
+                    "another file has this name but for capital letters, and this folder cannot hold both: rename one of them".into(),
+                ));
+                continue;
+            }
             if let Err(why) = safe_to_write(root, path) {
                 r.skipped.push((path.clone(), why.into()));
                 continue;
             }
             let dest = root.join(path);
             let local = if dest.exists() {
-                Some(keep_big::identity_of_file(&dest)?)
+                match keep_big::identity_of_file(&dest) {
+                    Ok(h) => Some(h),
+                    Err(_) if held_open(&dest) => {
+                        r.skipped.push((path.clone(), HELD_OPEN.into()));
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                }
             } else {
                 None
             };
@@ -983,6 +1001,9 @@ impl Profile {
             let Some(want) = k.identity() else {
                 match local {
                     None => held.push(k),
+                    Some(h) if saved(&h) && held_open(&dest) => {
+                        r.skipped.push((path.clone(), HELD_OPEN.into()));
+                    }
                     Some(h) if saved(&h) => {
                         removals.push(dest);
                         held.push(k);
@@ -1002,6 +1023,8 @@ impl Profile {
                     path.clone(),
                     "this copy has changes that were never kept: run keep first".into(),
                 ));
+            } else if local.is_some() && held_open(&dest) {
+                r.skipped.push((path.clone(), HELD_OPEN.into()));
             } else if let Some(write) = Write::of(k) {
                 writes.push((path, dest, write, k));
             }
@@ -1436,24 +1459,6 @@ mod tests {
         );
         assert!(read_piece(&stores, "blobs/aa/bb", &want, 4095).is_err());
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn windows_device_names_are_known() {
-        for bad in [
-            "CON",
-            "nul",
-            "Aux.txt",
-            "com1",
-            "LPT9.tar.gz",
-            "nul .x",
-            "COM¹",
-        ] {
-            assert!(windows_reserved(bad), "{bad}");
-        }
-        for ok in ["console", "nullable.txt", "com", "com10", "lpt0", "a.con"] {
-            assert!(!windows_reserved(ok), "{ok}");
-        }
     }
 
     #[test]

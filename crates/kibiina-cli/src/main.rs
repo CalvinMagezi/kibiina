@@ -198,7 +198,14 @@ fn help() {
     }
     println!();
     println!("Options: --home <folder> keeps this device's files (default: $KIBIINA_HOME,");
-    println!("then ~/.kibiina). --label <text> names this device when it asks to join.");
+    println!(
+        "then {}). --label <text> names this device when it asks to join.",
+        if cfg!(windows) {
+            "%LOCALAPPDATA%\\kibiina"
+        } else {
+            "~/.kibiina"
+        }
+    );
     println!("--hub <line> uses a hub instead of, or as well as, a shared folder.");
     println!(
         "--out <file> writes a long code to a file. A code argument can also be `@file` or `-`."
@@ -372,8 +379,7 @@ fn home_dir(a: &Args) -> Result<PathBuf, String> {
     if let Some(h) = std::env::var_os("KIBIINA_HOME") {
         return Ok(h.into());
     }
-    std::env::var_os("HOME")
-        .map(|h| Path::new(&h).join(".kibiina"))
+    friendly::default_home()
         .ok_or_else(|| "no place to keep files: pass --home <folder>".to_string())
 }
 
@@ -429,7 +435,8 @@ fn read_secret(
             .take(4096)
             .read_to_string(&mut s)
             .map_err(e)?;
-        return Ok(s);
+        // Some Windows tools start what they write with an invisible mark.
+        return Ok(s.trim_start_matches('\u{feff}').to_string());
     }
     // Hidden typing hides mistakes too, so a word that is not a word is said
     // at once and the person types again.
@@ -1388,7 +1395,11 @@ fn end_quietly_on_closed_pipe() {
             .map(String::as_str)
             .or_else(|| info.payload().downcast_ref::<&str>().copied())
             .unwrap_or("");
-        if msg.starts_with("failed printing to std") && msg.contains("Broken pipe") {
+        // Windows calls a closed pipe by its error numbers, in the person's
+        // own language: 232 (being closed) and 109 (ended).
+        let closed = msg.contains("Broken pipe")
+            || (cfg!(windows) && (msg.contains("os error 232") || msg.contains("os error 109")));
+        if msg.starts_with("failed printing to std") && closed {
             std::process::exit(141);
         }
         before(info);

@@ -185,6 +185,8 @@ rtoolbox
 errno
 linux-raw-sys
 rustix
+# The same question on Windows, where rustix cannot ask it (G-261).
+fs4
 
 ## The browser build (ADR-0015): kibiina-wasm
 

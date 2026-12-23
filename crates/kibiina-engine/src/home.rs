@@ -7,6 +7,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use kibiina_sync::{place, private};
+
 use crate::json::Json;
 use crate::schedule::Choices;
 
@@ -22,7 +24,7 @@ pub struct HomeLock {
 
 /// Take the home, or fail because another engine holds it.
 pub fn lock(home: &Path) -> io::Result<HomeLock> {
-    make_private_dir(home)?;
+    private::make_dir(home)?;
     let mut o = OpenOptions::new();
     o.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
@@ -40,20 +42,6 @@ pub fn lock(home: &Path) -> io::Result<HomeLock> {
     #[cfg(unix)]
     rustix::fs::flock(&file, rustix::fs::FlockOperation::NonBlockingLockExclusive)?;
     Ok(HomeLock { _file: file })
-}
-
-fn make_private_dir(dir: &Path) -> io::Result<()> {
-    if dir.exists() {
-        return Ok(());
-    }
-    let mut b = fs::DirBuilder::new();
-    b.recursive(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::DirBuilderExt;
-        b.mode(0o700);
-    }
-    b.create(dir)
 }
 
 /// What the engine remembers between runs.
@@ -136,7 +124,7 @@ impl State {
         ]);
         let tmp: PathBuf = home.join(format!("{STATE}.tmp-{}", std::process::id()));
         write_owner_only(&tmp, v.to_string().as_bytes())?;
-        fs::rename(&tmp, home.join(STATE))
+        place::replace(&tmp, &home.join(STATE))
     }
 
     /// Bytes used with a keeper today.
@@ -158,21 +146,17 @@ impl State {
 /// Make a file only its owner can read, replacing one that is there.
 pub(crate) fn write_owner_only(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
-    let mut o = OpenOptions::new();
-    o.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    let mut f = o.open(path)?;
+    let mut f = private::create(path)?;
     f.write_all(bytes)?;
-    #[cfg(unix)]
-    {
-        // A file that was there keeps its old mode: tighten it.
-        use std::os::unix::fs::PermissionsExt;
-        f.set_permissions(fs::Permissions::from_mode(0o600))?;
-    }
+    f.sync_all()
+}
+
+/// Like [`write_owner_only`], for a file in a place the person chose, such as
+/// a stick. A drive that cannot keep other people out does not stop the write.
+pub(crate) fn write_carried(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut f = private::create_carried(path)?;
+    f.write_all(bytes)?;
     f.sync_all()
 }
 

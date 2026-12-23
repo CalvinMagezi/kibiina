@@ -131,25 +131,9 @@ fn parse_number(flag: &str, text: &str) -> Result<Vec<u8>, String> {
 
 /// A secret kept in a file only its owner can read.
 pub(crate) fn write_secret(path: &Path, text: &str) -> Result<(), String> {
-    use std::fs::OpenOptions;
-    let mut o = OpenOptions::new();
-    o.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        o.mode(0o600);
-    }
-    let mut f = o
-        .open(path)
+    let mut f = kibiina_sync::private::create(path)
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        // A file that already existed keeps its old mode; set it again.
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
-    Ok(())
+    f.write_all(text.as_bytes()).map_err(|e| e.to_string())
 }
 
 pub(crate) fn read_secret(path: &Path) -> Option<String> {
@@ -489,6 +473,11 @@ pub fn serve(
     );
     println!("Listening on {bound}.");
     let answers = handle.find_addr().is_some();
+    if cfg!(windows) && !bound.ip().is_loopback() {
+        println!(
+            "Windows may ask whether to let Kibiina receive connections. Allow it on private networks, or your other devices cannot reach this one. If you were not asked and they cannot: Windows Security, Firewall, Allow an app through firewall."
+        );
+    }
     let shown = if bound.ip().is_loopback() {
         println!(
             "Only this device can reach it. To let your other devices in, stop it and run `kibiina hub --lan`."

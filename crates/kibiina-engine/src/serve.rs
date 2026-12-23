@@ -57,6 +57,8 @@ pub(crate) struct Shared {
     wrap: Mutex<Option<[u8; 32]>>,
     /// Goes up when the home was emptied: every open profile is then stale.
     pub generation: AtomicU64,
+    /// The home is being emptied: nobody opens a profile until it is done.
+    pub emptying: AtomicBool,
     /// Requests that are queued or running: the flag that stops each, and
     /// whether it is one of the long ones.
     running: Mutex<BTreeMap<i64, (Arc<AtomicBool>, bool)>>,
@@ -118,6 +120,8 @@ pub(crate) enum Message {
     Run(Box<JobBox>),
     /// Something changed: sync soon.
     Nudge,
+    /// Close the database and say so: its files are about to be removed.
+    LetGo(Sender<()>),
     Stop,
 }
 
@@ -170,6 +174,9 @@ const NO_HOME: &[&str] = &[
 pub(crate) struct Worker {
     pub shared: Arc<Shared>,
     pub nudge: Sender<Message>,
+    /// The front worker, known to the back one only, so that they never wait
+    /// for each other.
+    front: Option<Sender<Message>>,
     profile: Option<Profile>,
     generation: u64,
     /// Kept between calls of one command pair.
@@ -181,6 +188,7 @@ impl Worker {
         Self {
             shared,
             nudge,
+            front: None,
             profile: None,
             generation: 0,
             sweep_plan: None,
@@ -194,6 +202,9 @@ impl Worker {
     /// The open profile, brought up to date with what others wrote. Opening a
     /// blank home makes a device key.
     pub fn profile(&mut self) -> Result<&mut Profile, Failure> {
+        if self.shared.emptying.load(Ordering::SeqCst) {
+            return Err(Failure::new("engine.busy"));
+        }
         let now = self.shared.generation.load(Ordering::SeqCst);
         if now != self.generation {
             self.profile = None;
@@ -216,6 +227,20 @@ impl Worker {
     /// Let go of the database, before its files are removed.
     pub fn close(&mut self) {
         self.profile = None;
+    }
+
+    /// Have the other worker let go of the database too, and wait for it. An
+    /// open database keeps the circle's keys in memory and, on Windows, cannot
+    /// be removed at all (G-524).
+    pub fn close_the_other(&self) {
+        let Some(front) = &self.front else {
+            return;
+        };
+        let (done, said) = channel();
+        // A worker that has stopped holds nothing, and the wait ends at once.
+        if front.send(Message::LetGo(done)).is_ok() {
+            let _ = said.recv_timeout(LET_GO);
+        }
     }
 
     /// Whether a circle is here, without making anything on a blank home.
@@ -265,10 +290,18 @@ fn front(mut w: Worker, jobs: &Receiver<Message>) {
         match m {
             Message::Run(job) => w.run(job.0),
             Message::Nudge => {}
+            Message::LetGo(done) => {
+                w.close();
+                let _ = done.send(());
+            }
             Message::Stop => break,
         }
     }
 }
+
+/// How long to wait for the front worker to finish what it is doing and close.
+/// It only runs short commands.
+const LET_GO: Duration = Duration::from_secs(30);
 
 /// How soon a round follows a local change.
 const SOON: Duration = Duration::from_secs(2);
@@ -286,6 +319,10 @@ fn back(mut w: Worker, jobs: &Receiver<Message>) {
             Ok(Message::Nudge) => {
                 quiet = 0;
                 due = due.min(Instant::now() + SOON);
+            }
+            Ok(Message::LetGo(done)) => {
+                w.close();
+                let _ = done.send(());
             }
             Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
@@ -317,6 +354,7 @@ pub fn serve(
         host: Mutex::new(Host::default()),
         wrap: Mutex::new(None),
         generation: AtomicU64::new(0),
+        emptying: AtomicBool::new(false),
         running: Mutex::new(BTreeMap::new()),
         busy: AtomicBool::new(false),
         quiet_stop: AtomicBool::new(false),
@@ -339,9 +377,14 @@ pub fn serve(
         // own inside its thread.
         let (a, b) = (Arc::clone(&shared), Arc::clone(&shared));
         let (na, nb) = (back_tx.clone(), back_tx.clone());
+        let to_front = front_tx.clone();
         [
             std::thread::spawn(move || front(Worker::new(a, na), &front_rx)),
-            std::thread::spawn(move || back(Worker::new(b, nb), &back_rx)),
+            std::thread::spawn(move || {
+                let mut w = Worker::new(b, nb);
+                w.front = Some(to_front);
+                back(w, &back_rx);
+            }),
         ]
     });
     let mut shutdown = None;

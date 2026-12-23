@@ -40,16 +40,30 @@ fn on_path() -> Option<bool> {
     Some(std::env::split_paths(&path).any(|p| p.canonicalize().is_ok_and(|c| c == dir)))
 }
 
-#[cfg(unix)]
-fn too_open(path: &Path) -> Option<bool> {
-    use std::os::unix::fs::PermissionsExt;
-    let mode = std::fs::metadata(path).ok()?.permissions().mode();
-    Some(mode & 0o077 != 0)
+fn how_to_add_to_path(folder: &str) -> String {
+    if cfg!(windows) {
+        format!(
+            "add this folder to Path under \"Edit environment variables for your account\", then open a new window:  {folder}"
+        )
+    } else {
+        format!(
+            "add this line to your shell's start-up file (~/.zshrc or ~/.bashrc):  export PATH=\"{folder}:$PATH\""
+        )
+    }
 }
 
-#[cfg(not(unix))]
-fn too_open(_path: &Path) -> Option<bool> {
-    None
+/// What to type to close a folder or file to other people.
+fn how_to_close(path: &Path, dir: bool) -> String {
+    if cfg!(windows) {
+        let inherit = if dir { "(OI)(CI)" } else { "" };
+        format!(
+            "icacls \"{}\" /inheritance:r /grant:r \"%USERNAME%:{inherit}F\"",
+            path.display()
+        )
+    } else {
+        let mode = if dir { 700 } else { 600 };
+        format!("chmod {mode} {}", path.display())
+    }
 }
 
 pub fn run(home: &Path, label: &str, ask_hub: bool) -> Result<Findings, String> {
@@ -64,30 +78,29 @@ pub fn run(home: &Path, label: &str, ask_hub: bool) -> Result<Findings, String> 
         Some(false) => note(
             &mut f,
             "the folder holding `kibiina` is not on your PATH, so a new terminal may not find it",
-            &format!(
-                "add this line to your shell's start-up file (~/.zshrc or ~/.bashrc):  export PATH=\"{}:$PATH\"",
-                exe_dir().map_or("<the folder that holds kibiina>".into(), |d| d
-                    .display()
-                    .to_string())
+            &how_to_add_to_path(
+                &exe_dir().map_or("<the folder that holds kibiina>".into(), |d| {
+                    d.display().to_string()
+                }),
             ),
         ),
     }
     if home.exists() {
-        match too_open(home) {
+        match kibiina_sync::private::too_open(home) {
             Some(true) => fix(
                 &mut f,
                 "other people on this machine can look inside your Kibiina folder",
-                &format!("chmod 700 {}", home.display()),
+                &how_to_close(home, true),
             ),
             _ => ok("the Kibiina folder is closed to other people on this machine"),
         }
         let key = home.join("device.key");
         if key.exists() {
-            match too_open(&key) {
+            match kibiina_sync::private::too_open(&key) {
                 Some(true) => fix(
                     &mut f,
                     "the device key can be read by other people on this machine",
-                    &format!("chmod 600 {}", key.display()),
+                    &how_to_close(&key, false),
                 ),
                 _ => ok("the device key is private to you"),
             }

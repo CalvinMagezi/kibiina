@@ -10,7 +10,7 @@ use crate::api::transfer::read_bundle;
 use crate::contract::{Failure, PROTOCOL, SOURCES};
 use crate::fail;
 use crate::home;
-use crate::home::write_owner_only;
+use crate::home::write_carried;
 use crate::json::Json;
 use crate::road;
 use crate::serve::{Worker, held};
@@ -133,9 +133,13 @@ pub(crate) fn delete_local(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
 
 /// Delete this device's records and keys, and forget what the engine knew.
 fn empty(w: &mut Worker) -> Result<(), Failure> {
+    w.shared.emptying.store(true, Ordering::SeqCst);
     w.close();
-    home::delete_own(&w.home()).map_err(|e| fail::file(&e))?;
+    w.close_the_other();
+    let gone = home::delete_own(&w.home());
     w.shared.generation.fetch_add(1, Ordering::SeqCst);
+    w.shared.emptying.store(false, Ordering::SeqCst);
+    gone.map_err(|e| fail::file(&e))?;
     w.shared.update_state(|s| {
         let choices = s.choices;
         *s = crate::home::State {
@@ -299,7 +303,7 @@ impl Carried {
         let mut beside = path.as_os_str().to_owned();
         beside.push(".part");
         let beside = std::path::PathBuf::from(beside);
-        write_owner_only(&beside, &bytes).map_err(|e| fail::file(&e))?;
+        write_carried(&beside, &bytes).map_err(|e| fail::file(&e))?;
         Ok(Self {
             path: path.to_path_buf(),
             beside,
@@ -310,8 +314,8 @@ impl Carried {
     /// Put the newer bytes in the old file's place. The restore is done by now,
     /// so a failure here goes to the log and does not undo it.
     fn keep(&self, newer: &[u8]) {
-        let done = write_owner_only(&self.beside, newer)
-            .and_then(|()| std::fs::rename(&self.beside, &self.path));
+        let done = write_carried(&self.beside, newer)
+            .and_then(|()| kibiina_sync::place::replace(&self.beside, &self.path));
         if let Err(e) = done {
             eprintln!("kibiina-engine: the carried file was not updated: {e}");
         }

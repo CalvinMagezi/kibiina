@@ -448,6 +448,23 @@ fn one_circle_from_start_to_a_second_device_and_back() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// After a device's copy is removed, the engine must not still hold the files:
+/// an open database keeps the keys in memory and its bytes on the drive.
+fn holds_nothing_removed(home: &Path) {
+    #[cfg(target_os = "linux")]
+    {
+        let held: Vec<PathBuf> = std::fs::read_dir("/proc/self/fd")
+            .unwrap()
+            .flatten()
+            .filter_map(|e| std::fs::read_link(e.path()).ok())
+            .filter(|p| p.starts_with(home) && p.to_string_lossy().ends_with("(deleted)"))
+            .collect();
+        assert!(held.is_empty(), "{held:?}");
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = home;
+}
+
 #[test]
 fn an_admin_who_leaves_is_no_longer_listed() {
     let dir = scratch("leave");
@@ -460,7 +477,9 @@ fn an_admin_who_leaves_is_no_longer_listed() {
     set_folder(&hb, &shared);
     a.ok("sync.now", "{}");
     b.ok("sync.now", "{}");
+    b.ok("records.list", "{}");
     let left = b.ok("circle.leave", r#"{"confirm":true}"#);
+    holds_nothing_removed(&hb);
     assert_eq!(left.get("still_listed"), Some(&Json::Bool(false)));
     a.ok("sync.now", "{}");
     let devices = a.ok("devices.list", "{}");
