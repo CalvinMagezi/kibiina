@@ -5,10 +5,11 @@
 use std::collections::BTreeSet;
 use std::fmt;
 
+use kibiina_core::error::Error;
 use kibiina_core::hex;
 
 use crate::keys::{KeyChange, follow};
-use crate::release::{Opened, show_fingerprint};
+use crate::release::{NOT_APPROVED, Opened, show_fingerprint};
 
 /// Why a release was not taken. Each says what a person should do next.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,6 +22,8 @@ pub enum Refusal {
     ReplacedKey,
     /// A signature did not verify, or the release list is not valid.
     Damaged(String),
+    /// Signed by the publisher, but not by enough witnesses yet (ADR-0063).
+    NotApproved,
     /// Older than what this device already ran.
     OlderThanSeen { have: u64, got: u64 },
     /// The same version number, but not the same release.
@@ -54,6 +57,7 @@ impl Refusal {
             Self::WrongPublisher { .. } => "wrong-publisher",
             Self::ReplacedKey => "replaced-key",
             Self::Damaged(_) => "damaged",
+            Self::NotApproved => "not-approved",
             Self::OlderThanSeen { .. } => "older",
             Self::SameNumberOtherRelease { .. } => "same-number",
             Self::WentBackFrom { .. } => "went-back",
@@ -65,6 +69,17 @@ impl Refusal {
             Self::PortTaken(..) => "port-taken",
             Self::Road(_) => "road",
             Self::Disk(_) => "disk",
+        }
+    }
+}
+
+impl Refusal {
+    /// What [`SignedRelease::open`](crate::release::SignedRelease::open)
+    /// failing means.
+    pub fn not_opened(e: Error) -> Self {
+        match e {
+            Error::Refused(why) if why == NOT_APPROVED => Self::NotApproved,
+            other => Self::Damaged(format!("{other:?}")),
         }
     }
 }
@@ -87,6 +102,7 @@ impl fmt::Display for Refusal {
                 "this was signed with a key the publisher has since replaced. Nothing new is taken from it"
             ),
             Self::Damaged(why) => write!(f, "the release is damaged or forged: {why}"),
+            Self::NotApproved => write!(f, "{NOT_APPROVED}"),
             Self::OlderThanSeen { have, got } => write!(
                 f,
                 "version {got} is older than version {have}, which this device already had. Older versions are never installed again"

@@ -2,30 +2,22 @@
 //! stopped and watched.
 
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use kibiina_net::client::Stats;
 use kibiina_node::Profile;
-use kibiina_sync::{BlindStore, DirBlindStore, StoreError};
+use kibiina_sync::{BlindStore, StoreError};
 
-/// One way to reach the circle's files.
-pub struct Road {
-    pub store: Box<dyn BlindStore>,
-    /// Bytes used, for a keeper.
-    pub stats: Option<Arc<Stats>>,
-}
+pub use crate::hub::Road;
 
-/// The stores this device syncs with.
-pub fn roads(p: &Profile, _home: &Path) -> Vec<Road> {
-    let mut out = Vec::new();
-    if let Some(f) = p.folder() {
-        out.push(Road {
-            store: Box::new(DirBlindStore::new(f.to_path_buf())),
-            stats: None,
-        });
-    }
-    out
+/// The stores this device syncs with. A hub that cannot be set up is left out
+/// and logged; the folder still works.
+pub fn roads(p: &Profile, home: &Path) -> Vec<Road> {
+    crate::hub::roads(p, home).unwrap_or_else(|why| {
+        if p.hub().is_some() {
+            eprintln!("kibiina-engine: {why}");
+        }
+        Vec::new()
+    })
 }
 
 /// Bytes a road has moved so far.

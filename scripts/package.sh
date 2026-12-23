@@ -6,6 +6,7 @@
 #
 #   ./scripts/package.sh                          this machine's own target
 #   ./scripts/package.sh --target aarch64-unknown-linux-musl
+#   ./scripts/package.sh --target universal-apple-darwin     on a Mac: both chips in one file
 #   ./scripts/package.sh --out /tmp/dist --version 0.0.0-lab.1
 #
 # Writes <out>/kibiina-<version>-<target>.tar.gz and a matching .sha256 file.
@@ -58,9 +59,23 @@ case "$target" in
     ;;
 esac
 
+# The oldest macOS we support (ADR-0050), the same for both chips.
+case "$target" in
+  *-apple-darwin) export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}" ;;
+esac
+
 echo "== build kibiina $version for $target"
-cargo build --release --locked -p kibiina-cli --target "$target"
 bin="target/$target/release/kibiina"
+if [ "$target" = universal-apple-darwin ]; then
+  # One file for either chip: build each, then join them.
+  for half in aarch64-apple-darwin x86_64-apple-darwin; do
+    cargo build --release --locked -p kibiina-cli --target "$half"
+  done
+  mkdir -p "$(dirname "$bin")"
+  lipo -create -output "$bin" target/aarch64-apple-darwin/release/kibiina target/x86_64-apple-darwin/release/kibiina
+else
+  cargo build --release --locked -p kibiina-cli --target "$target"
+fi
 [ -x "$bin" ] || { echo "package.sh: $bin was not built" >&2; exit 1; }
 
 name="kibiina-$version-$target"

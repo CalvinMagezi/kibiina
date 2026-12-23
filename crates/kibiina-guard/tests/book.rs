@@ -247,7 +247,7 @@ fn a_release_without_its_witness_never_runs() {
     let mut b = Browser::new(&publisher);
 
     let mut release = signed(&publisher, 1);
-    assert!(b.publish(&release, &[]).is_err(), "nobody approved");
+    assert_eq!(b.publish(&release, &[]), Err("not-approved".into()));
     assert_eq!(b.running(), 0);
 
     release.add_approval(witness.approve(&release, &OsEntropy).expect("approve"));
@@ -259,6 +259,9 @@ fn a_release_without_its_witness_never_runs() {
         b.publish(&signed(&thief, 2), &[]),
         Err("wrong-publisher".into())
     );
-    assert!(b.publish(&signed(&publisher, 3), &[]).is_err());
+    assert_eq!(
+        b.publish(&signed(&publisher, 3), &[]),
+        Err("not-approved".into())
+    );
     assert_eq!(b.running(), 1);
 }

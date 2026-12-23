@@ -1,0 +1,47 @@
+# Lab builds: how to get one
+
+Every merge to `main` that touches the code builds the app and the command for
+Android, macOS and Windows (`.github/workflows/app.yml`). Nobody needs a build
+tool on their own machine.
+
+1. Sign in to GitHub. It does not hand out these files to anyone signed out.
+2. Open the repository's **Actions** tab, then **app**, then the newest run on
+   `main` with a green mark. A Mac download can arrive hours after the others,
+   when GitHub is short of Mac machines.
+3. Under **Artifacts** pick one. It downloads as a `.zip`. They are kept for 30
+   days.
+
+| Artifact | What is inside | For |
+|----------|----------------|-----|
+| `kibiina-android` | `kibiina-lab.apk` | Android 8 and later, 64-bit or 32-bit |
+| `kibiina-macos-universal` | a `.tar.gz` with the command | any Mac with macOS 11 or later |
+| `kibiina-macos-apple-chip`, `kibiina-macos-intel` | the same, half the size | when you know the chip |
+| `kibiina-windows-x86_64` | `kibiina.exe` | 64-bit Windows 10 and later |
+
+**These are test builds.** None is signed with a key of ours, so anyone who could
+change what you downloaded could change what runs. Take them only from this page.
+Do not put records you cannot lose in them.
+
+## Android
+
+Open the `.apk` on the phone and allow the install when it asks. Today it only
+shows that the engine runs on that phone. The screens come later.
+
+A newer lab build does **not** install over an older one (G-491): remove the old
+one first. Removing it also removes everything it kept.
+
+## macOS
+
+```sh
+tar -xzf kibiina-*-apple-darwin.tar.gz
+xattr -d com.apple.quarantine kibiina-*-apple-darwin/kibiina
+./kibiina-*-apple-darwin/kibiina --version
+```
+
+The second line removes the mark macOS puts on downloaded files. Without it the
+Mac refuses to open an unsigned program.
+
+## Windows
+
+Unzip, then run `kibiina.exe --version` in a terminal. If Windows warns that the
+publisher is unknown, that is true of every unsigned lab build.

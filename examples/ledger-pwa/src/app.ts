@@ -555,6 +555,8 @@ async function paintGuard(guard: Guard): Promise<void> {
   };
   if (s.refused === "wrong-publisher" || s.refused === "damaged" || s.refused === "replaced-key") {
     say("A new version was found that is NOT signed by us. It was not taken. Ask the person who looks after this app.");
+  } else if (s.refused === "not-approved") {
+    say("A new version was found, but the second signer has not approved it. It was not taken. Ask the person who looks after this app.");
   } else if (s.takenOut) {
     say(`Version ${s.takenOut} did not work and was put aside. This is the one before it.`);
   } else if (s.before) {

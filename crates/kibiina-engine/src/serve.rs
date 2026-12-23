@@ -31,6 +31,8 @@ pub struct Options {
     pub version: String,
     /// Cheaper key derivation, for tests only.
     pub argon_for_tests: Option<Argon>,
+    /// Where the keeper listens instead of the usual port, for tests only.
+    pub keeper_listen_for_tests: Option<String>,
 }
 
 impl Options {
@@ -39,6 +41,7 @@ impl Options {
             home: home.to_path_buf(),
             version: version.to_string(),
             argon_for_tests: None,
+            keeper_listen_for_tests: None,
         }
     }
 }
@@ -57,8 +60,6 @@ pub(crate) struct Shared {
     wrap: Mutex<Option<[u8; 32]>>,
     /// Goes up when the home was emptied: every open profile is then stale.
     pub generation: AtomicU64,
-    /// The home is being emptied: nobody opens a profile until it is done.
-    pub emptying: AtomicBool,
     /// Requests that are queued or running: the flag that stops each, and
     /// whether it is one of the long ones.
     running: Mutex<BTreeMap<i64, (Arc<AtomicBool>, bool)>>,
@@ -70,6 +71,9 @@ pub(crate) struct Shared {
     /// The last round with a keeper failed.
     pub keeper_down: AtomicBool,
     pub keeper_ok_ms: AtomicU64,
+    /// This device keeping for the circle, while it does.
+    pub keeper: Mutex<Option<api::keeper::Running>>,
+    pub keeper_listen: Option<String>,
 }
 
 /// A lock that a panic in another thread does not take away.
@@ -120,8 +124,12 @@ pub(crate) enum Message {
     Run(Box<JobBox>),
     /// Something changed: sync soon.
     Nudge,
-    /// Close the database and say so: its files are about to be removed.
-    LetGo(Sender<()>),
+    /// Let go of the database and stay away: the other worker is about to
+    /// remove its files.
+    Release {
+        closed: Sender<()>,
+        resume: Receiver<()>,
+    },
     Stop,
 }
 
@@ -174,10 +182,12 @@ const NO_HOME: &[&str] = &[
 pub(crate) struct Worker {
     pub shared: Arc<Shared>,
     pub nudge: Sender<Message>,
-    /// The front worker, known to the back one only, so that they never wait
-    /// for each other.
+    /// The front worker, known to the back worker only. The front never waits
+    /// for the back, so waiting this way round cannot lock up.
     front: Option<Sender<Message>>,
     profile: Option<Profile>,
+    /// The stores of the last round, and what they were made from.
+    pub roads: Option<(api::sync::RoadKey, Vec<crate::road::Road>)>,
     generation: u64,
     /// Kept between calls of one command pair.
     pub sweep_plan: Option<(String, Option<u64>, Option<u64>)>,
@@ -190,6 +200,7 @@ impl Worker {
             nudge,
             front: None,
             profile: None,
+            roads: None,
             generation: 0,
             sweep_plan: None,
         }
@@ -202,12 +213,10 @@ impl Worker {
     /// The open profile, brought up to date with what others wrote. Opening a
     /// blank home makes a device key.
     pub fn profile(&mut self) -> Result<&mut Profile, Failure> {
-        if self.shared.emptying.load(Ordering::SeqCst) {
-            return Err(Failure::new("engine.busy"));
-        }
         let now = self.shared.generation.load(Ordering::SeqCst);
         if now != self.generation {
             self.profile = None;
+            self.roads = None;
             self.generation = now;
         }
         if self.profile.is_none() {
@@ -227,20 +236,25 @@ impl Worker {
     /// Let go of the database, before its files are removed.
     pub fn close(&mut self) {
         self.profile = None;
+        self.roads = None;
     }
 
-    /// Have the other worker let go of the database too, and wait for it. An
-    /// open database keeps the circle's keys in memory and, on Windows, cannot
-    /// be removed at all (G-524).
-    pub fn close_the_other(&self) {
-        let Some(front) = &self.front else {
-            return;
-        };
-        let (done, said) = channel();
-        // A worker that has stopped holds nothing, and the wait ends at once.
-        if front.send(Message::LetGo(done)).is_ok() {
-            let _ = said.recv_timeout(LET_GO);
-        }
+    /// Have the front worker let go of the database, and stay away until what
+    /// this returns is dropped. Windows cannot remove a file that is open
+    /// (G-510).
+    pub fn hold_front(&self) -> Option<Sender<()>> {
+        let front = self.front.as_ref()?;
+        let (closed, is_closed) = channel();
+        let (resume, resumed) = channel();
+        front
+            .send(Message::Release {
+                closed,
+                resume: resumed,
+            })
+            .ok()?;
+        // Fails at once if the front worker has ended: it holds nothing then.
+        let _ = is_closed.recv();
+        Some(resume)
     }
 
     /// Whether a circle is here, without making anything on a blank home.
@@ -290,21 +304,21 @@ fn front(mut w: Worker, jobs: &Receiver<Message>) {
         match m {
             Message::Run(job) => w.run(job.0),
             Message::Nudge => {}
-            Message::LetGo(done) => {
+            Message::Release { closed, resume } => {
                 w.close();
-                let _ = done.send(());
+                let _ = closed.send(());
+                // Comes back when the other end is dropped, the files gone.
+                let _ = resume.recv();
             }
             Message::Stop => break,
         }
     }
 }
 
-/// How long to wait for the front worker to finish what it is doing and close.
-/// It only runs short commands.
-const LET_GO: Duration = Duration::from_secs(30);
-
 /// How soon a round follows a local change.
 const SOON: Duration = Duration::from_secs(2);
+/// How often a keeper takes in what others left.
+const KEEPER_EVERY: Duration = Duration::from_secs(15);
 
 fn back(mut w: Worker, jobs: &Receiver<Message>) {
     let mut quiet = 0u32;
@@ -320,19 +334,23 @@ fn back(mut w: Worker, jobs: &Receiver<Message>) {
                 quiet = 0;
                 due = due.min(Instant::now() + SOON);
             }
-            Ok(Message::LetGo(done)) => {
-                w.close();
-                let _ = done.send(());
-            }
+            // Only ever sent to the front worker.
+            Ok(Message::Release { .. }) => {}
             Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
                 w.shared.quiet_stop.store(false, Ordering::SeqCst);
+                // Before any choice about data: a keeper's own folder costs none.
+                api::keeper::tick(&mut w);
                 match api::sync::by_itself(&mut w) {
                     api::sync::Outcome::Changed => quiet = 0,
                     api::sync::Outcome::Quiet => quiet = quiet.saturating_add(1),
                 }
                 let host = *held(&w.shared.host);
-                due = Instant::now() + crate::schedule::next_wait(&host, quiet);
+                let mut wait = crate::schedule::next_wait(&host, quiet);
+                if held(&w.shared.keeper).is_some() {
+                    wait = wait.min(KEEPER_EVERY);
+                }
+                due = Instant::now() + wait;
             }
         }
     }
@@ -354,13 +372,14 @@ pub fn serve(
         host: Mutex::new(Host::default()),
         wrap: Mutex::new(None),
         generation: AtomicU64::new(0),
-        emptying: AtomicBool::new(false),
         running: Mutex::new(BTreeMap::new()),
         busy: AtomicBool::new(false),
         quiet_stop: AtomicBool::new(false),
         attention: Mutex::new(Default::default()),
         keeper_down: AtomicBool::new(false),
         keeper_ok_ms: AtomicU64::new(0),
+        keeper: Mutex::new(None),
+        keeper_listen: options.keeper_listen_for_tests,
     });
     shared.event(
         "engine.ready",
@@ -481,6 +500,7 @@ pub fn serve(
     for w in workers.into_iter().flatten() {
         let _ = w.join();
     }
+    drop(held(&shared.keeper).take());
     if let Some(id) = shutdown {
         shared.say(&contract::reply(id, Json::Obj(Vec::new())));
     }

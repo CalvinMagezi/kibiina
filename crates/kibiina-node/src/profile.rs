@@ -1183,6 +1183,15 @@ impl Profile {
         if self.a_day_since(&format!("last_full_listing/{place}"))? {
             return Ok(false);
         }
+        // Until the start of the history has arrived no other author is known,
+        // so only a whole listing can find anything (G-509).
+        if self
+            .circle
+            .as_ref()
+            .is_some_and(|c| c.state().members.is_empty())
+        {
+            return Ok(false);
+        }
         let me = self.device_id();
         let nothing_of_ours = self
             .circle
