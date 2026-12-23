@@ -41,6 +41,20 @@ software MUST show it and SHOULD ask the admin to confirm, on a path other than
 the one the request came by, that the new device shows the same. It is not part
 of any code or entry.
 
+**The invite number.** The invite can be swapped on the way back too, for one
+into a circle of someone else's, where the new device would then write its
+records. The circle's name is chosen by whoever makes it, so it proves
+nothing.
+
+```
+h = H("circle/v0/invite-number", the invite's CBOR body: everything inside the code except the check bytes)
+```
+
+written the same way as the check number. The admin's software SHOULD show it
+with the invite. The new device SHOULD show it for a pasted invite and ask,
+before joining, whether the admin's screen shows the same. It is not part of
+any code or entry.
+
 ## Control entry kinds
 
 Wherever the table names an **agreement key**, the payload holds the 33 byte

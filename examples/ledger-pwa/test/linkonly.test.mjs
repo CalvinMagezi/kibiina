@@ -129,7 +129,7 @@ test("a link cannot quietly move a device that already has a shared place", asyn
 
 test("with no shared place at all, a file carries the records both ways", async () => {
   const a = await open("owner", `${ORIGIN}/`);
-  await startCircle(a);
+  const words = await startCircle(a);
   await addRecord(a, "ledger.sale", "carried by chat", "1000");
   const b = await open("keeper", `${ORIGIN}/`);
   await letIn(a, b);
@@ -161,6 +161,25 @@ test("with no shared place at all, a file carries the records both ways", async 
   await a.page.setInputFiles("#openfile", await back.path());
   await a.page.click("#loadfile");
   await a.page.waitForFunction(() => /0 new/.test(document.getElementById("notice")?.textContent ?? ""));
+
+  // Every device lost: the eight words and a saved file bring a blank one back.
+  const c = await open("blank", `${ORIGIN}/`);
+  await openDetails(c.page);
+  await c.page.setInputFiles("#restorefile", await back.path());
+  await c.page.fill("#words", [...words].reverse().join(" "));
+  await c.page.click("#restore");
+  await c.page.waitForFunction(() => document.getElementById("notice")?.className === "bad");
+  assert.equal(await c.page.evaluate(() => window.__kibiina.hasCircle), false, "wrong words keep nothing");
+  await c.page.fill("#words", words.join(" "));
+  await c.page.click("#restore");
+  await c.page.waitForFunction(() => document.getElementById("notice")?.textContent.startsWith("Got "));
+  const got = await rows(c.page);
+  assert.ok(got.some((r) => r.includes("carried by chat")) && got.some((r) => r.includes("answered by file")), "everything in the file is back");
+  await c.page.reload();
+  await c.page.waitForFunction(() => window.__kibiina);
+  assert.equal((await rows(c.page)).length, got.length, "kept on the device");
+  await addRecord(c, "ledger.note", "written after coming back");
+  await c.context.close();
   await a.context.close();
   await b.context.close();
 });
