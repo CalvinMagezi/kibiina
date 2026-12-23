@@ -25,11 +25,11 @@ use kibiina_crypto::Suite;
 use kibiina_sync::BlindStore;
 
 use super::install::{Checked, Installer, Refusal};
-use super::keys::{KeyChange, MAX_CHANGES, follow};
-use super::release::{Carried, Manifest, SignedRelease};
 use crate::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, chunk_size};
 use crate::keep::{SentPieces, write_atomic};
 use crate::profile::{Profile, io};
+use kibiina_release::keys::{KeyChange, MAX_CHANGES, follow};
+use kibiina_release::release::{Carried, Manifest, SignedRelease};
 
 pub const KIND_RELEASE: &str = "app.release";
 /// A publisher's key change (ADR-0044). Like a release, carrying it proves
@@ -79,7 +79,7 @@ fn decode(payload: &[u8]) -> Result<(SignedRelease, Vec<BlobRef>), Error> {
     }
     let release = SignedRelease::decode(d.bytes(payload.len())?)?;
     let n = d.array()?;
-    if n > super::release::MAX_FILES as u64 {
+    if n > kibiina_release::release::MAX_FILES as u64 {
         return Err(bad("too many files"));
     }
     let mut blobs = Vec::with_capacity(n as usize);

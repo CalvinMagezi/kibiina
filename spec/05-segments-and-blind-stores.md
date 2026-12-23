@@ -83,7 +83,9 @@ pairs, the sealed segments exactly as a store would hold them. Import puts them
 in a memory store and pulls from it, so every entry passes the checks in 03. The
 reader refuses more than 100,000 files, a name over 200 bytes or a file over 8
 MiB, so a hostile file cannot make it allocate without limit. Export carries every
-author's entries.
+author's entries, the keys left for members, the recovery pointer and any
+tombstone (06), so the file and the eight words are enough to restore
+(ADR-0065).
 
 ## Pull and push
 

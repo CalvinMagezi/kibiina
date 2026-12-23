@@ -44,6 +44,14 @@ Option A (default):
 
 Option B (considered, not default): require one surviving admin to approve the new device. Safer against stolen words, but fails when no admin survives. Q2 decides whether to offer it as a setting.
 
+## Restoring from a carried file
+
+A `.circle` file holds the pointer, so it can stand in for the store (05,
+ADR-0065). The device runs the steps above against the file, then writes the
+file again with its own entries added and nothing taken away. There is no shared
+place to take a claim in. The device MUST tell the person to bring back one
+device at a time, and each later restore SHOULD use the file the last one wrote.
+
 ## When the words are lost
 
 If every device is lost and the words with them, nothing can be done. If the

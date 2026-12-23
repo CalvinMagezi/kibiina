@@ -55,6 +55,7 @@ named so nobody believes the system covers them.
 | One bad clock poisons ordering | drift bound, flag, local monotonic clock | S37, S38, S39 |
 | Lost device with data on it | remove and rotate; limited by what it already read | S52 |
 | Words guessed offline | length, slow derivation, optional second factor | Q2, S25 |
+| A carried `.circle` file that reaches the wrong person | without the words it opens nothing. With the words it opens the circle, as a store would. The pointer inside is X-Wing | ADR-0065, G-535 |
 | Phishing look-alike of the app | bundle signing and update pinning, documented install source | HOSTING |
 | A removed member or a stolen device, with a store copy, against a future quantum computer | closed for circles of suite 2 devices: new epoch keys are X-Wing boxes (X25519 and ML-KEM-768), so reading the rotation needs both broken. A suite 1 member keeps X25519 boxes (G-071) | G-061, ADR-0019 |
 | The recovery pointer or a recorded invite opened later the same way | closed for suite 2: the pointer and invite boxes are X-Wing, and the recovery ML-KEM key comes from the words | G-062, ADR-0019 |

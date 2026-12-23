@@ -35,8 +35,9 @@ Found on an Apple chip Mac, an Intel Mac and a Galaxy Note 10 on `0ce5877`
 
 On 2026-12-23 the log was checked against the code. 154 gaps were unfinished: 11 were
 already fixed, closed or a duplicate, and 54 were accepted because no user needs them
-this quarter (each says when to reopen it; two of them are high: G-055, one signer for
-app releases in a browser, and G-232, no safe updates for a browser-only device). 90
+this quarter (each says when to reopen it; two of them were high: G-055, one signer for
+app releases in a browser, and G-232, no safe updates for a browser-only device, which
+ADR-0061 has since narrowed to a host that replaces the guard, G-820). 90
 are left, with one new one (G-486). `python3 -I scripts/gaps.py --open` lists them.
 
 Code a cloud session can still write, most urgent first:
@@ -57,7 +58,7 @@ the 14 day hub soak on a frozen build.
 
 ## 1. Needs a person and a device (a cloud session cannot do these)
 
-- [ ] **Safari and the iPad** (G-043, G-046, G-005, G-041). Run `apps/hosting-probe` and the ledger scenarios on the farm iPad. Include camera photos (HEIC, large files), the service worker, Web Locks and storage eviction. This is the biggest unknown left, so it goes first.
+- [ ] **Safari and the iPad** (G-043, G-046, G-005, G-041, G-822: the guard worker of ADR-0061). Run `apps/hosting-probe` and the ledger scenarios on the farm iPad. Include camera photos (HEIC, large files), the service worker, Web Locks and storage eviction. This is the biggest unknown left, so it goes first.
 - [ ] **The Galaxy A32** (`docs/LAB-RUN-1.md`, `docs/LAB-RUN-2.md`). The Macs and a Note 10 have run; the A32 has not. It settles the most open gaps in one go: open time (G-027, G-272), restore through a hub with the first device off (G-300), hard links, data totals and waits (G-311, G-383), locked browser keys (G-354).
 - [ ] **Install on every lab device and run `kibiina-device-check`** (`docs/INSTALL.md`, G-068). It is the quickest way to get the numbers below, and the first run of a prebuilt file on ARM Linux, a Mac and an Android phone. Paste each report into the results log. For an Android phone follow `docs/ANDROID.md` (Termux and the installed browser app).
 - [ ] **Lab 0** (`docs/LAB.md`). Argon2 cost on the oldest phone (G-036), replay time on a cheap phone (G-027, G-037), uptime of the home laptop (Q19).

@@ -56,10 +56,10 @@ use crate::keep_links::{self, Links, Pending};
 use crate::keep_space::{self, FreeSpace, NoRoom, Wants};
 use crate::profile::{Profile, io, now_ms};
 
+pub use kibiina_release::check_path;
+
 pub const KIND_FILE: &str = "keep.file";
 pub const KIND_GONE: &str = "keep.gone";
-const MAX_PATH_BYTES: usize = 240;
-const MAX_PART_BYTES: usize = 120;
 /// What sealing adds to a piece.
 const SEAL_BYTES: usize = 16;
 
@@ -265,34 +265,6 @@ fn windows_reserved(part: &str) -> bool {
         n,
         "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
     )
-}
-
-/// Check a path from an entry or from the disk.
-pub fn check_path(p: &str) -> Result<(), &'static str> {
-    if p.is_empty() || p.len() > MAX_PATH_BYTES {
-        return Err("the path is empty or too long");
-    }
-    for part in p.split('/') {
-        if part.is_empty() || part == "." || part == ".." {
-            return Err("the path has an empty part or goes up a folder");
-        }
-        if part.starts_with('.') {
-            return Err("hidden names are not kept");
-        }
-        if part.len() > MAX_PART_BYTES {
-            return Err("a name in the path is too long");
-        }
-        if part
-            .chars()
-            .any(|c| c.is_control() || c == '\\' || c == ':')
-        {
-            return Err("the name has a character that is not allowed");
-        }
-        if part.ends_with(' ') || part.ends_with('.') {
-            return Err("a name ends with a space or a dot");
-        }
-    }
-    Ok(())
 }
 
 fn encode_file(path: &str, links: &Links, r: &BlobRef) -> Vec<u8> {
@@ -1471,6 +1443,6 @@ mod tests {
         ] {
             assert!(check_path(bad).is_err(), "{bad:?}");
         }
-        assert!(check_path(&"x".repeat(MAX_PATH_BYTES + 1)).is_err());
+        assert!(check_path(&"x".repeat(kibiina_release::MAX_PATH_BYTES + 1)).is_err());
     }
 }
