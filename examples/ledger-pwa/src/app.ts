@@ -196,6 +196,7 @@ function paintStart(): void {
       <button id="join" type="button">Join</button>
       <details><summary>I need to get it back after losing a device</summary>
         <label for="words">The eight words from the card</label><input id="words" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <label for="restorefile">No shared place? Choose a saved records file too</label><input id="restorefile" type="file">
         <label class="check"><input type="checkbox" id="takeover"> Another device started getting them back and has stopped for good</label>
         <button id="restore" type="button">Get my records back</button></details></section>`;
   $("setname").onclick = () => {
@@ -224,6 +225,12 @@ function paintStart(): void {
   });
   $("restore").onclick = () => run(async () => {
     notice("Getting your records back. This can take a minute.");
+    const file = ($("restorefile") as HTMLInputElement).files?.[0];
+    if (file) {
+      const got = await k.restoreFromFile(($("words") as HTMLInputElement).value, new Uint8Array(await file.arrayBuffer()));
+      notice(`Got ${got.entries} entries back. Now save a new records file and keep it in place of the old one.`);
+      return;
+    }
     const r = await k.restore(($("words") as HTMLInputElement).value, {
       takeOver: ($("takeover") as HTMLInputElement).checked,
       onProgress: (done, all) => notice(`Getting your records back: ${percent(done, all)}.`),

@@ -66,6 +66,13 @@ fn listed(names: &[String], file_names: &[String], files: &Array) -> ListedStore
     store
 }
 
+fn restore_summary(entries: impl std::fmt::Display, newest_ms: Option<u64>) -> String {
+    format!(
+        "{{\"entries\":{entries},\"newestMs\":{}}}",
+        newest_ms.map_or("null".to_string(), |m| m.to_string())
+    )
+}
+
 /// A map of counts as a JSON object.
 fn json_counts<'a, K: AsRef<str> + 'a, V: std::fmt::Display + 'a>(
     counts: impl IntoIterator<Item = (&'a K, &'a V)>,
@@ -521,6 +528,20 @@ impl Engine {
         ))
     }
 
+    /// Come back from nothing with the words and a carried `.circle` file, with
+    /// no shared place (ADR-0065). Returns the same summary as
+    /// [`Engine::restore_finish`].
+    #[wasm_bindgen(js_name = restoreFromBundle)]
+    pub fn restore_from_bundle(&mut self, words: &str, bytes: Vec<u8>) -> Result<String, JsError> {
+        // The bytes for the old file are not used: a page cannot write over a
+        // file, and the file saved from this device afterwards holds the same.
+        let (r, _) = self
+            .profile
+            .restore_from_bundle(words, &bytes)
+            .map_err(err)?;
+        Ok(restore_summary(r.entries, r.newest_ms))
+    }
+
     /// Restore step 1: from the words, the directory to list for the pointer.
     #[wasm_bindgen(js_name = restoreBegin)]
     pub fn restore_begin(&mut self, words: &str) -> Result<String, JsError> {
@@ -562,11 +583,7 @@ impl Engine {
             .take()
             .ok_or_else(|| err("call restoreBegin first"))?;
         let r = self.profile.restore_finish(&plan).map_err(err)?;
-        Ok(format!(
-            "{{\"entries\":{},\"newestMs\":{}}}",
-            r.entries,
-            r.newest_ms.map_or("null".to_string(), |m| m.to_string())
-        ))
+        Ok(restore_summary(r.entries, r.newest_ms))
     }
 
     /// Restore step 3, after the log has been read: are these still the

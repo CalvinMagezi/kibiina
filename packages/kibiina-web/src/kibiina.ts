@@ -702,6 +702,27 @@ export class Kibiina {
   }
 
   /**
+   * On a blank device with no shared place: get the circle back from the eight
+   * words and a saved `.circle` file (ADR-0065). Nothing is sent anywhere. Ask
+   * the person to save a new file afterwards and keep it in place of the old
+   * one: it is what stops a later restore from clashing with this one.
+   */
+  async restoreFromFile(words: string, file: Uint8Array): Promise<{ entries: number; newestMs: number | null }> {
+    this.needWriter();
+    let r: { entries: number; newestMs: number | null };
+    try {
+      r = JSON.parse(this.engine.restoreFromBundle(words, file));
+    } catch (e) {
+      // Nothing of a restore that failed part way is kept.
+      await this.reload();
+      throw e;
+    }
+    await this.commit();
+    this.emit();
+    return r;
+  }
+
+  /**
    * The words were lost but devices survive: make new ones. The old words stop
    * working, the key changes, and the new words are returned to show once.
    */
