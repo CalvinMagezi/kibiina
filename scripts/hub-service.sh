@@ -123,7 +123,7 @@ esac
 
 [ "$count" -ge 1 ] || die "install needs --address, the name or address your devices reach this machine at"
 [ "$count" -le 4 ] || die "--address may be given 4 times at most"
-[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || die "--port needs a number from 1 to 65535"
+if [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then die "--port needs a number from 1 to 65535"; fi
 if [ -z "$expect$owner" ] && [ ! -f "$destdir$state/hub.roster" ]; then
   die "the first install needs --expect with the number 'kibiina status' shows on your own device"
 fi
@@ -136,7 +136,7 @@ if [ -z "$bin" ]; then
     bin="$(command -v kibiina || true)"
   fi
 fi
-[ -n "$bin" ] && [ -x "$bin" ] || die "no kibiina command found. Say where it is with --bin"
+if [ -z "$bin" ] || [ ! -x "$bin" ]; then die "no kibiina command found. Say where it is with --bin"; fi
 
 args="--home $state hub --public$addresses --listen 0.0.0.0:$port"
 [ -z "$expect" ] || args="$args --expect $expect"

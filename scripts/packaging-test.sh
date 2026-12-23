@@ -95,6 +95,8 @@ if grep -q "${secret%@*}" "$work/hub.log"; then
   echo "FAIL: the link secret went to the hub's log" >&2
   exit 1
 fi
+# The single quotes are the point: these words must arrive unexpanded.
+# shellcheck disable=SC2016
 for bad in 'x$(id)' 'a b' '-x' 'a;b' 'a]b;c' 'a%h' 'a"b' 'a\b' 'a
 ExecStartPre=/bin/true'; do
   if DESTDIR="$work/root2" sh "$unpacked/kibiina-hub-service" install --address "$bad" --expect 1a2b3c4d5e6f7081 2>/dev/null; then
