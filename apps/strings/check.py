@@ -139,6 +139,22 @@ def check_tokens(problems):
                 )
 
 
+def check_computer(en, problems):
+    """The desktop app's replacements, where "phone" would be wrong."""
+    ce, cl = load("computer.en.json"), load("computer.lg.json")
+    for k in sorted(set(ce) ^ set(cl)):
+        problems.append(f"computer.*.json: {k} is in one language only")
+    for name, words in (("computer.en.json", ce), ("computer.lg.json", cl)):
+        for k, v in words.items():
+            if k not in en:
+                problems.append(f"{name}: {k} replaces nothing in en.json")
+                continue
+            if sorted(PLACEHOLDER.findall(v)) != sorted(PLACEHOLDER.findall(en[k])):
+                problems.append(f"{name}: {k} has other placeholders than en.json")
+            if not v.strip() or "\u2014" in v or "\u2013" in v or JARGON.search(PLACEHOLDER.sub("", v)):
+                problems.append(f"{name}: {k} is empty or uses words people should not see")
+
+
 def main():
     problems = []
     en, lg = load("en.json"), load("lg.json")
@@ -187,6 +203,7 @@ def main():
         if name.split(".")[0] in spaces and name not in engine["calls"] | set(engine["error"]):
             problems.append(f"{where}: {name} is not in the engine contract")
 
+    check_computer(en, problems)
     check_tokens(problems)
 
     if problems:

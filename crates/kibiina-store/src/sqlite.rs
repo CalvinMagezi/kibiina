@@ -175,10 +175,10 @@ impl SqliteStore {
     }
 }
 
-/// A transaction that takes the write lock at its start. The engine writes from
-/// two threads and the command may run beside it: one that read first and asked
-/// for the lock later would be refused at once, not made to wait (G-513).
-fn write_tx(db: &mut Connection) -> Result<Transaction<'_>, Error> {
+/// A transaction that takes the write lock at its start. One that reads first
+/// and writes later is refused at once, without waiting, when another
+/// connection wrote in between (G-580).
+fn writing(db: &mut Connection) -> Result<Transaction<'_>, Error> {
     db.transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(db_err)
 }
@@ -234,7 +234,7 @@ fn append_in(tx: &Transaction<'_>, entry: Entry) -> Result<Appended, Error> {
 impl Store for SqliteStore {
     fn append(&mut self, entry: Entry) -> Result<Appended, Error> {
         // One transaction: the check and the insert happen together or not at all.
-        let tx = write_tx(&mut self.db)?;
+        let tx = writing(&mut self.db)?;
         let outcome = append_in(&tx, entry)?;
         tx.commit().map_err(db_err)?;
         Ok(outcome)
@@ -320,7 +320,7 @@ impl Persist for SqliteStore {
         SqliteStore::all_entries(self)
     }
     fn append_all(&mut self, entries: Vec<Entry>) -> Result<(), Error> {
-        let tx = write_tx(&mut self.db)?;
+        let tx = writing(&mut self.db)?;
         for e in entries {
             append_in(&tx, e)?;
         }

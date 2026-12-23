@@ -1,0 +1,28 @@
+# The desktop app: its own workspace with its own lock file, so its crates never
+# enter the checks of the command (ADR-0050).
+[workspace]
+resolver = "3"
+members = ["core", "app"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# Small first: the download goes over a slow link to an old computer.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
