@@ -14,6 +14,7 @@ use kibiina_crypto::Suite;
 pub mod keys;
 mod path;
 pub mod release;
+pub mod rule;
 pub mod rules;
 pub mod trial;
 

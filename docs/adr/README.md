@@ -56,6 +56,7 @@ says it supersedes the old one.
 | 0060 | The publisher key file is locked with a passphrase | accepted |
 | 0061 | A guard worker in the browser that only runs whole, signed releases | proposed, amends 0015 and 0034 |
 | 0062 | A browser and a hub on the same network | proposed, nothing built |
+| 0063 | A second signer for app releases | proposed, adds to 0033 and 0044 |
 | 0065 | A carried file can bring a device back | accepted |
 
 Format: Context, Decision, Consequences, and what would make us revisit.
