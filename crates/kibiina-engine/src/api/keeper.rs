@@ -124,11 +124,21 @@ pub(crate) fn halt(w: &mut Worker) {
     }
 }
 
+/// The line as a picture to scan, or nothing when it is too long for one.
+fn qr_of(line: &str) -> Json {
+    let rows = kibiina_qr::encode(line).map(|q| q.rows());
+    Json::Arr(rows.into_iter().flatten().map(Json::Str).collect())
+}
+
+/// The link line of the keeper this device is, while it is one.
+pub(crate) fn line(shared: &crate::serve::Shared) -> Option<String> {
+    held(&shared.keeper).as_ref().map(Running::link)
+}
+
 fn link_result(running: &Running) -> Json {
     Json::obj([
         ("link", Json::Str(running.link())),
-        // The QR picture of the line is not drawn yet (G-507).
-        ("qr_rows", Json::Arr(Vec::new())),
+        ("qr_rows", qr_of(&running.link())),
         ("address", Json::Str(running.address())),
     ])
 }

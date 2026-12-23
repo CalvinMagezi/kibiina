@@ -30,6 +30,8 @@ pub mod peek;
 mod people;
 pub mod profile;
 pub mod recover;
+#[cfg(feature = "native")]
+mod reissue;
 pub mod road;
 pub mod snapshot;
 #[cfg(feature = "native")]

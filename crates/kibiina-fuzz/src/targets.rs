@@ -22,10 +22,11 @@ use kibiina_crypto::{Ed25519Signer, Suite};
 use kibiina_net::HubUrl;
 use kibiina_net::auth::Covered;
 use kibiina_net::http::{HeadError, MAX_HEAD, MAX_HEADERS, Timed, read_body, read_head};
+use kibiina_net::pair::Msg;
 use kibiina_node::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, open_blob, seal_blob};
 use kibiina_node::bundle::{decode_bundle, encode_bundle};
 use kibiina_node::checkpoint::{Checkpoint, verify};
-use kibiina_node::code::{Invite, JoinRequest, base32_decode, base32_encode};
+use kibiina_node::code::{Invite, JoinRequest, Ticket, base32_decode, base32_encode};
 use kibiina_node::fuzzing as private;
 use kibiina_node::keep::{KIND_FILE, KIND_GONE, check_path};
 use kibiina_node::keep_big::{MAX_BIG_BYTES, PART_BYTES};
@@ -72,6 +73,10 @@ pub const TARGETS: &[Target] = &[
     ("snapshot_audit", crate::readers::snapshot_audit),
     ("code_noise", crate::readers::code_noise),
     ("code_file", crate::readers::code_file),
+    ("ticket_text", ticket_text),
+    ("ticket_body", ticket_body),
+    ("pair_msg", pair_msg),
+    ("qr", qr),
 ];
 
 /// Run the target called `name`. Panics on an unknown name, so a typo in a
@@ -275,6 +280,35 @@ pub fn invite_body(data: &[u8]) {
     let h = Suite::default().hasher;
     if let Ok(i) = Invite::from_code(&h, &wrapped("inv", data)) {
         assert_eq!(i.to_code(&h), wrapped("inv", data));
+    }
+}
+
+/// A scanned or pasted pairing code (ADR-0053): anything a camera may read.
+pub fn ticket_text(data: &[u8]) {
+    let _ = Ticket::from_code(&Suite::default().hasher, &text(data));
+}
+
+pub fn ticket_body(data: &[u8]) {
+    let h = Suite::default().hasher;
+    if let Ok(t) = Ticket::from_code(&h, &wrapped("pair", data)) {
+        // Read, written and read again, it is the same ticket.
+        assert_eq!(Ticket::from_code(&h, &t.to_code(&h)).as_ref(), Ok(&t));
+    }
+}
+
+/// A message from the other side of a pairing.
+pub fn pair_msg(data: &[u8]) {
+    if let Some(m) = Msg::decode(data) {
+        assert_eq!(m.encode(), data);
+    }
+}
+
+/// Drawing never fails on any text, and says no only when it is too long.
+pub fn qr(data: &[u8]) {
+    let text = text(data);
+    match kibiina_qr::encode(&text) {
+        Some(q) => assert_eq!(q.size(), usize::from(q.version()) * 4 + 17),
+        None => assert!(text.len() > 1600),
     }
 }
 

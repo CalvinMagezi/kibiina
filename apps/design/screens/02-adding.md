@@ -5,7 +5,8 @@ the **joiner** (the new device). The joiner scans one code. Both screens then
 show the same number, and both people confirm it. This stops a stranger who
 saw the code, or a swapped message, from getting in.
 
-Pairing over QR is built by T5. Until then only "by file or paste" works.
+The engine pairs by QR (ADR-0053). Until an app scans (G-540), the joiner pastes
+the code. The network in the room carries the rest; "by file or paste" needs none.
 
 ## Invite `invite` (secret)
 
@@ -25,7 +26,7 @@ code". Then: the QR large and centred, time left, short line, quiet buttons.
 | Someone scanned | Goes to Check number |
 | Too many wrong tries | `screen.invite.too_many`, code cancelled |
 
-Leaving the screen cancels the code. No signal: works on the same Wi-Fi or hotspot; otherwise by file. Engine: `invite.start`, `invite.cancel`, events `pair.request`, `pair.check_number`.
+Leaving the screen cancels the code. No signal: works on the same Wi-Fi or hotspot; otherwise by file. Draw `qr_rows` with four light modules around it. Engine: `invite.start`, `invite.cancel`, events `pair.request`, `pair.ended`.
 
 ## Scan `scan`
 
@@ -41,7 +42,7 @@ scan?" at the bottom.
 | Camera refused | `screen.permission.camera`, then paste and file |
 | Cannot scan | Sheet: `screen.scan.{paste,file}` |
 
-No signal: scanning works; connecting needs the same Wi-Fi or hotspot (`screen.common.same_network`). Engine: `join.start` with the scanned ticket.
+No signal: scanning works; connecting needs the same Wi-Fi or hotspot (`screen.common.same_network`). Engine: `join.start` with the scanned ticket, event `pair.check_number`.
 
 ## Check number `check_number`
 

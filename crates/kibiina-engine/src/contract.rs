@@ -95,6 +95,8 @@ const fn secret(mut f: Field) -> Field {
 
 /// Roles, as the circle log names them.
 pub const ROLES: &[&str] = &["admin", "writer", "contributor", "reader"];
+/// Why a pairing code finished without anyone joining.
+pub const PAIR_ENDS: &[&str] = &["expired", "too_many", "wrong_number", "refused"];
 /// How safe the records are, as `circle.status` judges it.
 pub const HEALTH: &[&str] = &["green", "amber", "red"];
 /// The network the app's host is on. The engine cannot ask the system.
@@ -306,8 +308,8 @@ pub const COMMANDS: &[Command] = commands! {
 
     "invite.start" => [req("role", Type::OneOf(ROLES))]
         -> &[req("invite_id", Type::Str), secret(req("ticket", Type::Str)), secret(req("qr_rows", Type::Strs)),
-             req("expires_ms", Type::Uint)], ["pair.request"],
-        "Show a pairing code. Join requests arrive as `pair.request` events.";
+             req("expires_ms", Type::Uint)], ["pair.request", "pair.ended"],
+        "Show a pairing code. `qr_rows` is its picture, one string a row, `1` dark, to be drawn with four light modules around it. Join requests arrive as `pair.request` events.";
     "invite.approve" => [req("request_id", Type::Str)] -> &[req("device_id", Type::Str)], ["progress"],
         "Let the device in, after both screens showed the same number.";
     "invite.refuse" => [req("request_id", Type::Str)] -> &[], [],
@@ -465,6 +467,8 @@ pub const EVENTS: &[Event] = events! {
     "pair.request" => [req("for", Type::Uint), req("invite_id", Type::Str), req("request_id", Type::Str),
                        req("device_name", Type::Str), req("check_number", Type::Str)],
         "Someone scanned this device's pairing code.";
+    "pair.ended" => [req("for", Type::Uint), req("invite_id", Type::Str), req("why", Type::OneOf(PAIR_ENDS))],
+        "A pairing code is finished without anyone joining.";
     "pair.check_number" => [req("for", Type::Uint), req("check_number", Type::Str)],
         "Show this number; the other screen shows it too.";
     "attention.raised" => [req("code", Type::Str), opt("device_id", Type::Str), opt("device_name", Type::Str),

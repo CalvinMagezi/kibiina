@@ -13,6 +13,7 @@ kibiina-backup = { path = "../kibiina-backup" }
 kibiina-core = { path = "../kibiina-core" }
 kibiina-crypto = { path = "../kibiina-crypto", features = ["channel"] }
 kibiina-net = { path = "../kibiina-net" }
+kibiina-qr = { path = "../kibiina-qr" }
 kibiina-node = { path = "../kibiina-node", features = ["fuzzing"] }
 kibiina-sync = { path = "../kibiina-sync", features = ["fuzzing"] }
 kibiina-testkit = { path = "../kibiina-testkit" }

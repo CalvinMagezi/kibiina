@@ -18,6 +18,7 @@ kibiina-crypto = { path = "../kibiina-crypto" }
 kibiina-net = { path = "../kibiina-net" }
 kibiina-backup = { path = "../kibiina-backup" }
 kibiina-engine = { path = "../kibiina-engine" }
+kibiina-qr = { path = "../kibiina-qr" }
 kibiina-node = { path = "../kibiina-node" }
 kibiina-sync = { path = "../kibiina-sync" }
 # Reads the recovery words without showing them (G-035).

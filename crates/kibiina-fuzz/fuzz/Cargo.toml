@@ -257,3 +257,31 @@ name = "code_file"
 path = "fuzz_targets/code_file.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "ticket_text"
+path = "fuzz_targets/ticket_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ticket_body"
+path = "fuzz_targets/ticket_body.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pair_msg"
+path = "fuzz_targets/pair_msg.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "qr"
+path = "fuzz_targets/qr.rs"
+test = false
+doc = false
+bench = false
