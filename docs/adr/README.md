@@ -49,5 +49,6 @@ says it supersedes the old one.
 | 0047 | The hub slows a wrong try and shuts nobody out, takes a short owner number, and lets an admin raise a level | proposed |
 | 0048 | An update that fails safely | proposed |
 | 0049 | Kept files: old versions, changes made apart, and a sweep that does not trust dates | accepted |
+| 0061 | A guard worker in the browser that only runs whole, signed releases | proposed, amends 0015 and 0034 |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

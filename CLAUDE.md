@@ -81,6 +81,8 @@ farmer's relative on a cheap phone, not for engineers.
 | `crates/kibiina-sim` | Deterministic simulator and scenario list read from the test plan |
 | `crates/kibiina-cli` | The `kibiina` command |
 | `crates/kibiina-wasm` | The device logic as WebAssembly for the browser (ADR-0015) |
+| `crates/kibiina-release` | Signed app releases, publisher keys and the rules to run one. Pure (ADR-0033, ADR-0044) |
+| `crates/kibiina-guard` | The browser guard: those rules in a small WebAssembly module for the service worker (ADR-0061) |
 | `packages/kibiina-web` | The TypeScript library: IndexedDB, the writer lock, the HTTP store adapter |
 | `examples/ledger-pwa` | The browser testbed and its scenarios. `./scripts/web-test.sh` runs them |
 | `tools/` | A reference blind store over HTTP and a static file server, for tests |

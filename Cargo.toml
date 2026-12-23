@@ -58,3 +58,13 @@ opt-level = 2
 
 [profile.wasm.package.kibiina-crypto]
 opt-level = 2
+
+# The guard (ADR-0061) is downloaded once and checks one release now and then:
+# small first, everywhere.
+[profile.guard]
+inherits = "release"
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

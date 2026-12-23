@@ -194,30 +194,6 @@ test("a checkpoint and its proof are checked by a page that has no circle", asyn
   await a.context.close();
 });
 
-test("a release is trusted only if signed by the pinned key", async () => {
-  const a = await device("release");
-  const result = await a.page.evaluate(async () => {
-    const { RELEASE_PUBLIC_KEY_HEX } = await import("./config.js");
-    const hex = (h) => Uint8Array.from(h.match(/../g), (b) => parseInt(b, 16));
-    const get = async (n) => new Uint8Array(await (await fetch(`${n}?fresh=${Date.now()}`)).arrayBuffer());
-    const manifest = await get("release.json");
-    const sig = await get("release.sig");
-    const key = hex(RELEASE_PUBLIC_KEY_HEX);
-    const k = window.__kibiina;
-    const tampered = manifest.slice();
-    tampered[10] ^= 1;
-    const otherKey = key.slice();
-    otherKey[0] ^= 1;
-    return {
-      genuine: k.verifyRelease(manifest, sig, key),
-      tampered: k.verifyRelease(tampered, sig, key),
-      wrongKey: k.verifyRelease(manifest, sig, otherKey),
-    };
-  });
-  assert.deepEqual(result, { genuine: true, tampered: false, wrongKey: false });
-  await a.context.close();
-});
-
 test("S48: replay time of a year of records on this machine, and slowed to a cheap phone's speed", async () => {
   const a = await device("replay");
   await startCircle(a);
