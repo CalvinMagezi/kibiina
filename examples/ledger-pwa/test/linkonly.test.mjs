@@ -45,6 +45,12 @@ after(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
+/** The store address and token, as the app keeps them: locked, and not in localStorage. */
+async function savedPlace(page) {
+  assert.equal(await page.evaluate(() => localStorage.getItem("kibiina.store")), null);
+  return page.evaluate(async () => JSON.parse(await (await import("./kibiina/index.js")).readSecret("ledger", "store")));
+}
+
 async function open(name, url, options = {}) {
   const context = await browser.newContext({ serviceWorkers: "allow", permissions: ["clipboard-read", "clipboard-write"], ...options });
   await context.addInitScript((label) => localStorage.setItem("kibiina.label", label), name);
@@ -62,8 +68,7 @@ test("a laptop and a phone join one circle from one link, and every call stays o
   // The secret was in the address and must not stay there.
   assert.equal(new URL(laptop.page.url()).hash, "");
   assert.equal(new URL(laptop.page.url()).search, "");
-  const kept = await laptop.page.evaluate(() => JSON.parse(localStorage.getItem("kibiina.store")));
-  assert.deepEqual(kept, { url: "/store", token: TOKEN });
+  assert.deepEqual(await savedPlace(laptop.page), { url: "/store", token: TOKEN });
   await startCircle(laptop);
   await addRecord(laptop, "ledger.sale", "20 litres to the dairy", "60000");
   await syncNow(laptop);
@@ -117,8 +122,7 @@ test("a link cannot quietly move a device that already has a shared place", asyn
   for (let i = 0; !asked && i < 100; i++) await new Promise((r) => setTimeout(r, 100));
   assert.match(asked, /other\.example/);
   await d.page.waitForFunction(() => window.__kibiina && location.hash === "");
-  const kept = await d.page.evaluate(() => JSON.parse(localStorage.getItem("kibiina.store")));
-  assert.deepEqual(kept, { url: "/store", token: TOKEN });
+  assert.deepEqual(await savedPlace(d.page), { url: "/store", token: TOKEN });
   assert.equal(new URL(d.page.url()).hash, "", "the offered secret is wiped from the address either way");
   await d.context.close();
 });

@@ -2,7 +2,7 @@
 // Each test starts the server on a free port with its own folder.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -265,5 +265,43 @@ describe("one origin for the app and its store (--site, G-273)", () => {
       r.end();
     });
     assert.equal(status, 200);
+  });
+});
+
+// What Android does: every hard link is refused, and not as "exists" (G-270, G-294).
+const noLinks = `data:text/javascript,${encodeURIComponent(
+  'import fs from "node:fs/promises"; import { syncBuiltinESMExports } from "node:module";' +
+    'fs.link = async () => { throw Object.assign(new Error("refused"), { code: "EPERM" }); }; syncBuiltinESMExports();',
+)}`;
+
+describe("a place that refuses hard links (G-294)", () => {
+  const begin = () => start([], { NODE_OPTIONS: `--import=${noLinks}` });
+
+  it("still writes a name once and never replaces it", async () => {
+    const { base, dir } = await begin();
+    assert.equal((await put(base, "a/b.seg", "one")).status, 201);
+    assert.equal((await put(base, "a/b.seg", "two")).status, 412);
+    assert.equal(await (await fetch(`${base}/a/b.seg`)).text(), "one");
+    assert.deepEqual(readdirSync(join(dir, "a")), ["b.seg"], "no claim or staged file is left");
+  });
+
+  it("lets exactly one of many writers at once win", async () => {
+    const { base, dir } = await begin();
+    const replies = await Promise.all(Array.from({ length: 24 }, (_, i) => put(base, "one.seg", `writer ${i}`)));
+    const codes = replies.map((r) => r.status);
+    assert.equal(codes.filter((c) => c === 201).length, 1, codes.join(","));
+    assert.ok(codes.every((c) => c === 201 || c === 412 || c === 503), codes.join(","));
+    assert.equal(await (await fetch(`${base}/one.seg`)).text(), `writer ${codes.indexOf(201)}`);
+    assert.deepEqual(readdirSync(dir), ["one.seg"]);
+  });
+
+  it("takes over a claim a stopped writer left, but not a young one", async () => {
+    const { base, dir } = await begin();
+    const claim = join(dir, ".claim-x.seg");
+    writeFileSync(claim, "");
+    assert.equal((await put(base, "x.seg", "later")).status, 503, "a young claim is a writer at work");
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(claim, old, old);
+    assert.equal((await put(base, "x.seg", "later")).status, 201);
   });
 });
