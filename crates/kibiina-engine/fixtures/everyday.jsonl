@@ -63,24 +63,29 @@
 {"v":1,"event":"records.changed","params":{}}
 {"v":1,"event":"status.changed","params":{}}
 {"v":1,"re":27,"ok":true,"result":{"id":"e400000000000000000000000000000000000000000000000000000000000000"}}
+{"v":1,"id":58,"cmd":"records.photo","params":{"id":"e200000000000000000000000000000000000000000000000000000000000000"}}
+{"v":1,"event":"progress","params":{"for":58,"step":"fetch","done":1,"total":1,"bytes":180000}}
+{"v":1,"re":58,"ok":true,"result":{"path":"/tmp/example/photos/e2-full.jpg"}}
 {"v":1,"id":28,"cmd":"files.list","params":{}}
 {"v":1,"re":28,"ok":true,"result":{"folders":["/tmp/example/records"],"files":[{"path":"herd.csv","bytes":2048,"ms":1797913600000,"state":"kept"},{"path":"budget.xlsx","bytes":10240,"ms":1797999400000,"state":"changed_twice"}]}}
 {"v":1,"id":29,"cmd":"files.keep","params":{"folder":"/tmp/example/records"}}
 {"v":1,"event":"progress","params":{"for":29,"step":"write","done":2,"total":2,"bytes":12288}}
 {"v":1,"event":"files.changed","params":{}}
-{"v":1,"re":29,"ok":true,"result":{"files":2,"bytes":12288}}
+{"v":1,"re":29,"ok":true,"result":{"files":2,"bytes":12288,"skipped":[{"path":"shortcut","why":"link"}]}}
 {"v":1,"id":30,"cmd":"files.fetch_plan","params":{"folder":"/tmp/example/out"}}
 {"v":1,"re":30,"ok":true,"result":{"files":2,"bytes":12288,"free_bytes":5000000000}}
 {"v":1,"id":31,"cmd":"files.fetch","params":{"folder":"/tmp/example/out","agreed_bytes":12288}}
 {"v":1,"event":"progress","params":{"for":31,"step":"fetch","done":1,"total":2,"bytes":2048}}
 {"v":1,"event":"progress","params":{"for":31,"step":"fetch","done":2,"total":2,"bytes":12288}}
-{"v":1,"re":31,"ok":true,"result":{"files":2,"skipped":0}}
+{"v":1,"re":31,"ok":true,"result":{"files":2,"skipped":[]}}
 {"v":1,"id":32,"cmd":"files.versions","params":{"path":"herd.csv"}}
 {"v":1,"re":32,"ok":true,"result":{"versions":[{"version":"v2","ms":1797913600000,"bytes":2048,"device_name":"Office laptop"},{"version":"v1","ms":1797827200000,"bytes":1900,"device_name":"Manager phone"}]}}
 {"v":1,"id":33,"cmd":"files.bring_back","params":{"path":"herd.csv","version":"v1","to":"/tmp/example/out/herd-old.csv"}}
 {"v":1,"re":33,"ok":true,"result":{}}
+{"v":1,"id":59,"cmd":"files.tidy_plan","params":{}}
+{"v":1,"re":59,"ok":true,"result":{"bytes":40960,"unsent":2,"too_new":1}}
 {"v":1,"id":34,"cmd":"files.tidy","params":{}}
-{"v":1,"re":34,"ok":true,"result":{"freed_bytes":40960}}
+{"v":1,"re":34,"ok":true,"result":{"freed_bytes":40960,"unsent":2}}
 {"v":1,"id":35,"cmd":"files.sweep_plan","params":{}}
 {"v":1,"re":35,"ok":true,"result":{"plan_id":"plan1","versions":4,"bytes":20480}}
 {"v":1,"id":36,"cmd":"files.sweep","params":{"plan_id":"plan1","confirm":true}}
@@ -90,7 +95,7 @@
 {"v":1,"re":37,"ok":true,"result":{"devices":[{"device_id":"d100000000000000000000000000000000000000000000000000000000000000","name":"Record keeper phone","role":"admin","me":true,"removed":false,"last_seen_ms":1797999880000,"place":"farm"},{"device_id":"d200000000000000000000000000000000000000000000000000000000000000","name":"Manager phone","role":"writer","me":false,"removed":false,"last_seen_ms":1797992800000,"place":"home"},{"device_id":"d300000000000000000000000000000000000000000000000000000000000000","name":"Office laptop","role":"admin","me":false,"removed":false,"last_seen_ms":1797999940000,"place":"office"}]}}
 {"v":1,"id":38,"cmd":"devices.remove","params":{"device_id":"d200000000000000000000000000000000000000000000000000000000000000","confirm":true}}
 {"v":1,"event":"progress","params":{"for":38,"step":"send"}}
-{"v":1,"event":"attention.raised","params":{"code":"device_removed"}}
+{"v":1,"event":"attention.raised","params":{"code":"device_removed","device_id":"d200000000000000000000000000000000000000000000000000000000000000","device_name":"Manager phone"}}
 {"v":1,"re":38,"ok":true,"result":{"key_change":"done"}}
 {"v":1,"id":39,"cmd":"devices.set_role","params":{"device_id":"d200000000000000000000000000000000000000000000000000000000000000","role":"reader"}}
 {"v":1,"re":39,"ok":true,"result":{}}
@@ -102,7 +107,7 @@
 {"v":1,"id":42,"cmd":"keeper.stop","params":{}}
 {"v":1,"re":42,"ok":true,"result":{}}
 {"v":1,"id":43,"cmd":"keeper.status","params":{}}
-{"v":1,"re":43,"ok":true,"result":{"on":true,"address":"192.0.2.10:8787","devices_seen":2,"used_bytes":1048576,"limit_bytes":1073741824,"warnings":[{"code":"disk_low"}]}}
+{"v":1,"re":43,"ok":true,"result":{"on":true,"address":"192.0.2.10:8787","devices_seen":2,"used_bytes":1048576,"limit_bytes":1073741824,"devices":[{"device_id":"d200000000000000000000000000000000000000000000000000000000000000","name":"Manager phone","used_bytes":786432,"share_bytes":268435456,"last_seen_ms":1797992800000},{"device_id":"d300000000000000000000000000000000000000000000000000000000000000","name":"Office laptop","used_bytes":262144}],"warnings":[{"code":"disk_low"}]}}
 {"v":1,"id":44,"cmd":"link.set","params":{"link":"kibiina-example-link-line-not-real"}}
 {"v":1,"event":"progress","params":{"for":44,"step":"connect"}}
 {"v":1,"re":44,"ok":true,"result":{"reachable":true}}
