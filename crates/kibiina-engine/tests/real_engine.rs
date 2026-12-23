@@ -916,3 +916,354 @@ fn asking_while_a_circle_is_being_made_does_no_harm() {
         std::fs::remove_dir_all(&home).unwrap();
     }
 }
+
+// --- circle apps (ADR-0058) ----------------------------------------------
+
+use kibiina_node::app::{PackInput, ReleaseKey, SpareKey, pack, show_fingerprint};
+
+fn publisher(seed: u8) -> ReleaseKey {
+    ReleaseKey::new(
+        [seed; 32],
+        SpareKey::from_seed([seed + 100; 32]).keys_hash(),
+        Vec::new(),
+    )
+}
+
+/// A small app file for the publisher, at a version.
+fn app_file(dir: &Path, key: &ReleaseKey, version: u64) -> PathBuf {
+    let page = format!(
+        "<!doctype html><title>dairy {version}</title><script src=\"kibiina-start.js\"></script>"
+    );
+    let carried = pack(
+        key,
+        &PackInput {
+            app: "dairy",
+            version,
+            created_ms: 1_800_000_000_000 + version,
+            prev: None,
+            entry: "index.html",
+            allow_secrets: &[],
+        },
+        vec![
+            ("index.html".into(), page.into_bytes()),
+            ("app.js".into(), b"// the app".to_vec()),
+        ],
+        &kibiina_crypto::OsEntropy,
+    )
+    .unwrap();
+    let path = dir.join(format!("dairy-{version}.kibapp"));
+    std::fs::write(&path, carried.encode()).unwrap();
+    path
+}
+
+/// The port and ticket of an `apps.open` address.
+fn opened(e: &mut Engine) -> (u16, String) {
+    let got = e.ok("apps.open", r#"{"app":"dairy"}"#);
+    let url = str_of(&got, "url");
+    let rest = url.strip_prefix("http://127.0.0.1:").unwrap();
+    let (port, ticket) = rest.split_once("/#kibiina=").unwrap();
+    (port.parse().unwrap(), ticket.to_string())
+}
+
+fn http(
+    port: u16,
+    method: &str,
+    path: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> (u16, String) {
+    let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    s.set_read_timeout(Some(WAIT)).unwrap();
+    let mut req = format!("{method} {path} HTTP/1.1\r\n");
+    if !headers.iter().any(|(k, _)| *k == "Host") {
+        req.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
+    }
+    for (k, v) in headers {
+        req.push_str(&format!("{k}: {v}\r\n"));
+    }
+    req.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+    s.write_all(req.as_bytes()).unwrap();
+    let mut out = Vec::new();
+    s.read_to_end(&mut out).unwrap();
+    let text = String::from_utf8_lossy(&out).into_owned();
+    let status = text.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, text)
+}
+
+fn key_for(port: u16, ticket: &str) -> String {
+    let (status, answer) = http(
+        port,
+        "POST",
+        "/.kibiina/session",
+        &[("X-Kibiina-Ticket", ticket)],
+        "",
+    );
+    assert_eq!(status, 200, "{answer}");
+    answer.rsplit("\r\n\r\n").next().unwrap().to_string()
+}
+
+/// A call as the page makes it.
+fn call(port: u16, key: &str, what: &str, body: &str) -> (u16, Json) {
+    let (status, answer) = http(
+        port,
+        "POST",
+        "/.kibiina/call",
+        &[("X-Kibiina-Key", key), ("X-Kibiina-Call", what)],
+        body,
+    );
+    let body = answer.split_once("\r\n\r\n").unwrap().1;
+    (status, Json::parse(body).unwrap())
+}
+
+fn app_line(e: &mut Engine) -> Json {
+    let got = e.ok("apps.list", "{}");
+    list(&got, "apps")[0].clone()
+}
+
+#[test]
+fn a_circle_app_from_the_file_to_two_phones_and_back() {
+    let dir = scratch("apps");
+    let (ha, hb, shared) = (dir.join("a"), dir.join("b"), dir.join("shared"));
+    std::fs::create_dir_all(&shared).unwrap();
+    let mut a = Engine::start(&ha);
+    a.ok("engine.unlock", KEY);
+    found(&mut a);
+    let mut b = Engine::start(&hb);
+    b.ok("engine.unlock", KEY);
+    join(&mut a, &mut b, "writer");
+    set_folder(&ha, &shared);
+    set_folder(&hb, &shared);
+
+    let key = publisher(1);
+    let pin = show_fingerprint(&key.identity().fingerprint());
+    let v1 = app_file(&dir, &key, 1);
+    let added = a.ok("apps.add_file", &format!(r#"{{"path":{}}}"#, q(&v1)));
+    assert_eq!(str_of(&added, "publisher"), pin);
+    assert_eq!(str_of(&app_line(&mut a), "state"), "unknown_publisher");
+
+    // Nothing runs before a person, or an admin for them, names the publisher.
+    assert_eq!(a.code("apps.open", r#"{"app":"dairy"}"#), "app.unknown");
+    assert_eq!(
+        a.code("apps.install", r#"{"app":"dairy"}"#),
+        "app.needs_publisher"
+    );
+    let other = show_fingerprint(&publisher(2).identity().fingerprint());
+    assert_eq!(
+        a.code(
+            "apps.install",
+            &format!(r#"{{"app":"dairy","pin":"{other}"}}"#)
+        ),
+        "app.other_publisher"
+    );
+    assert_eq!(
+        a.code("apps.install", r#"{"app":"dairy","pin":"12"}"#),
+        "app.bad_publisher"
+    );
+    assert_eq!(
+        a.code("apps.vouch", r#"{"app":"dairy"}"#),
+        "app.needs_publisher"
+    );
+    let got = a.ok(
+        "apps.install",
+        &format!(r#"{{"app":"dairy","pin":"{pin}"}}"#),
+    );
+    assert_eq!(int_of(&got, "version"), 1);
+    a.ok("apps.vouch", r#"{"app":"dairy"}"#);
+    a.ok("sync.now", "{}");
+
+    // The second phone takes it on the admin's word, and cannot speak for the circle.
+    b.ok("sync.now", "{}");
+    let line = app_line(&mut b);
+    assert_eq!(str_of(&line, "state"), "new", "{line}");
+    assert_eq!(line.get("vouched"), Some(&Json::Bool(true)));
+    assert_eq!(
+        b.code("apps.vouch", r#"{"app":"dairy"}"#),
+        "role.not_allowed"
+    );
+    b.ok("apps.install", r#"{"app":"dairy"}"#);
+
+    // The page, as the browser inside the app sees it.
+    let (port, ticket) = opened(&mut b);
+    let (status, page) = http(port, "GET", "/", &[], "");
+    assert_eq!(status, 200);
+    assert!(
+        page.contains("connect-src 'self';"),
+        "no network for a circle app: {page}"
+    );
+    assert!(page.contains("webrtc 'block'"));
+    assert!(!page.contains("connect-src 'self' http"));
+    let (status, script) = http(port, "GET", "/kibiina-start.js", &[], "");
+    assert_eq!(status, 200);
+    assert!(script.contains("window.kibiina") && !script.contains("serviceWorker"));
+
+    // No key, a made-up key, a used ticket, another host or origin: all refused.
+    assert_eq!(
+        http(
+            port,
+            "POST",
+            "/.kibiina/call",
+            &[("X-Kibiina-Call", "list")],
+            ""
+        )
+        .0,
+        403
+    );
+    assert_eq!(call(port, &"0".repeat(64), "list", "{}").0, 403);
+    assert_eq!(
+        http(
+            port,
+            "POST",
+            "/.kibiina/started",
+            &[("X-Kibiina-Release", &"0".repeat(64))],
+            ""
+        )
+        .0,
+        403
+    );
+    let session = key_for(port, &ticket);
+    assert_eq!(
+        http(
+            port,
+            "POST",
+            "/.kibiina/session",
+            &[("X-Kibiina-Ticket", &ticket)],
+            ""
+        )
+        .0,
+        403
+    );
+    assert_eq!(
+        http(
+            port,
+            "POST",
+            "/.kibiina/call",
+            &[
+                ("Host", "evil.example.com"),
+                ("X-Kibiina-Key", &session),
+                ("X-Kibiina-Call", "list")
+            ],
+            ""
+        )
+        .0,
+        421
+    );
+    assert_eq!(
+        http(
+            port,
+            "POST",
+            "/.kibiina/call",
+            &[
+                ("Origin", "http://example.com"),
+                ("X-Kibiina-Key", &session),
+                ("X-Kibiina-Call", "list")
+            ],
+            ""
+        )
+        .0,
+        403
+    );
+    assert_eq!(http(port, "OPTIONS", "/.kibiina/call", &[], "").0, 405);
+
+    // It writes and reads its own records and nothing else.
+    b.ok("records.add", r#"{"text":"A private note","kind":"note"}"#);
+    let (status, me) = call(port, &session, "me", "{}");
+    assert_eq!(status, 200, "{me}");
+    assert_eq!(str_of(&me, "role"), "writer");
+    let (status, made) = call(
+        port,
+        &session,
+        "add",
+        r#"{"kind":"milk","text":"Cow 4: 19 litres","data":"{\"litres\":19}"}"#,
+    );
+    assert_eq!(status, 200, "{made}");
+    let (_, listed) = call(port, &session, "list", r#"{"kind":"milk"}"#);
+    assert_eq!(int_of(&listed, "total"), 1);
+    let record = &list(&listed, "records")[0];
+    assert_eq!(str_of(record, "text"), "Cow 4: 19 litres");
+    assert_eq!(str_of(record, "data"), r#"{"litres":19}"#);
+    assert_eq!(record.get("mine"), Some(&Json::Bool(true)));
+    assert_eq!(
+        int_of(&call(port, &session, "list", "{}").1, "total"),
+        1,
+        "not the private note"
+    );
+    for bad in [
+        r#"{"kind":"../note","text":"x"}"#,
+        r#"{"kind":"Milk","text":"x"}"#,
+        r#"{"text":"x"}"#,
+        r#"{"kind":"milk","text":"x\u001ehidden"}"#,
+        r#"{"kind":"milk","text":"  "}"#,
+    ] {
+        assert_eq!(call(port, &session, "add", bad).0, 400, "{bad}");
+    }
+    assert_eq!(call(port, &session, "circle.leave", "{}").0, 404);
+    let page = b.ok("records.list", r#"{"query":"Cow 4"}"#);
+    assert_eq!(str_of(&list(&page, "records")[0], "kind"), "web.dairy.milk");
+    assert_eq!(
+        str_of(&list(&page, "records")[0], "text"),
+        "Cow 4: 19 litres"
+    );
+
+    // It reaches the other phone as any record does.
+    b.ok("sync.now", "{}");
+    a.ok("sync.now", "{}");
+    assert_eq!(
+        int_of(&a.ok("records.list", r#"{"query":"Cow 4"}"#), "total"),
+        1
+    );
+
+    // A new version waits for a person. Then the admin stops it for everyone.
+    let v2 = app_file(&dir, &key, 2);
+    a.ok("apps.add_file", &format!(r#"{{"path":{}}}"#, q(&v2)));
+    a.ok("sync.now", "{}");
+    b.ok("sync.now", "{}");
+    let line = app_line(&mut b);
+    assert_eq!(str_of(&line, "state"), "update", "{line}");
+    assert_eq!(
+        (int_of(&line, "version"), int_of(&line, "new_version")),
+        (1, 2)
+    );
+    assert!(
+        http(port, "GET", "/", &[], "").1.contains("dairy 1"),
+        "nothing updates by itself"
+    );
+    let got = b.ok("apps.update", r#"{"app":"dairy"}"#);
+    assert_eq!(got.get("changed"), Some(&Json::Bool(true)));
+    assert!(http(port, "GET", "/", &[], "").1.contains("dairy 2"));
+
+    a.ok("apps.stop", r#"{"app":"dairy","version":2}"#);
+    a.ok("sync.now", "{}");
+    b.ok("sync.now", "{}");
+    assert!(
+        http(port, "GET", "/", &[], "").1.contains("dairy 1"),
+        "back with no one asked"
+    );
+    let line = app_line(&mut b);
+    assert_eq!(
+        (str_of(&line, "state"), int_of(&line, "version")),
+        ("ready", 1),
+        "{line}"
+    );
+    let got = b.ok("apps.update", r#"{"app":"dairy"}"#);
+    assert_eq!(
+        got.get("changed"),
+        Some(&Json::Bool(false)),
+        "a stop is not undone"
+    );
+
+    // And withdrawn.
+    a.ok("apps.withdraw", r#"{"app":"dairy","confirm":true}"#);
+    a.ok("sync.now", "{}");
+    b.ok("sync.now", "{}");
+    assert_eq!(str_of(&app_line(&mut b), "state"), "withdrawn");
+    assert_eq!(b.code("apps.open", r#"{"app":"dairy"}"#), "app.withdrawn");
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", port)).is_err(),
+        "no longer served"
+    );
+    b.ok("apps.remove", r#"{"app":"dairy","confirm":true}"#);
+    assert_eq!(list(&b.ok("apps.list", "{}"), "apps").len(), 0);
+
+    a.stop();
+    b.stop();
+}

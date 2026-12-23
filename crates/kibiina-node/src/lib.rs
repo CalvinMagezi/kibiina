@@ -40,7 +40,7 @@ mod view;
 pub use people::Person;
 pub use profile::{Created, HubRoster, Profile, Row, set_clock};
 #[cfg(feature = "native")]
-pub use view::{KeptFile, Note, NoteFilter, Notes, skip_code};
+pub use view::{DATA_MARK, KeptFile, Note, NoteFilter, Notes, skip_code, split_record};
 
 /// Private parsers, opened for `crates/kibiina-fuzz` and nothing else.
 #[cfg(all(feature = "fuzzing", feature = "native"))]

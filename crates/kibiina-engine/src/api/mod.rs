@@ -1,5 +1,6 @@
 //! What each command does.
 
+pub(crate) mod apps;
 pub(crate) mod circle;
 pub(crate) mod files;
 pub(crate) mod keeper;
@@ -171,6 +172,17 @@ pub(crate) fn run(w: &mut Worker, cx: &Cx, cmd: &str, p: &Json) -> Result<Json, 
         "transfer.readable" => transfer::readable(w, cx, p),
         "doctor.run" => transfer::doctor(w, cx, p),
         "report.build" => transfer::report(w),
+        "apps.list" => apps::list(w),
+        "apps.install" => apps::install(w, cx, p),
+        "apps.update" => apps::update(w, cx, p),
+        "apps.rollback" => apps::rollback(w, p),
+        "apps.remove" => apps::remove(w, p),
+        "apps.add_file" => apps::add_file(w, cx, p),
+        "apps.vouch" => apps::vouch(w, p),
+        "apps.stop" => apps::stop(w, p),
+        "apps.withdraw" => apps::withdraw(w, p),
+        "apps.open" => apps::open(w, p),
+        "apps.close" => apps::close(w, p),
         _ => Err(Failure::new("not_built")),
     }
 }

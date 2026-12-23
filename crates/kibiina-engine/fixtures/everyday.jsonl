@@ -148,5 +148,31 @@
 {"v":1,"re":55,"ok":true,"result":{"checks":[{"code":"clock","ok":true},{"code":"storage","ok":true},{"code":"keeper","ok":false,"fix":"check_wifi"}]}}
 {"v":1,"id":56,"cmd":"report.build","params":{}}
 {"v":1,"re":56,"ok":true,"result":{"text":"engine 0.0.0, 3 records, keeper reachable. Names and addresses removed."}}
+{"v":1,"id":70,"cmd":"apps.list","params":{}}
+{"v":1,"re":70,"ok":true,"result":{"admin":true,"apps":[{"app":"dairy","state":"update","publisher":"0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000","can_go_back":true,"vouched":true,"version":2,"new_version":3,"bytes":4096},{"app":"stock","state":"new","publisher":"0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000","can_go_back":false,"vouched":true,"new_version":1,"bytes":20480}]}}
+{"v":1,"id":71,"cmd":"apps.add_file","params":{"path":"/tmp/example/stock-1.kibapp"}}
+{"v":1,"event":"progress","params":{"for":71,"step":"check"}}
+{"v":1,"event":"progress","params":{"for":71,"step":"write"}}
+{"v":1,"re":71,"ok":true,"result":{"app":"stock","version":1,"publisher":"0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"}}
+{"v":1,"id":72,"cmd":"apps.install","params":{"app":"stock","pin":"0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"}}
+{"v":1,"event":"progress","params":{"for":72,"step":"fetch"}}
+{"v":1,"re":72,"ok":true,"result":{"version":1}}
+{"v":1,"id":73,"cmd":"apps.vouch","params":{"app":"stock"}}
+{"v":1,"re":73,"ok":true,"result":{}}
+{"v":1,"id":74,"cmd":"apps.update","params":{"app":"dairy"}}
+{"v":1,"event":"progress","params":{"for":74,"step":"fetch"}}
+{"v":1,"re":74,"ok":true,"result":{"version":3,"changed":true}}
+{"v":1,"id":75,"cmd":"apps.rollback","params":{"app":"dairy"}}
+{"v":1,"re":75,"ok":true,"result":{"version":2}}
+{"v":1,"id":76,"cmd":"apps.stop","params":{"app":"dairy","version":3}}
+{"v":1,"re":76,"ok":true,"result":{}}
+{"v":1,"id":77,"cmd":"apps.open","params":{"app":"dairy"}}
+{"v":1,"re":77,"ok":true,"result":{"url":"http://127.0.0.1:8787/#kibiina=0000000000000000000000000000000000000000000000000000000000000000","version":2}}
+{"v":1,"id":78,"cmd":"apps.close","params":{"app":"dairy"}}
+{"v":1,"re":78,"ok":true,"result":{}}
+{"v":1,"id":79,"cmd":"apps.remove","params":{"app":"stock","confirm":true}}
+{"v":1,"re":79,"ok":true,"result":{}}
+{"v":1,"id":80,"cmd":"apps.withdraw","params":{"app":"stock","confirm":true}}
+{"v":1,"re":80,"ok":true,"result":{}}
 {"v":1,"id":57,"cmd":"engine.shutdown","params":{}}
 {"v":1,"re":57,"ok":true,"result":{}}

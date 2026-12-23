@@ -2,7 +2,7 @@
 
 use kibiina_core::Error;
 use kibiina_core::ids::{DeviceId, EntryId};
-use kibiina_node::NoteFilter;
+use kibiina_node::{NoteFilter, split_record};
 
 use super::{number, size, sync, text, text_opt, uint};
 use crate::contract::Failure;
@@ -35,6 +35,7 @@ pub(crate) fn list(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
         before: text_opt(p, "before").map(entry).transpose()?,
         query: text_opt(p, "query").map(str::to_string),
         author: text_opt(p, "author_id").map(author).transpose()?,
+        ..NoteFilter::default()
     };
     let limit = number(p, "limit").map_or(PAGE, |n| usize::try_from(n).unwrap_or(PAGE).min(PAGE));
     let prof = w.profile()?;
@@ -45,17 +46,23 @@ pub(crate) fn list(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
         .notes
         .into_iter()
         .map(|n| {
-            Json::obj([
-                ("id", Json::str(kibiina_core::hex::encode(&n.id.0))),
-                ("author_id", Json::str(n.author.to_hex())),
+            let whole = n.text.unwrap_or_default();
+            let (words, data) = split_record(&whole);
+            let mut record = vec![
+                ("id".into(), Json::str(kibiina_core::hex::encode(&n.id.0))),
+                ("author_id".into(), Json::str(n.author.to_hex())),
                 (
-                    "author_name",
+                    "author_name".into(),
                     Json::str(names.get(&n.author).cloned().unwrap_or_default()),
                 ),
-                ("ms", uint(n.ms)),
-                ("kind", Json::Str(n.kind)),
-                ("text", Json::Str(n.text.unwrap_or_default())),
-            ])
+                ("ms".into(), uint(n.ms)),
+                ("kind".into(), Json::str(n.kind)),
+                ("text".into(), Json::str(words)),
+            ];
+            if let Some(data) = data {
+                record.push(("data".into(), Json::str(data)));
+            }
+            Json::Obj(record)
         })
         .collect();
     let mut out = vec![

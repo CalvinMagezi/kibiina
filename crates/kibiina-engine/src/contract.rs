@@ -129,6 +129,17 @@ pub const ATTENTION: &[&str] = &[
     "data_limit_reached",
 ];
 
+/// Where a circle app stands on this device (`apps.list`).
+pub const APP_STATES: &[&str] = &[
+    "new",
+    "unknown_publisher",
+    "ready",
+    "update",
+    "stopped",
+    "withdrawn",
+    "problem",
+];
+
 /// Why `files.keep` or `files.fetch` left a file out (`skip.<why>`).
 pub const SKIP_REASONS: &[&str] = &[
     "link",
@@ -197,6 +208,7 @@ const RECORD: &[Field] = &[
     req("ms", Type::Uint),
     req("kind", Type::Str),
     secret(req("text", Type::Str)),
+    secret(opt("data", Type::Str)),
     opt("photo_path", Type::Str),
 ];
 
@@ -246,6 +258,17 @@ const SETTINGS: &[Field] = &[
 ];
 
 const WARNING: &[Field] = &[req("code", Type::Str)];
+
+const APP: &[Field] = &[
+    req("app", Type::Str),
+    req("state", Type::OneOf(APP_STATES)),
+    req("publisher", Type::Str),
+    req("can_go_back", Type::Bool),
+    opt("version", Type::Uint),
+    opt("new_version", Type::Uint),
+    opt("bytes", Type::Uint),
+    req("vouched", Type::Bool),
+];
 
 macro_rules! commands {
     ($($name:literal => [$($p:expr),*] -> $result:expr, [$($ev:literal),*], $about:literal;)*) => {
@@ -441,6 +464,34 @@ pub const COMMANDS: &[Command] = commands! {
         "Check this device and say what to fix.";
     "report.build" => [] -> &[secret(req("text", Type::Str))], [],
         "A report to share, with names and addresses removed. Shown before it is sent.";
+
+    "apps.list" => [] -> &[req("apps", Type::List(APP)), req("admin", Type::Bool)], [],
+        "Circle apps: those the circle carries and those on this device (ADR-0058).";
+    "apps.install" => [req("app", Type::Str), opt("pin", Type::Str)]
+        -> &[req("version", Type::Uint)], ["progress"],
+        "Add an app. `pin` is the publisher's fingerprint a person compared; not needed when an admin vouched for it.";
+    "apps.update" => [req("app", Type::Str)]
+        -> &[req("version", Type::Uint), req("changed", Type::Bool)], ["progress"],
+        "Take the newest version. Nothing updates without this.";
+    "apps.rollback" => [req("app", Type::Str)] -> &[req("version", Type::Uint)], [],
+        "Go back to the version before. Works with no signal.";
+    "apps.remove" => [req("app", Type::Str), req("confirm", Type::Bool)] -> &[], [],
+        "Take an app off this device. Its records stay in the circle.";
+    "apps.add_file" => [req("path", Type::Str)]
+        -> &[req("app", Type::Str), req("version", Type::Uint), req("publisher", Type::Str)],
+        ["progress"],
+        "Put a carried app file (`.kibapp`) into the circle. Installing is still each person's choice.";
+    "apps.vouch" => [req("app", Type::Str)] -> &[], [],
+        "Admin: everyone may take this app from the publisher this device pinned.";
+    "apps.stop" => [req("app", Type::Str), req("version", Type::Uint)] -> &[], [],
+        "Admin: nobody runs this version. Devices that do go back.";
+    "apps.withdraw" => [req("app", Type::Str), req("confirm", Type::Bool)] -> &[], [],
+        "Admin: take an app away from the circle.";
+    "apps.open" => [req("app", Type::Str)]
+        -> &[secret(req("url", Type::Str)), req("version", Type::Uint)], [],
+        "Serve the app to this device only. Show the address at once; it works for two minutes.";
+    "apps.close" => [req("app", Type::Str)] -> &[], [],
+        "Stop serving an app.";
 };
 
 macro_rules! events {
@@ -529,6 +580,18 @@ pub const ERRORS: &[ErrorCode] = errors! {
     "file.not_allowed" => [], "The system would not let the engine read or write there.";
     "file.too_large" => [], "Larger than the engine takes.";
     "clock.wrong" => [], "This device's clock cannot be right.";
+    "app.unknown" => [], "No such app.";
+    "app.needs_publisher" => [], "Compare the publisher's fingerprint first.";
+    "app.bad_publisher" => [], "That is not a publisher's fingerprint.";
+    "app.other_publisher" => [], "Made by another publisher than the one trusted here.";
+    "app.damaged" => [], "A signature or a file does not check out.";
+    "app.older" => [], "Older than what this device already had.";
+    "app.waiting" => ["files"], "Some files have not arrived yet.";
+    "app.stopped" => [], "An admin stopped this version.";
+    "app.withdrawn" => [], "An admin took this app away.";
+    "app.none_before" => [], "No version before this one is here.";
+    "app.too_many" => [], "The app is writing too fast.";
+    "app.closed" => [], "Open the app from Kibiina again.";
     "confirm.needed" => ["bytes"], "Ask the person, then send the command again with their answer.";
     "cancelled" => [], "Stopped by `engine.cancel`.";
     "not_built" => [], "Named in the contract, not built in this engine yet.";

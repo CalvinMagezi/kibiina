@@ -25,6 +25,22 @@ pub struct NoteFilter {
     /// Only records whose text holds this, whatever the capitals.
     pub query: Option<String>,
     pub author: Option<DeviceId>,
+    /// Only records whose kind begins with this (a circle app's own).
+    pub kind_prefix: Option<String>,
+    /// Only records of exactly this kind.
+    pub kind: Option<String>,
+}
+
+/// Parts a record that a circle app wrote: first the words a person reads,
+/// then this mark, then the app's own data (ADR-0058).
+pub const DATA_MARK: char = '\u{1e}';
+
+/// The words of a record, and the app's data when it has some.
+pub fn split_record(text: &str) -> (&str, Option<&str>) {
+    match text.split_once(DATA_MARK) {
+        Some((words, data)) => (words, Some(data)),
+        None => (text, None),
+    }
 }
 
 /// A page of records, newest first.
@@ -70,6 +86,11 @@ impl Profile {
         let (total, entries) = c.newest_valid(usize::MAX, |e| {
             is_note(e)
                 && filter.author.is_none_or(|a| a == e.header.author)
+                && filter
+                    .kind_prefix
+                    .as_ref()
+                    .is_none_or(|p| e.header.kind.starts_with(p.as_str()))
+                && filter.kind.as_ref().is_none_or(|k| e.header.kind == *k)
                 && c.log()
                     .payload(&e.id)
                     .is_none_or(|p| crate::keep_history::record(&e.header.kind, p).is_none())

@@ -29,6 +29,7 @@ use std::time::Duration;
 
 use super::install::{Installed, Installer, Refusal};
 use super::page::{START_PATH, WORKER_PATH, remove_worker_script, start_script, worker_script};
+use super::sandbox::{self, Sandbox};
 use super::trial::Opening;
 use crate::keep::write_atomic;
 
@@ -96,6 +97,8 @@ struct Shared {
     cache: Mutex<Option<(Vec<u8>, Installed)>>,
     /// Openings and "started" words are read, changed and written one at a time.
     trial: Mutex<()>,
+    /// Set when this server runs the app inside the Kibiina app (ADR-0058).
+    sandbox: Option<Arc<Sandbox>>,
 }
 
 /// A running server. Dropping it stops it.
@@ -108,6 +111,26 @@ pub struct Server {
 impl Server {
     /// Start on `127.0.0.1:port` (0 picks a free port).
     pub fn start(root: PathBuf, app: &str, port: u16) -> std::io::Result<Self> {
+        Self::serve(root, app, port, None)
+    }
+
+    /// The same for an app inside the Kibiina app: no network for its pages,
+    /// no service worker, and the bridge to its records (ADR-0058).
+    pub fn start_sandboxed(
+        root: PathBuf,
+        app: &str,
+        port: u16,
+        sandbox: Arc<Sandbox>,
+    ) -> std::io::Result<Self> {
+        Self::serve(root, app, port, Some(sandbox))
+    }
+
+    fn serve(
+        root: PathBuf,
+        app: &str,
+        port: u16,
+        sandbox: Option<Arc<Sandbox>>,
+    ) -> std::io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         listener.set_nonblocking(true)?;
         let addr = listener.local_addr()?;
@@ -119,6 +142,7 @@ impl Server {
             open: AtomicUsize::new(0),
             cache: Mutex::new(None),
             trial: Mutex::new(()),
+            sandbox,
         });
         let s = Arc::clone(&shared);
         let handle = std::thread::spawn(move || {
@@ -285,7 +309,11 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
         "/.kibiina/started" | "/.kibiina/starting" if method == "POST" => Some(target),
         _ => None,
     };
-    if method != "GET" && !head_only && word.is_none() {
+    let boxed = s
+        .sandbox
+        .as_deref()
+        .filter(|_| method == "POST" && matches!(target, "/.kibiina/session" | "/.kibiina/call"));
+    if method != "GET" && !head_only && word.is_none() && boxed.is_none() {
         return reply(
             &mut conn,
             405,
@@ -308,8 +336,53 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
             false,
         );
     }
+    let foreign = header("origin").is_some_and(|o| o != format!("http://{host}"));
+    if let Some(sandbox) = boxed {
+        if foreign {
+            return refuse_key(&mut conn);
+        }
+        if target == "/.kibiina/session" {
+            return match header("x-kibiina-ticket").and_then(|t| sandbox.open(t)) {
+                Some(key) => reply(&mut conn, 200, "OK", &[], key.as_bytes(), false),
+                None => refuse_key(&mut conn),
+            };
+        }
+        if !header("x-kibiina-key").is_some_and(|k| sandbox.knows(k)) {
+            return refuse_key(&mut conn);
+        }
+        let call = header("x-kibiina-call").unwrap_or_default().to_string();
+        let length = header("content-length")
+            .and_then(|n| n.parse::<usize>().ok())
+            .unwrap_or(0);
+        let start = buf
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+            .map_or(0, |i| i + 4);
+        if length > sandbox::MAX_BODY {
+            return reply(&mut conn, 413, "Payload Too Large", &[], b"too big", false);
+        }
+        let mut body = buf[start..].to_vec();
+        while body.len() < length {
+            let n = conn.read(&mut chunk)?;
+            if n == 0 {
+                return Ok(());
+            }
+            body.extend_from_slice(&chunk[..n]);
+        }
+        body.truncate(length);
+        let (status, answer) = sandbox.call(&call, &body);
+        let why = if status == 200 { "OK" } else { "Refused" };
+        let kind = [("Content-Type", "application/json".to_string())];
+        return reply(&mut conn, status, why, &kind, answer.as_bytes(), false);
+    }
     if let Some(word) = word {
-        let foreign = header("origin").is_some_and(|o| o != format!("http://{host}"));
+        // Inside the box only the opened page may say how it did: another
+        // program must not confirm a broken version or condemn a good one.
+        if let Some(sandbox) = s.sandbox.as_deref() {
+            if !header("x-kibiina-key").is_some_and(|k| sandbox.knows(k)) {
+                return refuse_key(&mut conn);
+            }
+        }
         let id =
             header("x-kibiina-release").and_then(|t| kibiina_core::hex::decode_array::<32>(t).ok());
         let (Some(id), false) = (id, foreign) else {
@@ -389,12 +462,16 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
         path
     };
     let release = kibiina_core::hex::encode(&inst.opened.id);
-    let made = match rel.as_str() {
-        START_PATH => Some(start_script(&release)),
-        WORKER_PATH => {
+    let made = match (rel.as_str(), s.sandbox.is_some()) {
+        (START_PATH, false) => Some(start_script(&release)),
+        (START_PATH, true) => Some(sandbox::start_script(&release)),
+        (WORKER_PATH, false) => {
             let back = installer.went_back(&inst).unwrap_or(false);
             Some(worker_script(&inst, &release, back))
         }
+        // The engine holds every file: a second copy in the browser would only
+        // get in the way of going back.
+        (WORKER_PATH, true) => Some(remove_worker_script().to_string()),
         _ => None,
     };
     let found = match made {
@@ -411,7 +488,12 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
                 ),
                 ("X-Kibiina-Release", release),
             ];
-            if content_type(&rel).starts_with("text/html") {
+            if s.sandbox.is_some() {
+                // On every file: a picture can carry script too.
+                extra.extend(sandbox::HEADERS.map(|(k, v)| (k, v.to_string())));
+            } else if content_type(&rel).starts_with("text/html")
+                || content_type(&rel) == "image/svg+xml"
+            {
                 extra.push(("Content-Security-Policy", CSP.to_string()));
             }
             // A HEAD answer says the file's length and sends no body.
@@ -420,6 +502,18 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
         Ok(None) => reply(&mut conn, 404, "Not Found", &[], b"not found", head_only),
         Err(e) => fail(&mut conn, &e, head_only),
     }
+}
+
+fn refuse_key(conn: &mut TcpStream) -> std::io::Result<()> {
+    let kind = [("Content-Type", "application/json".to_string())];
+    reply(
+        conn,
+        403,
+        "Forbidden",
+        &kind,
+        br#"{"code":"app.closed"}"#,
+        false,
+    )
 }
 
 fn fail(conn: &mut TcpStream, e: &Refusal, head_only: bool) -> std::io::Result<()> {

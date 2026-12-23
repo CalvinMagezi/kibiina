@@ -297,7 +297,7 @@ Get the records back on a blank device from the eight words. A carried file is r
 Records, newest first, up to 100 a page. Kept files are not records. `photo_path` is a small picture, when there is one.
 
 - Sends: `before?` (string), `limit?` (number), `query?*` (string), `author_id?` (string)
-- Gets: `records` (list of objects of `id` (string), `author_id` (string), `author_name` (string), `ms` (number), `kind` (string), `text*` (string), `photo_path?` (string)), `next?` (string), `total` (number)
+- Gets: `records` (list of objects of `id` (string), `author_id` (string), `author_name` (string), `ms` (number), `kind` (string), `text*` (string), `data?*` (string), `photo_path?` (string)), `next?` (string), `total` (number)
 
 ### `records.photo`
 
@@ -538,6 +538,86 @@ A report to share, with names and addresses removed. Shown before it is sent.
 - Sends: nothing
 - Gets: `text*` (string)
 
+### `apps.list`
+
+Circle apps: those the circle carries and those on this device (ADR-0058).
+
+- Sends: nothing
+- Gets: `apps` (list of objects of `app` (string), `state` (`new`, `unknown_publisher`, `ready`, `update`, `stopped`, `withdrawn`, `problem`), `publisher` (string), `can_go_back` (true or false), `version?` (number), `new_version?` (number), `bytes?` (number), `vouched` (true or false)), `admin` (true or false)
+
+### `apps.install`
+
+Add an app. `pin` is the publisher's fingerprint a person compared; not needed when an admin vouched for it.
+
+- Sends: `app` (string), `pin?` (string)
+- Gets: `version` (number)
+- Meanwhile: `progress`
+
+### `apps.update`
+
+Take the newest version. Nothing updates without this.
+
+- Sends: `app` (string)
+- Gets: `version` (number), `changed` (true or false)
+- Meanwhile: `progress`
+
+### `apps.rollback`
+
+Go back to the version before. Works with no signal.
+
+- Sends: `app` (string)
+- Gets: `version` (number)
+
+### `apps.remove`
+
+Take an app off this device. Its records stay in the circle.
+
+- Sends: `app` (string), `confirm` (true or false)
+- Gets: nothing
+
+### `apps.add_file`
+
+Put a carried app file (`.kibapp`) into the circle. Installing is still each person's choice.
+
+- Sends: `path` (string)
+- Gets: `app` (string), `version` (number), `publisher` (string)
+- Meanwhile: `progress`
+
+### `apps.vouch`
+
+Admin: everyone may take this app from the publisher this device pinned.
+
+- Sends: `app` (string)
+- Gets: nothing
+
+### `apps.stop`
+
+Admin: nobody runs this version. Devices that do go back.
+
+- Sends: `app` (string), `version` (number)
+- Gets: nothing
+
+### `apps.withdraw`
+
+Admin: take an app away from the circle.
+
+- Sends: `app` (string), `confirm` (true or false)
+- Gets: nothing
+
+### `apps.open`
+
+Serve the app to this device only. Show the address at once; it works for two minutes.
+
+- Sends: `app` (string)
+- Gets: `url*` (string), `version` (number)
+
+### `apps.close`
+
+Stop serving an app.
+
+- Sends: `app` (string)
+- Gets: nothing
+
 ## Events
 
 - `engine.ready`: Written once, before anything else. Carries `protocol` (number), `engine_version` (string), `locked` (true or false).
@@ -596,6 +676,18 @@ A report to share, with names and addresses removed. Shown before it is sent.
 - `file.not_allowed`: The system would not let the engine read or write there.
 - `file.too_large`: Larger than the engine takes.
 - `clock.wrong`: This device's clock cannot be right.
+- `app.unknown`: No such app.
+- `app.needs_publisher`: Compare the publisher's fingerprint first.
+- `app.bad_publisher`: That is not a publisher's fingerprint.
+- `app.other_publisher`: Made by another publisher than the one trusted here.
+- `app.damaged`: A signature or a file does not check out.
+- `app.older`: Older than what this device already had.
+- `app.waiting`: Some files have not arrived yet. Carries `files`.
+- `app.stopped`: An admin stopped this version.
+- `app.withdrawn`: An admin took this app away.
+- `app.none_before`: No version before this one is here.
+- `app.too_many`: The app is writing too fast.
+- `app.closed`: Open the app from Kibiina again.
 - `confirm.needed`: Ask the person, then send the command again with their answer. Carries `bytes`.
 - `cancelled`: Stopped by `engine.cancel`.
 - `not_built`: Named in the contract, not built in this engine yet.

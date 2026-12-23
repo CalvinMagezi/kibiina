@@ -139,6 +139,33 @@ pub struct UpdateReport {
     pub missed: bool,
 }
 
+/// A newer release this device could take, checked but not yet fetched.
+#[derive(Debug, Clone)]
+pub struct Next {
+    pub version: u64,
+    /// Plain bytes of the files this device does not hold yet.
+    pub bytes: u64,
+    /// The publisher's fingerprint.
+    pub publisher: [u8; 32],
+}
+
+/// One publisher's newest release of one app, as the circle carries it. The
+/// signatures verify. Whether this device trusts the publisher is another
+/// matter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offered {
+    pub version: u64,
+    pub publisher: [u8; 32],
+    /// Plain bytes of all its files.
+    pub bytes: u64,
+}
+
+/// The newest valid release, with every copy of it the circle carries.
+struct Found {
+    version: u64,
+    candidates: Vec<(Checked, Vec<BlobRef>)>,
+}
+
 /// Signature checks one member's releases may fail before the rest of theirs
 /// are not looked at (G-238). An honest device never fails one.
 const BAD_SIGNATURES_PER_AUTHOR: usize = 4;
@@ -284,6 +311,38 @@ impl Profile {
         Ok((out, unreadable))
     }
 
+    /// Every app the circle carries, with each publisher's newest release.
+    pub fn app_publishers(&self) -> Result<BTreeMap<String, Vec<Offered>>, Error> {
+        let (offers, _) = self.app_offers()?;
+        let mut seen = BTreeSet::new();
+        let mut bad: BTreeMap<DeviceId, usize> = BTreeMap::new();
+        let mut out: BTreeMap<String, Vec<Offered>> = BTreeMap::new();
+        for o in offers {
+            if bad.get(&o.author).copied().unwrap_or(0) >= BAD_SIGNATURES_PER_AUTHOR
+                || !seen.insert(o.release.encode())
+            {
+                continue;
+            }
+            let Ok(Some(opened)) = o.release.open() else {
+                *bad.entry(o.author).or_default() += 1;
+                continue;
+            };
+            let m = &opened.manifest;
+            let offered = Offered {
+                version: m.version,
+                publisher: opened.identity.fingerprint(),
+                bytes: m.total_bytes(),
+            };
+            let list = out.entry(m.app.clone()).or_default();
+            match list.iter_mut().find(|x| x.publisher == offered.publisher) {
+                Some(x) if x.version < offered.version => *x = offered,
+                Some(_) => {}
+                None => list.push(offered),
+            }
+        }
+        Ok(out)
+    }
+
     /// Send the file pieces held here to the store (same pieces as `keep`).
     pub fn app_send_chunks(&self, store: &dyn BlindStore) -> Result<SentPieces, Error> {
         self.keep_send_chunks(store)
@@ -293,21 +352,14 @@ impl Profile {
     /// files this device does not already hold. Nothing changes on this device
     /// until every file is here and has been checked, and then it changes in one
     /// step. `pin` is used only on the first install (see [`Installer::check`]).
+    /// A version an admin stopped is never taken, and a device that runs one
+    /// goes back first (ADR-0058).
     pub fn app_update(
         &self,
         inst: &Installer,
         store: Option<&dyn BlindStore>,
         pin: Option<[u8; 32]>,
     ) -> Result<UpdateReport, Refusal> {
-        // A key change comes first: it decides which releases count.
-        let changes = self
-            .app_changes()
-            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
-        inst.apply_changes(&changes)?;
-        let pin = pin.map(|p| follow(p, inst.app(), &changes).pin);
-        let (offers, unreadable) = self
-            .app_offers()
-            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
         let mut report = UpdateReport {
             outcome: Outcome::UpToDate,
             fetched_bytes: 0,
@@ -316,6 +368,95 @@ impl Profile {
             missed: false,
         };
         let mut reasons = Vec::new();
+        let Some(found) = self.app_newest(inst, pin, &mut reasons)? else {
+            report.passed_over = tally(&reasons);
+            return Ok(report);
+        };
+        let candidates = found.candidates;
+        // The same release may be in the circle more than once, carried by
+        // different devices. One with wrong references must not block another.
+        let mut last = None;
+        for (checked, blobs) in candidates {
+            match self.app_fetch(inst, store, &checked, &blobs, &mut report) {
+                Ok(()) => {
+                    report.passed_over = tally(&reasons);
+                    return Ok(report);
+                }
+                Err(e) => {
+                    reasons.push(e.to_string());
+                    // A store that cannot be read is what the person needs to
+                    // hear, whatever a later copy of the release says.
+                    if !matches!(last, Some(Refusal::Road(_))) {
+                        last = Some(e);
+                    }
+                }
+            }
+        }
+        Err(last.unwrap_or(Refusal::MissingFiles(0)))
+    }
+
+    /// The publisher's key changes applied, and a version an admin stopped
+    /// gone back from. Both only ever narrow what may run.
+    pub fn app_settle(&self, inst: &Installer) -> Result<(), Refusal> {
+        let damaged = |e: Error| Refusal::Damaged(format!("{e:?}"));
+        inst.apply_changes(&self.app_changes().map_err(damaged)?)?;
+        let choices = self.app_choices().map_err(damaged)?;
+        let Some(chosen) = choices.get(inst.app()) else {
+            return Ok(());
+        };
+        let stopped = |i: Option<super::install::Installed>| {
+            i.is_some_and(|i| chosen.stopped.contains(&i.opened.manifest.version))
+        };
+        if stopped(inst.current()?) && !stopped(inst.previous()?) {
+            match inst.rollback() {
+                Ok(_) | Err(Refusal::NothingBefore) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    /// What an update would take, without fetching or changing anything a
+    /// person would see. `None` when there is nothing newer.
+    pub fn app_next(
+        &self,
+        inst: &Installer,
+        pin: Option<[u8; 32]>,
+    ) -> Result<Option<Next>, Refusal> {
+        let mut reasons = Vec::new();
+        let Some(found) = self.app_newest(inst, pin, &mut reasons)? else {
+            return Ok(None);
+        };
+        Ok(found.candidates.first().map(|(c, _)| Next {
+            version: found.version,
+            bytes: inst.missing(c).iter().map(|f| f.size).sum(),
+            publisher: c.opened.identity.fingerprint(),
+        }))
+    }
+
+    /// Choose among the releases the circle carries. Changes nothing on the
+    /// device except by [`Profile::app_settle`].
+    fn app_newest(
+        &self,
+        inst: &Installer,
+        pin: Option<[u8; 32]>,
+        reasons: &mut Vec<String>,
+    ) -> Result<Option<Found>, Refusal> {
+        // A key change comes first: it decides which releases count.
+        self.app_settle(inst)?;
+        let changes = self
+            .app_changes()
+            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
+        let pin = pin.map(|p| follow(p, inst.app(), &changes).pin);
+        let stopped = self
+            .app_choices()
+            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?
+            .remove(inst.app())
+            .map(|c| c.stopped)
+            .unwrap_or_default();
+        let (offers, unreadable) = self
+            .app_offers()
+            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
         if unreadable > 0 {
             reasons.push(format!("{unreadable} entries that are not valid releases"));
         }
@@ -357,6 +498,12 @@ impl Profile {
                 .or_insert_with(|| inst.check(&o.release, pin))
                 .clone();
             match result {
+                Ok(c) if stopped.contains(&c.opened.manifest.version) => {
+                    reasons.push(format!(
+                        "version {} was stopped by the circle's admin",
+                        c.opened.manifest.version
+                    ));
+                }
                 Ok(c) => found
                     .entry(c.opened.manifest.version)
                     .or_default()
@@ -377,37 +524,19 @@ impl Profile {
             return Err(Refusal::NoPin);
         }
         let Some((version, candidates)) = found.into_iter().next_back() else {
-            report.passed_over = tally(&reasons);
-            return Ok(report);
+            return Ok(None);
         };
         // Two different releases under one number: the publisher made a mistake
         // or its key is in two hands. Take neither and say so.
         let first = candidates[0].0.opened.id;
         if candidates.iter().any(|(c, _)| c.opened.id != first) {
             reasons.push(Refusal::SameNumberOtherRelease { version }.to_string());
-            report.passed_over = tally(&reasons);
-            return Ok(report);
+            return Ok(None);
         }
-        // The same release may be in the circle more than once, carried by
-        // different devices. One with wrong references must not block another.
-        let mut last = None;
-        for (checked, blobs) in candidates {
-            match self.app_fetch(inst, store, &checked, &blobs, &mut report) {
-                Ok(()) => {
-                    report.passed_over = tally(&reasons);
-                    return Ok(report);
-                }
-                Err(e) => {
-                    reasons.push(e.to_string());
-                    // A store that cannot be read is what the person needs to
-                    // hear, whatever a later copy of the release says.
-                    if !matches!(last, Some(Refusal::Road(_))) {
-                        last = Some(e);
-                    }
-                }
-            }
-        }
-        Err(last.unwrap_or(Refusal::MissingFiles(0)))
+        Ok(Some(Found {
+            version,
+            candidates,
+        }))
     }
 
     /// Fetch what is missing for one candidate and switch to it if all is here.
