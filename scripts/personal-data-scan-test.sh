@@ -58,6 +58,17 @@ LEAK="zebra farm" expect_hit "$deny"
 git reset -q lower.md; rm lower.md
 if out=$(PERSONAL_DENYLIST='Zebra Farm' scan 2>&1); then fail "env denylist not applied"; fi
 
+# CI runners ignore SIGPIPE. A long text with an early match must still be caught (it was once
+# read as clean), and an empty denylist must not fill the log with broken pipe errors.
+long="$(mktemp)"
+{ printf 'the Zebra Farm owner\n'; awk 'BEGIN { for (i = 0; i < 20000; i++) print "a filler line of ordinary text" }'; } > "$long"
+if out=$(trap '' PIPE; scan --text "$long" "$deny" 2>&1); then fail "a match in a long text passed with SIGPIPE ignored"; fi
+cp "$long" long.md; git add long.md
+if out=$(trap '' PIPE; scan "$deny" 2>&1); then fail "a match in a long file passed with SIGPIPE ignored"; fi
+out=$(trap '' PIPE; scan 2>&1) || fail "expected clean without the denylist: $out"
+case "$out" in *"Broken pipe"*) fail "the scan prints broken pipe errors";; esac
+git reset -q long.md; rm long.md "$long"
+
 # The staged mode reads the index, not the working tree.
 git reset -q named.md
 printf 'Zebra Farm\n' > staged.md

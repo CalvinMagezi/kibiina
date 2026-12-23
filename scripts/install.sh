@@ -125,7 +125,12 @@ sha_of() {
 
 fetch() { # fetch URL DEST
   if command -v curl >/dev/null 2>&1; then
-    curl -fsSL --retry 3 --connect-timeout 20 -o "$2" "$1"
+    # An https download stays https through every redirect. A mirror on a local network may be
+    # plain http: the signature, not the road, is what protects the files.
+    case "$1" in
+      https://*) curl --proto '=https' --tlsv1.2 -fsSL --retry 3 --connect-timeout 20 -o "$2" "$1" ;;
+      *) curl -fsSL --retry 3 --connect-timeout 20 -o "$2" "$1" ;;
+    esac
   elif command -v wget >/dev/null 2>&1; then
     wget -q -O "$2" "$1"
   else

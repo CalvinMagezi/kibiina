@@ -19,8 +19,8 @@ registry package, no store listing and no support promise (ADR-0007, ADR-0011).
 | `SHA256SUMS.sig` | the maintainer's signature on `SHA256SUMS` (ADR-0025). Added by hand, after the draft is checked |
 | `install.sh` | the installer from this repository, with the repository, version and release key filled in |
 
-Each tarball holds the command, `kibiina-device-check` (the device check), both
-licences and `docs/INSTALL.md`.
+Each tarball holds the command, `kibiina-device-check` (the device check), the lab
+scripts in `lab/`, both licences and `docs/INSTALL.md`.
 
 ## Cutting one
 
@@ -55,7 +55,9 @@ licences and `docs/INSTALL.md`.
    asks you to type the tag, signs, checks its signature against
    `release/allowed_signers`, and uploads `SHA256SUMS.sig` to the draft.
 7. Publish the draft. Only then do the install commands in `docs/INSTALL.md`
-   work for anyone else. Do not publish a draft that has no `SHA256SUMS.sig`: the installer refuses it (G-169). `releases/latest` skips pre-releases, so for a trial
+   work for anyone else. A draft published without a good `SHA256SUMS.sig` is put
+   back to draft by the `release guard` workflow (G-169; `sh scripts/check-release.sh
+   <folder>` runs the same check by hand). `releases/latest` skips pre-releases, so for a trial
    with a suffix give people the exact release URL.
 
 A dry run, without a tag: Actions, then release, then Run workflow. It builds
@@ -86,12 +88,15 @@ packed.
   attestation). `sign-sums.sh` checks it before signing. Check one yourself with
   `gh attestation verify <file> --repo <owner>/<repo>`. This trusts GitHub's
   identity system, which is why it sits beside the offline key, not in place of it.
-- **Same bytes from two folders** (G-181). The `repro` job builds the static Linux
-  command twice from one commit in differently named folders and compares. No
-  signed checksums are made if they differ. It does not show that two different
-  machines agree: do that once by hand (`./scripts/repro-check.sh` on your laptop,
-  then compare with the file from the release) before telling anyone builds are
-  reproducible.
+- **Same bytes from two folders and two machines** (G-181), for the static Linux
+  x86_64 file only. The `repro` job builds it twice in differently named folders
+  and compares both with the file the build job made on another runner. No signed
+  checksums are made if any differ. The compiler is named in
+  `release/rust-version`. Both runners are the same Ubuntu image, so check once on
+  a machine of your own before telling anyone builds are reproducible: check out
+  the tag on Ubuntu 24.04 with `musl-tools` and run
+  `./scripts/repro-check.sh --target x86_64-unknown-linux-musl --version <tag version> --expect SHA256SUMS`.
+  The Mac and ARM files have not been compared.
 - **Not run on a phone yet.** G-068. The release run executes the device check
   on Linux x86_64, Linux ARM64 and an Apple-chip Mac, never on a phone.
 - **No browser bundle in a release.** G-069. `scripts/build-web.sh` signs the
@@ -122,24 +127,30 @@ ssh-keygen -l -f release_key.pub                                    # the finger
 - To rotate or replace a lost or stolen key: new key, a pull request that changes
   `release/allowed_signers`, a new tag, and a notice with the new fingerprint.
 
+## Moving the denylist secret (G-139)
+
+While `PERSONAL_DENYLIST` is a repository secret, anyone who can push a branch can
+change the workflow in that branch and print it. Moving it takes five minutes in
+the repository settings, in this order:
+
+1. **Settings, Environments, New environment** `denylist`. Under "Deployment
+   branches and tags" pick "Selected branches and tags" and add `main`. Add the
+   secret `PERSONAL_DENYLIST` to this environment.
+2. **Settings, Secrets and variables, Actions, Variables**: add
+   `DENYLIST_FROM_MAIN` with the value `true`.
+3. Open any pull request and wait for the commit status
+   **Personal-data scan (denylist, from main)** to turn green.
+4. **Settings, Rules, main protection**: add that status to the required checks.
+5. Delete the repository secret `PERSONAL_DENYLIST`.
+
+From then on `.github/workflows/denylist.yml` does the scan, with `main`'s own
+workflow and scanner, and the old job in `check.yml` stays skipped. If the status
+never appears, set the variable back to `false` before anything else.
+
 ## What to build next, in order
 
-1. **Two machines, one tag, the same bytes.** Build the tag on a Linux laptop with
-   `scripts/package.sh --target x86_64-unknown-linux-musl --version <tag version>`
-   and compare the checksum with the release's.
-2. **Turn an unsigned published release back into a draft** (G-169).
-3. **The command checks its own updates** with Ed25519 and ML-DSA-65 together
+1. **The command checks its own updates** with Ed25519 and ML-DSA-65 together
    (ADR-0025 point 6), so no outside tool and a post-quantum signature.
-4. **Android 32-bit and Windows**, only when a device in the lab needs them.
-5. **A signed browser bundle**, once the release key's home is decided. The key
+2. **Android 32-bit and Windows**, only when a device in the lab needs them.
+3. **A signed browser bundle**, once the release key's home is decided. The key
    above is for the command. The web bundle has its own key (`docs/HOSTING.md`).
-
-## Rules
-
-- Nothing is hand-deployed (`CLAUDE.md`, rule 10). The workflow makes the files
-  and a person publishes them.
-- No secret enters the workflow. The token it uses is the one GitHub gives each
-  run, scoped to this repository and to the jobs that need `contents: write`.
-- Actions are pinned to full commit hashes, as in `check.yml`. Dependabot keeps
-  them current.
-- The release build takes no cache from earlier runs.

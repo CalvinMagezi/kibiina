@@ -12,7 +12,7 @@
 #   --records N      records for the first pass (default 200)
 #   --big N          records for the longer pass (default 500, 0 or --quick skips it)
 #   --build TEXT     the commit or tag this command was built from (or set KIBIINA_BUILD).
-#                    Every build says 0.0.0, so this is how builds are told apart
+#                    Only needed for a build whose --version names no commit
 #   --out DIR        where the results file goes (default lab-results/ in the clone)
 #
 # What it does, in order, with the time each part takes:
@@ -121,12 +121,14 @@ if [ -z "$bin" ]; then
   if command -v kibiina >/dev/null 2>&1; then bin="$(command -v kibiina)"
   elif [ -x "$root/target/release/kibiina" ]; then bin="$root/target/release/kibiina"
   elif [ -x "$root/target/debug/kibiina" ]; then bin="$root/target/debug/kibiina"
+  elif [ -x "$here/../kibiina" ]; then bin="$here/../kibiina" # unpacked from a release tarball
   else echo "lab-run: no kibiina command found. Install it (docs/LAB-RUN-1.md, step 2) or set KIBIINA_BIN." >&2; exit 2; fi
 fi
 check=""
 if [ -n "${KIBIINA_BIN:-}" ] && [ -f "$root/scripts/device-smoke.sh" ]; then check="$root/scripts/device-smoke.sh"
 elif command -v kibiina-device-check >/dev/null 2>&1; then check="$(command -v kibiina-device-check)"
-elif [ -f "$root/scripts/device-smoke.sh" ]; then check="$root/scripts/device-smoke.sh"; fi
+elif [ -f "$root/scripts/device-smoke.sh" ]; then check="$root/scripts/device-smoke.sh"
+elif [ -f "$here/../kibiina-device-check" ]; then check="$here/../kibiina-device-check"; fi
 dogfood="$here/dogfood-smoke.sh"
 
 # ------------------------------------------------------------------ the label
@@ -188,7 +190,11 @@ say
 version="$("$bin" --version 2>&1 | head -n 1)"
 bin_sha="$(sha_of "$bin")"
 bin_size="$(wc -c < "$bin" | tr -d ' ')"
-# Which code is this? A source build from the bootstrap script or a clone knows its commit.
+# Which code is this? The command says so itself: "kibiina 0.0.0 (<commit>)". An older build
+# does not, so then a source copy beside it is asked.
+if [ -z "$build" ]; then
+  build="$(printf '%s' "$version" | sed -n 's/^kibiina [^ ]* (\(.*\))$/\1/p')"
+fi
 if [ -z "$build" ]; then
   for d in "${KIBIINA_SRC:-${XDG_DATA_HOME:-$HOME/.local/share}/kibiina/src}" "$root"; do
     if [ -d "$d/.git" ] && command -v git >/dev/null 2>&1; then

@@ -20,6 +20,7 @@ jobs:
       contents: write # makes the draft release, tags only
     outputs:
       version: ${{ steps.version.outputs.version }}
+      rust: ${{ steps.rust.outputs.rust }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -49,6 +50,16 @@ jobs:
             echo "$f must hold exactly one line: kibiina-release namespaces=\"kibiina-release\" ssh-ed25519 <key>" >&2
             exit 1
           fi
+      # One named compiler for every build of a release, so that somebody else can build the same
+      # bytes (G-181). Raise it in release/rust-version.
+      - name: The compiler this release is built with
+        id: rust
+        run: |
+          rust="$(cat release/rust-version)"
+          case "$rust" in
+            [0-9]*.[0-9]*.[0-9]*) echo "rust=$rust" >> "$GITHUB_OUTPUT" ;;
+            *) echo "release/rust-version must hold a version like 1.90.0" >&2; exit 1 ;;
+          esac
       - name: Work out the version
         id: version
         env:
@@ -73,11 +84,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           VERSION: ${{ steps.version.outputs.version }}
+          RUST: ${{ steps.rust.outputs.rust }}
         run: |
           flags="--draft"
           case "$VERSION" in *-*) flags="$flags --prerelease" ;; esac
           notes="Experimental. Not reviewed. Do not store anything you cannot afford to lose or leak (SECURITY.md).
 
+          Built with Rust $RUST. To build the Linux file yourself and compare: docs/RELEASING.md.
           Install: see docs/INSTALL.md. install.sh checks SHA256SUMS.sig, the maintainer's signature on SHA256SUMS.
           Draft: a person reads the files, signs SHA256SUMS with scripts/sign-sums.sh, then publishes."
           # shellcheck disable=SC2086 # the flags are words on purpose
@@ -92,6 +105,8 @@ jobs:
       contents: write # uploads files to the draft release, tags only
       id-token: write # lets the attestation step ask for a short-lived signing certificate, tags only
       attestations: write # stores the build record for each tarball, tags only
+    outputs:
+      linux-x86-sum: ${{ steps.sum.outputs.linux-x86-sum }} # set by that one leg only
     strategy:
       fail-fast: false
       matrix:
@@ -106,7 +121,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: ${{ needs.prepare.outputs.rust }}
           targets: ${{ matrix.target }}
       # No build cache here: a release must not take bytes from an earlier run.
       - name: Install musl-gcc (static Linux builds)
@@ -117,6 +132,13 @@ jobs:
           TARGET: ${{ matrix.target }}
           VERSION: ${{ needs.prepare.outputs.version }}
         run: ./scripts/package.sh --target "$TARGET" --version "$VERSION" --out dist
+      - name: Note the checksum, to compare with another machine's build
+        id: sum
+        if: matrix.target == 'x86_64-unknown-linux-musl'
+        env:
+          TARGET: ${{ matrix.target }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: echo "linux-x86-sum=$(cut -d ' ' -f 1 "dist/kibiina-$VERSION-$TARGET.tar.gz.sha256")" >> "$GITHUB_OUTPUT"
       # A signed record of which workflow and commit made each tarball. It is a second line
       # beside the maintainer's signature: scripts/sign-sums.sh checks it before signing.
       # Pinned to a full commit hash, taken from the action's own repository with
@@ -156,10 +178,11 @@ jobs:
         run: gh release upload "$TAG" dist/*.tar.gz dist/*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
 
   # Builds one target twice from the same commit, in folders with different names, and compares
-  # the bytes. No signed checksums are made if the two differ (docs/RELEASING.md).
+  # the bytes, then compares them with the file the build job made on another machine. No signed
+  # checksums are made if any two differ (docs/RELEASING.md).
   repro:
-    name: Same bytes from two folders
-    needs: prepare
+    name: Same bytes, two folders and two machines
+    needs: [prepare, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -170,12 +193,15 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
-          toolchain: stable
+          toolchain: ${{ needs.prepare.outputs.rust }}
           targets: x86_64-unknown-linux-musl
       - name: Install musl-gcc (static Linux builds)
         run: sudo apt-get -o Acquire::Retries=5 update -q && sudo apt-get -o Acquire::Retries=5 install -y -q musl-tools
-      - name: Build twice and compare
-        run: ./scripts/repro-check.sh --target x86_64-unknown-linux-musl
+      - name: Build twice, compare, and compare with the other machine's file
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          OTHER: ${{ needs.build.outputs.linux-x86-sum }}
+        run: ./scripts/repro-check.sh --target x86_64-unknown-linux-musl --version "$VERSION" --expect "$OTHER"
 
   finish:
     name: Checksums and installer
