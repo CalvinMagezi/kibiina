@@ -905,3 +905,32 @@ fn a_keeper_passes_records_between_devices_and_brings_one_back() {
     c.stop();
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// The two workers open a blank home at the same moment: one makes the key and
+/// the database, the other finds them (G-580).
+#[test]
+fn asking_while_a_circle_is_being_made_does_no_harm() {
+    let unlock = format!(r#"{{"wrap_key":"{}"}}"#, "5a".repeat(32));
+    for round in 0..20 {
+        let home = scratch(&format!("at-once-{round}"));
+        let mut e = Engine::start(&home);
+        let unlocked = e.send("engine.unlock", &unlock);
+        e.reply(unlocked, "engine.unlock").unwrap();
+        let made = e.send(
+            "circle.create",
+            r#"{"device_name":"Office computer","circle_name":"Example farm"}"#,
+        );
+        let asked: Vec<i64> = (0..4).map(|_| e.send("circle.status", "{}")).collect();
+        let mut waiting: BTreeSet<i64> = asked.iter().copied().chain([made]).collect();
+        while !waiting.is_empty() {
+            let v = e.line();
+            let Some(id) = v.get("re").and_then(Json::as_int) else {
+                continue;
+            };
+            assert_eq!(v.get("ok").and_then(Json::as_bool), Some(true), "{v}");
+            assert!(waiting.remove(&id), "{v}");
+        }
+        e.stop();
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+}

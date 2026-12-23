@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.Settings
+import org.kibiina.app.ui.Nav
 import org.kibiina.app.logic.folderPath
 
 /**
@@ -16,22 +17,20 @@ import org.kibiina.app.logic.folderPath
  * way. Asked only when a person first keeps a folder, after our own words say why (ADR-0054).
  */
 object FolderAccess {
-    fun granted(activity: Activity): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    fun granted(nav: Nav): Boolean = nav.activity?.let { granted(it) } == true
+
+    fun ask(nav: Nav) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            nav.settings(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, own = true)
+        } else {
+            nav.permissions(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+
+    private fun granted(activity: Activity): Boolean = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         Environment.isExternalStorageManager()
     } else {
         activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-    }
-
-    fun ask(activity: Activity, requestCode: Int) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val own = Uri.fromParts("package", activity.packageName, null)
-            activity.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, own))
-        } else {
-            activity.requestPermissions(
-                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                requestCode,
-            )
-        }
     }
 
     /** The system's folder picker. */

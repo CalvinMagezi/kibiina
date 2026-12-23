@@ -63,6 +63,9 @@ pub(crate) struct Shared {
     out: Mutex<Output>,
     pub state: Mutex<State>,
     pub host: Mutex<Host>,
+    /// Held while a worker opens the home: two opening a blank one at once
+    /// would both try to make its key and database (G-580).
+    opening: Mutex<()>,
     wrap: Mutex<Option<[u8; 32]>>,
     /// Goes up when the home was emptied: every open profile is then stale.
     pub generation: AtomicU64,
@@ -234,8 +237,10 @@ impl Worker {
         }
         if self.profile.is_none() {
             let wrap = *held(&self.shared.wrap);
+            let opening = held(&self.shared.opening);
             let mut p = Profile::open_with(&self.shared.home, "this device", wrap.as_ref())
                 .map_err(|e| fail::of(&e))?;
+            drop(opening);
             if let Some(a) = self.shared.argon {
                 p.use_argon_for_tests(a);
             }
@@ -383,6 +388,7 @@ pub fn serve(
         argon: options.argon_for_tests,
         out: Mutex::new(Box::new(output)),
         host: Mutex::new(Host::default()),
+        opening: Mutex::new(()),
         wrap: Mutex::new(None),
         generation: AtomicU64::new(0),
         running: Mutex::new(BTreeMap::new()),
