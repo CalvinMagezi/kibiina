@@ -88,7 +88,8 @@ impl Default for Search {
 /// Ask for the hub with this public key, with every secret this device holds,
 /// on the given ports. Returns the addresses that answered, the steadiest first
 /// ([`unsteadiness`]) and otherwise in the order they did. Ends soon after the
-/// first answer.
+/// first answer from a steady address, and a little later when only link-local
+/// ones have answered.
 pub fn search(
     hub_public: &[u8; 32],
     secrets: &[[u8; 32]],
@@ -134,7 +135,9 @@ pub fn search(
     let mut found = Vec::new();
     send();
     while Instant::now() < end {
-        if later.front().is_some_and(|d| start.elapsed() >= *d) && found.is_empty() {
+        if later.front().is_some_and(|d| start.elapsed() >= *d)
+            && !found.iter().any(|a: &SocketAddr| steady(a.ip()))
+        {
             later.pop_front();
             send();
         }
@@ -156,9 +159,13 @@ pub fn search(
             let mut at = from;
             at.set_port(port);
             if !found.contains(&at) {
-                // A moment more, in case a better way in answers too.
-                if found.is_empty() {
+                // A moment more, in case a better way in answers too. From a
+                // link-local address alone, long enough to ask again: the
+                // other ask may have been lost (G-512).
+                if steady(at.ip()) {
                     end = end.min(Instant::now() + Duration::from_millis(150));
+                } else if found.is_empty() {
+                    end = end.min(Instant::now() + Duration::from_millis(600));
                 }
                 found.push(at);
             }
@@ -168,6 +175,10 @@ pub fn search(
     // among equals.
     found.sort_by_key(|a| unsteadiness(a.ip()));
     found
+}
+
+fn steady(ip: IpAddr) -> bool {
+    unsteadiness(ip) < 2
 }
 
 /// How likely an address is to stop working by itself. A link-local one is
