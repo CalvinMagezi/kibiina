@@ -75,6 +75,9 @@ class Network:
             run("ip", "-n", GATEWAY, "link", "set", port, "up")
             run("ip", "-n", name, "link", "set", "wlan0", "up")
         run("ip", "-n", GATEWAY, "link", "set", "br0", "up")
+        # A router, as at home: it answers when there is no way to an address.
+        # Set here because a new namespace takes it from the machine (G-689).
+        ns(GATEWAY, "sh", "-c", "echo 1 > /proc/sys/net/ipv4/ip_forward")
         self.move(HOME_NET)
 
     def move(self, addresses):
@@ -219,8 +222,11 @@ def judge(files, addresses, secrets):
                     continue
                 bad.append(line)
                 continue
-            if src in addresses.of[peer]:
-                continue  # arriving, and checked where it left
+            if src in addresses.of[peer] or dst in addresses.of[role]:
+                # Arriving, so it did not leave this device. What the peer sends
+                # is checked where it left. A router's "no way there" comes back
+                # the same way, after a send to the keeper's old address.
+                continue
             if dst in addresses.of[peer]:
                 sent[role] += len(payload)
                 continue
