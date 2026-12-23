@@ -162,7 +162,7 @@ impl Book {
             held.iter().find(|o| o.id == *id).cloned()
         });
         let offer = match feed.release.open() {
-            Err(e) => Offer::Refused(Refusal::Damaged(format!("{e:?}"))),
+            Err(e) => Offer::Refused(Refusal::not_opened(e)),
             Ok(None) => Offer::Refused(Refusal::Damaged("a signature does not verify".into())),
             Ok(Some(opened)) => match self.effective().judge(&self.app, &opened, None) {
                 Ok(_) => Offer::Take(Box::new(Held {
