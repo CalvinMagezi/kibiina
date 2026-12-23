@@ -16,22 +16,15 @@
 //! Nothing here reads a file or a clock, so a release can be checked on any
 //! device that has the two signature libraries.
 
-use std::collections::BTreeSet;
-
 use kibiina_core::cbor::{Dec, Enc};
-use kibiina_core::crypto::{Entropy, Hasher, Verifier};
+use kibiina_core::crypto::Verifier;
 use kibiina_core::error::Error;
 use kibiina_core::ids::DeviceId;
-use kibiina_crypto::{Ed25519Verifier, Suite, pq_sign};
+use kibiina_crypto::{Ed25519Verifier, pq_sign};
 
-use super::keys::{Identity, KeyChange, MAX_CHANGE_BYTES, MAX_CHANGES, ReleaseKey};
-use super::page::{START_PATH, WORKER_PATH};
-use super::secrets::find_secrets;
-use crate::blob::{MAX_BLOB_BYTES, content_hash};
-use crate::keep::check_path;
+use crate::keys::{Identity, KeyChange, MAX_CHANGE_BYTES, MAX_CHANGES};
+use crate::{MAX_FILE_BYTES, bad, check_app_name, check_path, file_hash, h};
 
-/// Domain label for everything in this module (spec 01).
-pub const LABEL: &str = "circle/v0/app";
 // Version 2 names the publisher's spare key (ADR-0044). Version 1 was never
 // pinned by a real phone and is not read.
 const MAGIC: &str = "kibiina-app/2";
@@ -41,33 +34,7 @@ pub const MAX_FILES: usize = 1000;
 /// Most bytes in one release, all files together (G-236).
 pub const MAX_APP_BYTES: u64 = 64 << 20;
 const MAX_MANIFEST: usize = 256 << 10;
-const MAX_APP_NAME: usize = 48;
-
-pub(super) fn bad(why: &'static str) -> Error {
-    Error::BadEncoding(why)
-}
-
-pub(super) fn h(parts: &[&[u8]]) -> [u8; 32] {
-    Suite::default().hasher.hash(LABEL, parts)
-}
-
-/// An app name: lower case letters, digits and single dashes, so it is safe as
-/// a folder name and easy to say aloud.
-pub fn check_app_name(name: &str) -> Result<(), &'static str> {
-    let ok = !name.is_empty()
-        && name.len() <= MAX_APP_NAME
-        && !name.starts_with('-')
-        && !name.ends_with('-')
-        && !name.contains("--")
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    if ok {
-        Ok(())
-    } else {
-        Err("an app name is lower case letters, digits and single dashes, up to 48 characters")
-    }
-}
+pub(crate) const MAX_APP_NAME: usize = 48;
 
 /// One file of a release.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,7 +119,7 @@ impl Manifest {
             let path = d.text(240)?.to_string();
             check_path(&path).map_err(bad)?;
             let size = d.uint()?;
-            if size > MAX_BLOB_BYTES as u64 {
+            if size > MAX_FILE_BYTES as u64 {
                 return Err(bad("a file is bigger than 32 MiB"));
             }
             total = total.saturating_add(size);
@@ -235,13 +202,13 @@ pub struct Opened {
 }
 
 impl SignedRelease {
-    pub(super) fn ed_message(manifest: &[u8]) -> [u8; 32] {
+    pub(crate) fn ed_message(manifest: &[u8]) -> [u8; 32] {
         h(&[b"ed-statement", manifest])
     }
 
     /// The post-quantum signature covers the manifest, the Ed25519 key and the
     /// scheme, so none of them can be swapped for another (as in spec 08).
-    pub(super) fn pq_message(manifest: &[u8], ed_pub: &[u8; 32]) -> [u8; 32] {
+    pub(crate) fn pq_message(manifest: &[u8], ed_pub: &[u8; 32]) -> [u8; 32] {
         h(&[
             b"pq-statement",
             manifest,
@@ -374,7 +341,7 @@ impl Carried {
         }
         let mut files = Vec::with_capacity(n as usize);
         for _ in 0..n {
-            files.push(d.bytes(MAX_BLOB_BYTES)?.to_vec());
+            files.push(d.bytes(MAX_FILE_BYTES)?.to_vec());
         }
         d.end()?;
         Ok(Self {
@@ -391,88 +358,11 @@ impl Carried {
         if self.files.len() != files.len() {
             return Err("the file count is not the list's".into());
         }
-        let hasher = Suite::default().hasher;
         for (entry, bytes) in files.iter().zip(&self.files) {
-            if bytes.len() as u64 != entry.size || content_hash(&hasher, bytes) != entry.hash {
+            if bytes.len() as u64 != entry.size || file_hash(bytes) != entry.hash {
                 return Err(entry.path.clone());
             }
         }
         Ok(())
     }
-}
-
-/// Everything `pack` needs besides the folder.
-pub struct PackInput<'a> {
-    pub app: &'a str,
-    pub version: u64,
-    pub created_ms: u64,
-    pub prev: Option<[u8; 32]>,
-    pub entry: &'a str,
-    /// Paths that look like a secret and were looked at anyway (G-240).
-    pub allow_secrets: &'a [String],
-}
-
-/// Build a signed, carried release from files already read: `(path, bytes)`.
-pub fn pack(
-    key: &ReleaseKey,
-    input: &PackInput<'_>,
-    mut files: Vec<(String, Vec<u8>)>,
-    entropy: &dyn Entropy,
-) -> Result<Carried, Error> {
-    check_app_name(input.app).map_err(bad)?;
-    // A phone that follows the change would refuse it, so do not make it.
-    if key
-        .changes()
-        .iter()
-        .filter_map(|c| c.last_good(input.app))
-        .any(|last_good| input.version <= last_good)
-    {
-        return Err(bad(
-            "the version must be higher than the last good one named at the key change",
-        ));
-    }
-    if !find_secrets(&files, input.allow_secrets).is_empty() {
-        return Err(bad(
-            "a file looks like a key or a password, and a release is public",
-        ));
-    }
-    files.sort_by(|a, b| a.0.cmp(&b.0));
-    let hasher = Suite::default().hasher;
-    let mut seen = BTreeSet::new();
-    let mut entries = Vec::with_capacity(files.len());
-    for (path, bytes) in &files {
-        check_path(path).map_err(bad)?;
-        if path == START_PATH || path == WORKER_PATH {
-            return Err(bad(
-                "kibiina-start.js and kibiina-sw.js are added by app serve",
-            ));
-        }
-        if !seen.insert(path.clone()) {
-            return Err(bad("two files have one path"));
-        }
-        entries.push(FileEntry {
-            path: path.clone(),
-            size: bytes.len() as u64,
-            hash: content_hash(&hasher, bytes),
-        });
-    }
-    let manifest = Manifest {
-        app: input.app.to_string(),
-        version: input.version,
-        created_ms: input.created_ms,
-        prev: input.prev,
-        entry: input.entry.to_string(),
-        spare: *key.spare(),
-        files: entries,
-    };
-    // Refuse here what a device would refuse later, so a bad release is never signed.
-    Manifest::decode(&manifest.encode())?;
-    let release = key
-        .sign(&manifest, entropy)
-        .ok_or(bad("the post-quantum signature could not be made"))?;
-    Ok(Carried {
-        release,
-        changes: key.changes().to_vec(),
-        files: files.into_iter().map(|(_, b)| b).collect(),
-    })
 }

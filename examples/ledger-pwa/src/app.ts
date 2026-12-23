@@ -3,12 +3,10 @@
 import * as wasm from "../../../packages/kibiina-web/pkg/kibiina_wasm.js";
 import { HttpStore, Kibiina, KibiinaError, keepSecret, readSecret } from "../../../packages/kibiina-web/src/index.js";
 import type { BlindStoreClient, EntryView, Member, PhotoRef } from "../../../packages/kibiina-web/src/index.js";
-import { RELEASE_PUBLIC_KEY_HEX } from "./config.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const app = $("app");
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] as string);
-const fromHex = (h: string) => Uint8Array.from(h.match(/../g) ?? [], (b) => parseInt(b, 16));
 
 function notice(text: string, bad = false): void {
   const n = $("notice");
@@ -132,7 +130,6 @@ async function keepStorage(): Promise<void> {
 async function main(): Promise<void> {
   warnIfInsecure();
   void keepStorage();
-  registerWorker();
   // A new link pasted into a page that is already open only changes the part after the #, which does not reload it.
   addEventListener("hashchange", () => location.reload());
   addEventListener("online", paintNet);
@@ -150,6 +147,9 @@ async function main(): Promise<void> {
   k.onChange(render);
   if (store) k.startAutoSync(30_000, (e) => notice(e instanceof KibiinaError ? e.message : "Could not sync just now.", false));
   render();
+  // The first screen works: this version may stay.
+  void window.kibiinaStarted?.();
+  void watchUpdates();
 }
 
 function paintNet(): void {
@@ -456,54 +456,66 @@ async function run(f: () => Promise<unknown>): Promise<void> {
   }
 }
 
-// ---- the offline shell and signed updates --------------------------------------
+// ---- the offline shell and safe updates (ADR-0061) -------------------------------
 
-function registerWorker(): void {
-  if (!("serviceWorker" in navigator)) return;
-  navigator.serviceWorker.register("sw.js").then((reg) => {
-    const consider = () => reg.waiting && void offerUpdate(reg);
-    consider();
-    reg.addEventListener("updatefound", () => reg.installing?.addEventListener("statechange", consider));
-    // Look for a new version whenever the app is opened.
-    void reg.update().catch(() => undefined);
-  }).catch(() => undefined);
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (sessionStorage.getItem("kibiina.updating")) {
-      sessionStorage.removeItem("kibiina.updating");
-      location.reload();
-    }
-  });
+type GuardStatus = {
+  running: { id: string; version: number } | null;
+  before: number | null;
+  pending?: number;
+  takenOut?: number;
+  refused?: string;
+};
+type Guard = {
+  on(f: (message: { type: string; version?: number; code?: string }) => void): void;
+  status(): Promise<GuardStatus>;
+  apply(): Promise<{ result: string; why?: string }>;
+  rollback(): Promise<{ result: string; why?: string }>;
+};
+declare global {
+  interface Window {
+    /** Set by kibiina-start.js, which the guard serves. */
+    kibiinaGuard?: Guard | null;
+    kibiinaStarted?: () => Promise<unknown>;
+  }
 }
 
-/** A new version is waiting. Offer it only if its release is signed by the key pinned in this installed version. */
-async function offerUpdate(reg: ServiceWorkerRegistration): Promise<void> {
+/** The guard decides which release runs. The page only says what it found. */
+async function watchUpdates(): Promise<void> {
+  const guard = window.kibiinaGuard;
+  if (!guard) return;
+  guard.on((message) => {
+    if (message.type === "guard-changed") {
+      say("The part of this app that checks updates has changed. If nobody told you to expect that, ask the person who looks after it before you type anything.");
+    } else void paintGuard(guard);
+  });
+  await paintGuard(guard);
+}
+
+function say(text: string): void {
+  $("guard-text").textContent = text;
+  $("guard").hidden = false;
+}
+
+async function paintGuard(guard: Guard): Promise<void> {
+  const s = await guard.status();
   const box = $("update");
-  try {
-    const [m, s, sw] = await Promise.all([
-      fetch(`release.json?fresh=${Date.now()}`, { cache: "no-store" }).then((r) => r.arrayBuffer()),
-      fetch(`release.sig?fresh=${Date.now()}`, { cache: "no-store" }).then((r) => r.arrayBuffer()),
-      fetch(`sw.js?fresh=${Date.now()}`, { cache: "no-store" }).then((r) => r.arrayBuffer()),
-    ]);
-    const manifest = new Uint8Array(m);
-    const signed = k.verifyRelease(manifest, new Uint8Array(s), fromHex(RELEASE_PUBLIC_KEY_HEX));
-    const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", sw)), (b) => b.toString(16).padStart(2, "0")).join("");
-    const listed = (JSON.parse(new TextDecoder().decode(manifest)) as { files: Record<string, string> }).files["sw.js"];
-    box.hidden = false;
-    if (signed && hash === listed) {
-      $("update-text").textContent = "A new version is ready. It is signed by us.";
-      const go = $("update-go") as HTMLButtonElement;
-      go.hidden = false;
-      go.onclick = () => {
-        sessionStorage.setItem("kibiina.updating", "1");
-        reg.waiting?.postMessage("skipWaiting");
-      };
-    } else {
-      $("update-text").textContent = "A new version was found that is NOT signed by us. Do not use it. Ask the person who looks after this app.";
-      ($("update-go") as HTMLButtonElement).hidden = true;
-    }
-  } catch {
-    /* offline: try again next time the app opens */
+  box.hidden = s.pending === undefined || s.pending === null;
+  if (!box.hidden) {
+    $("update-text").textContent = `A new version is ready (${s.pending}). It is signed by us.`;
+    ($("update-go") as HTMLButtonElement).onclick = () => void guard.apply();
   }
+  const back = $("guard-back") as HTMLButtonElement;
+  back.hidden = !s.before;
+  back.onclick = () => {
+    if (confirm("Go back to the version before? Your records stay.")) void guard.rollback();
+  };
+  if (s.refused === "wrong-publisher" || s.refused === "damaged" || s.refused === "replaced-key") {
+    say("A new version was found that is NOT signed by us. It was not taken. Ask the person who looks after this app.");
+  } else if (s.takenOut) {
+    say(`Version ${s.takenOut} did not work and was put aside. This is the one before it.`);
+  } else if (s.before) {
+    say("");
+  } else $("guard").hidden = true;
 }
 
 main().catch((e) => {
