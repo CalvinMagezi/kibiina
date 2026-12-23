@@ -12,7 +12,7 @@ use kibiina_core::hex;
 use kibiina_net::{HubUrl, Link, Retry, SecretSent, Secrets};
 use kibiina_node::Profile;
 
-use crate::hub::{read_secret, secure_client, write_secret};
+use super::{Fault, read_secret, secure_client, usage, write_secret};
 
 const TOKEN: &str = "hub-link.token";
 const OLDER: &str = "hub-link.older";
@@ -74,13 +74,13 @@ pub fn answered(home: &Path, secret: &[u8; 32]) {
 
 /// A person pasted a line. `same_hub` says it is the hub we were linked to
 /// already.
-pub fn pasted(p: &mut Profile, home: &Path, line: &str, same_hub: bool) -> Result<(), String> {
+pub fn pasted(p: &mut Profile, home: &Path, line: &str, same_hub: bool) -> Result<(), Fault> {
     // The line this device was last given, or the secret it holds, changes
     // nothing: a script may pass `--hub` with the same line every time, long
     // after the device has moved on from the secret in it.
     let known = |file: &str| read_secret(&home.join(file)).as_deref() == Some(line);
     if same_hub && (known(LINE) || known(TOKEN)) {
-        return write_secret(&home.join(LINE), line);
+        return Ok(write_secret(&home.join(LINE), line)?);
     }
     write_secret(&home.join(LINE), line)?;
     write_secret(&home.join(TOKEN), line)?;
@@ -91,8 +91,7 @@ pub fn pasted(p: &mut Profile, home: &Path, line: &str, same_hub: bool) -> Resul
         // The line and the circle disagree: the hub's secrets were thrown away
         // at the hub. An admin draws a new one so that they agree again.
         if hex::encode(&s.secret) != line && p.may_write_hub_secret() {
-            p.ask_new_hub_secret()
-                .map_err(|e| crate::friendly::plain(&e))?;
+            p.ask_new_hub_secret()?;
         }
     }
     Ok(())
@@ -162,7 +161,7 @@ pub fn send(p: &Profile, home: &Path) -> Option<String> {
     }
     let link = link_for(home, p.channel_secret(), hub_public).ok()?;
     let client = secure_client(url, link, home, Retry::default());
-    crate::usage::track(client.stats());
+    usage::track(client.stats());
     let said = match client.send_secret(record.removals, &record.secret) {
         Ok(SecretSent::Taken) => Some("The hub has the circle's new secret.".to_string()),
         Ok(SecretSent::Older) => None,

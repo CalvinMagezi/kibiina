@@ -49,6 +49,9 @@ pub fn save(home: &Path) {
         new += now - *saved;
         *saved = now;
     }
+    // A client that is gone moves nothing more. The engine makes new ones for
+    // as long as it runs, so the list must not only grow.
+    clients.retain(|(stats, _)| Arc::strong_count(stats) > 1);
     if new > 0 {
         add(home, new, now_ms());
     }

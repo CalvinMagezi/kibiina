@@ -68,6 +68,17 @@ pub struct State {
     pub folders: Vec<String>,
     /// New words were shown and nobody has said they wrote them down.
     pub words_unchecked: bool,
+    /// This device keeps for the circle, and starts again when the engine does.
+    pub keeper: Option<KeeperChoice>,
+}
+
+/// What the person chose when they turned the keeper on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeeperChoice {
+    /// Others on the same network can reach it.
+    pub lan: bool,
+    /// The most it stores. 0 is the hub's own default.
+    pub limit_bytes: u64,
 }
 
 pub fn today() -> u64 {
@@ -115,13 +126,24 @@ impl State {
             total_bytes: num("total_bytes"),
             folders,
             words_unchecked: flag("words_unchecked"),
+            keeper: flag("keeper").then(|| KeeperChoice {
+                lan: flag("keeper_lan"),
+                limit_bytes: num("keeper_limit_bytes"),
+            }),
         }
     }
 
     /// Write it beside and rename, so a reader never sees half of it.
     pub fn write(&self, home: &Path) -> io::Result<()> {
         let int = |n: u64| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
+        let keeper = self.keeper.unwrap_or(KeeperChoice {
+            lan: false,
+            limit_bytes: 0,
+        });
         let v = Json::obj([
+            ("keeper", Json::Bool(self.keeper.is_some())),
+            ("keeper_lan", Json::Bool(keeper.lan)),
+            ("keeper_limit_bytes", int(keeper.limit_bytes)),
             ("wifi_only", Json::Bool(self.choices.wifi_only)),
             ("daily_limit_bytes", int(self.choices.daily_limit_bytes)),
             ("paused", Json::Bool(self.choices.paused)),
@@ -197,6 +219,7 @@ pub const OWN_FILES: &[&str] = &[
     "hub-link.line",
     "hub-roster.sent",
     "hub-secret.sent",
+    "hub.seen",
     STATE,
 ];
 pub const OWN_FOLDERS: &[&str] = &["chunks", "apps", "hub-store", "kept-base", "kept-told"];
