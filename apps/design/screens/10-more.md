@@ -5,6 +5,7 @@ A plain list, grouped. Each row opens one screen or a sheet.
 
 | Row | Words |
 |-----|-------|
+| Apps | `screen.more.apps` ([13](13-apps.md)) |
 | Language | `screen.more.language` |
 | Data and battery | `screen.more.data` |
 | Keeper | `screen.more.keeper` ([08](08-keeper.md)) |

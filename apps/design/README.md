@@ -27,6 +27,7 @@ person: a farmer's relative on a cheap phone, with a poor connection.
 | [More](screens/10-more.md) | Settings, data, lock, words, updates, doctor, export, leave, delete, about |
 | [Notifications and tray](screens/11-notifications-and-tray.md) | The few notifications, Android service, desktop tray |
 | [Hard moments](screens/12-hard-moments.md) | States any screen can fall into |
+| [Circle apps](screens/13-apps.md) | Signed web apps inside Kibiina |
 
 Words are in [`../strings`](../strings/README.md). Colours and sizes are in
 `tokens.json` and `tokens.css`. Icon drafts (vectors) are in [`icon/`](icon/).
