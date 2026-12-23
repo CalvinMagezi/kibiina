@@ -23,6 +23,7 @@
   --kb-text-blue: #00ADEE;
   --kb-text-green: #22FF37;
   --kb-danger: #FF6B6B;
+  --kb-warn: #FFB300;
   --kb-focus: #00ADEE;
 }
 :root[data-theme="light"] {
@@ -36,6 +37,7 @@
   --kb-text-blue: #00668F;
   --kb-text-green: #006B1A;
   --kb-danger: #C4001A;
+  --kb-warn: #8A5A00;
   --kb-focus: #00668F;
 }
 /* Clear Sans (Apache 2.0) for body copy and the wordmark. Not bundled here. */
