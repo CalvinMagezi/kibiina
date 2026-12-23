@@ -1243,8 +1243,12 @@ fn a_closed_pipe_ends_quietly() {
     kibiina(&["init", "farm", "--home", &home]);
     for args in [vec!["help"], vec!["status", "--home", &home]] {
         // The reader is gone before the command starts, so it cannot finish
-        // writing first however busy the machine is (G-379).
+        // writing first however busy the machine is (G-379). Closing our copy
+        // is not enough: a test running beside this one may be between `fork`
+        // and `exec` and still hold another, and then the write succeeds. A
+        // shutdown closes the socket itself, for every copy (G-484).
         let (reader, writer) = UnixStream::pair().unwrap();
+        reader.shutdown(std::net::Shutdown::Both).unwrap();
         drop(reader);
         let child = Command::new(env!("CARGO_BIN_EXE_kibiina"))
             .args(&args)
