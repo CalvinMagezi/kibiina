@@ -18,6 +18,9 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const built = join(root, "examples", "ledger-pwa", "dist");
 const kibiina = join(root, "target", "debug", "kibiina");
 const key = process.env.KIBIINA_APP_KEY;
+// Key files are locked (ADR-0060): the throwaway passphrase goes in on standard input.
+const passphrase = `${process.env.KIBIINA_THROWAWAY_PASSPHRASE}\n`;
+const publisher = (args) => execFileSync(kibiina, args, { input: passphrase, stdio: ["pipe", "ignore", "ignore"] });
 const PORT = 8953;
 // The guard's own files: in the built folder, never part of a release.
 const GUARD_FILES = new Set(["sw.js", "guard", "release.kib", "kibiina-start.js"]);
@@ -74,7 +77,7 @@ function publish(version, change, { signer = key, onHost } = {}) {
   cpSync(built, app, { recursive: true, filter: (from) => !GUARD_FILES.has(from.slice(built.length + 1)) });
   change(app);
   const file = join(app, "..", `v${version}-${Math.random().toString(36).slice(2)}.kibapp`);
-  execFileSync(kibiina, ["app", "pack", app, "--app", "ledger", "--version", String(version), "--key", signer, "--out", file], { stdio: "ignore" });
+  publisher(["app", "pack", app, "--app", "ledger", "--version", String(version), "--key", signer, "--out", file]);
   execFileSync("node", [join(root, "scripts", "web-release.mjs"), file, join(site, "release.kib")]);
   cpSync(app, site, { recursive: true, force: true });
   onHost?.(site);
@@ -128,7 +131,7 @@ test("a signed update is offered, fetches only what changed, and switches when a
 test("another publisher, an older version and a spoiled file are all refused", async () => {
   const a = await install();
   const stranger = join(work, "stranger.key");
-  execFileSync(kibiina, ["app", "key", "new", stranger], { stdio: "ignore" });
+  publisher(["app", "key", "new", stranger]);
 
   publish(500, retitle("From a stranger"), { signer: stranger });
   assert.deepEqual([(await check(a.page)).code], ["wrong-publisher"]);

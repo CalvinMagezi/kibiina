@@ -9,9 +9,11 @@
 #
 # A release is signed by a publisher key made with `kibiina app key new`, kept
 # offline. Give it as KIBIINA_APP_KEY with KIBIINA_APP_VERSION (higher each
-# time). Without one a throwaway key is made once per clone (in build/) and the
-# version is the time, so a lab phone takes each new build. A real farm must
-# never pin a throwaway key.
+# time), and type the key's passphrase when asked (ADR-0060). Without one a
+# throwaway key is made once per clone (in build/) and the version is the time,
+# so a lab phone takes each new build. A real farm must never pin a throwaway
+# key. KIBIINA_THROWAWAY_PASSPHRASE is for tests that pass their own throwaway
+# key in: never put a real key's passphrase in it.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
@@ -48,19 +50,31 @@ cp -R "$dist" "$work/app"
 cargo build -p kibiina-cli
 kibiina="target/debug/kibiina"
 key="${KIBIINA_APP_KEY:-}"
+# A throwaway key's passphrase guards nothing and comes in on standard input. A
+# real key's passphrase is asked for by the command itself.
+passphrase="${KIBIINA_THROWAWAY_PASSPHRASE:-}"
+publisher() {
+  if [ -n "$passphrase" ]; then echo "$passphrase" | "$kibiina" "$@"; else "$kibiina" "$@"; fi
+}
 if [ -z "$key" ]; then
   key="build/web-throwaway.key"
+  passphrase="throwaway lab key, not a secret"
+  if [ -f "$key" ] && [ "$(head -n 1 "$key")" = "kibiina-app-key/2" ]; then
+    # Made before the lock. Locking it keeps the fingerprint lab phones pinned.
+    publisher app key lock "$key" --out "$key.locked" > /dev/null
+    mv "$key.locked" "$key"
+  fi
   if [ ! -f "$key" ]; then
     mkdir -p build
-    "$kibiina" app key new "$key" > /dev/null
+    publisher app key new "$key" > /dev/null
   fi
   version="${KIBIINA_APP_VERSION:-$(date +%s)}"
   echo "using this clone's throwaway publisher key, $key (lab only)"
 else
   version="${KIBIINA_APP_VERSION:?KIBIINA_APP_VERSION is needed with KIBIINA_APP_KEY: a number higher than the last}"
 fi
-pin="$("$kibiina" app key show "$key" | tr -d ' \n')"
-"$kibiina" app pack "$work/app" --app "$app" --version "$version" --key "$key" --out "$work/app.kibapp"
+pin="$(publisher app key show "$key" | tr -d ' \n')"
+publisher app pack "$work/app" --app "$app" --version "$version" --key "$key" --out "$work/app.kibapp"
 node scripts/web-release.mjs "$work/app.kibapp" "$dist/release.kib"
 
 echo "== guard"

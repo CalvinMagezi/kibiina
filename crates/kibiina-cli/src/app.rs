@@ -5,8 +5,9 @@
 use std::path::{Path, PathBuf};
 
 use kibiina_core::hex;
-use kibiina_crypto::OsEntropy;
+use kibiina_crypto::{OsEntropy, passlock};
 use kibiina_node::Profile;
+use kibiina_node::app::keyfile::{self, KeyFileError, leads_to};
 use kibiina_node::app::keys::MAX_CHANGES;
 use kibiina_node::app::serve::{Server, choose_port, remember_port, remembered_port};
 use kibiina_node::app::{
@@ -17,9 +18,6 @@ use kibiina_node::app::{
 
 use super::{Args, friendly, hub};
 
-const KEY_MAGIC: &str = "kibiina-app-key/2";
-/// Key files from before spare keys (ADR-0044).
-const OLD_KEY_MAGIC: &str = "kibiina-app-key/1";
 const MISSED: &str =
     "Note: at least one release between the one you had and this one never reached this device.";
 
@@ -43,47 +41,158 @@ pub fn needs_no_circle(a: &Args) -> bool {
     !matches!(verb(a), "put" | "update")
 }
 
-fn read_key(path: &Path) -> Result<ReleaseKey, String> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| format!("could not read the key file {}: {e}", path.display()))?;
-    parse_key(&text)
+/// The bytes of a key file, or of a release, but never more than `max`.
+fn read_capped(path: &Path, max: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let fail = |e| format!("could not read the key file {}: {e}", path.display());
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .map_err(fail)?
+        .take(max as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(fail)?;
+    Ok(bytes)
 }
 
-fn parse_key(text: &str) -> Result<ReleaseKey, String> {
-    let damaged = || "the key file is damaged".to_string();
-    let mut lines = text.lines();
-    match lines.next() {
-        Some(KEY_MAGIC) => {}
-        Some(OLD_KEY_MAGIC) => {
-            return Err("that key file was made before spare keys. Make a new one with `kibiina app key new`".into());
+fn key_file_error(e: KeyFileError, path: &Path) -> String {
+    let file = path.display();
+    match e {
+        KeyFileError::NotAKeyFile => "that file is not a kibiina app key".into(),
+        KeyFileError::BeforeSpareKeys => {
+            "that key file was made before spare keys. Make a new one with `kibiina app key new`"
+                .into()
         }
-        _ => return Err("that file is not a kibiina app key".into()),
+        KeyFileError::NotLocked => format!(
+            "that key file has no passphrase, so nothing is signed with it. If it was only for tests, lock it: kibiina app key lock {file} --out <new file>. If it was meant to be real, make a new one: kibiina app key new"
+        ),
+        KeyFileError::WrongPassphraseOrChanged => {
+            "wrong passphrase, or the file has been changed or damaged".into()
+        }
+        KeyFileError::Damaged => "the key file is damaged".into(),
     }
-    let mut hash = || hex::decode_array::<32>(lines.next()?.trim()).ok();
-    let seed = hash().ok_or_else(damaged)?;
-    let spare = hash().ok_or_else(damaged)?;
-    let changes = lines
-        .filter(|l| !l.trim().is_empty())
-        .map(|l| KeyChange::decode(&hex::decode(l.trim()).ok()?).ok())
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(damaged)?;
-    let key = ReleaseKey::new(seed, spare, changes);
-    leads_to(key.changes(), key.identity().fingerprint())
-        .then_some(key)
-        .ok_or_else(damaged)
 }
 
-fn key_text(key: &ReleaseKey) -> String {
-    let mut text = format!(
-        "{KEY_MAGIC}\n{}\n{}\n",
-        hex::encode(key.seed()),
-        hex::encode(key.spare())
-    );
-    for c in key.changes() {
-        text.push_str(&hex::encode(&c.encode()));
-        text.push('\n');
+/// One line of the passphrase. At a keyboard it is never shown. From a pipe it
+/// is the next line, before any words.
+fn passphrase_line(prompt: &str) -> Result<String, String> {
+    use std::io::{BufRead, IsTerminal, Read};
+    let e = |e: std::io::Error| e.to_string();
+    let line = if std::io::stdin().is_terminal() {
+        eprintln!("{prompt} (it stays hidden as you type):");
+        rpassword::read_password().map_err(e)?
+    } else {
+        let mut s = String::new();
+        std::io::stdin()
+            .lock()
+            .take(1024)
+            .read_line(&mut s)
+            .map_err(e)?;
+        // Never cut one short: the rest would be read as something else.
+        if s.len() == 1024 && !s.ends_with('\n') {
+            return Err("that passphrase is too long".into());
+        }
+        s
+    };
+    Ok(line.trim().to_string())
+}
+
+/// Ask for a passphrase for a new key file: twice at a keyboard, because a slip
+/// nobody can see would lock the file for good.
+fn new_passphrase() -> Result<String, String> {
+    use std::io::IsTerminal;
+    let at_keyboard = std::io::stdin().is_terminal();
+    if at_keyboard {
+        eprintln!(
+            "Choose a passphrase for the key file: at least {} characters. Six or more unrelated words is good. Do not use the spare words.",
+            keyfile::MIN_PASSPHRASE
+        );
     }
-    text
+    let mut tries = if at_keyboard { 3 } else { 1 };
+    loop {
+        tries -= 1;
+        let first = passphrase_line("New passphrase")?;
+        let why = match keyfile::check_new_passphrase(&first) {
+            Err(why) => why,
+            Ok(()) if !at_keyboard || passphrase_line("The same again")? == first => {
+                return Ok(first);
+            }
+            Ok(()) => "the two were not the same",
+        };
+        if tries == 0 {
+            return Err(format!("{why}. Nothing was made"));
+        }
+        eprintln!("{why}.");
+    }
+}
+
+/// Open a locked key file, asking for its passphrase.
+fn unlock(bytes: &[u8], path: &Path) -> Result<ReleaseKey, String> {
+    use std::io::IsTerminal;
+    // Do not ask for a passphrase for a file it could never open.
+    keyfile::check_locked(bytes).map_err(|x| key_file_error(x, path))?;
+    let mut tries = if std::io::stdin().is_terminal() { 3 } else { 1 };
+    loop {
+        tries -= 1;
+        let passphrase = passphrase_line(&format!("Passphrase of {}", path.display()))?;
+        match keyfile::open(bytes, &passphrase) {
+            Err(x @ KeyFileError::WrongPassphraseOrChanged) if tries > 0 => {
+                eprintln!("{}.", key_file_error(x, path));
+            }
+            other => return other.map_err(|x| key_file_error(x, path)),
+        }
+    }
+}
+
+fn read_key(path: &Path) -> Result<ReleaseKey, String> {
+    unlock(&read_capped(path, keyfile::MAX_BYTES)?, path)
+}
+
+/// Write `key` to a new file, locked.
+fn write_key(path: &Path, key: &ReleaseKey, passphrase: &str) -> Result<(), String> {
+    let text = keyfile::lock(key, passphrase, passlock::PUBLISHER, &OsEntropy)
+        .ok_or("the key file could not be locked")?;
+    write_private(path, &text)
+}
+
+fn must_not_exist(path: &Path) -> Result<(), String> {
+    if path.exists() {
+        return Err(format!("{} exists already", path.display()));
+    }
+    Ok(())
+}
+
+/// Lock a key file made before the lock (ADR-0060), or give a locked one a new
+/// passphrase. The key and its fingerprint stay the same.
+fn lock_key(a: &Args, from: &Path) -> Result<(), String> {
+    let out = a.out.clone().ok_or("missing --out <new key file>")?;
+    must_not_exist(&out)?;
+    let bytes = read_capped(from, keyfile::MAX_BYTES)?;
+    let (key, was_open) = match keyfile::check_locked(&bytes) {
+        Err(KeyFileError::NotLocked) => (
+            keyfile::read_unlocked(&bytes).map_err(|x| key_file_error(x, from))?,
+            true,
+        ),
+        _ => (unlock(&bytes, from)?, false),
+    };
+    write_key(&out, &key, &new_passphrase()?)?;
+    println!(
+        "Locked the key into {}. The fingerprint is the same:",
+        out.display()
+    );
+    println!("{}", show_fingerprint(&key.identity().fingerprint()));
+    println!(
+        "Check that it opens (kibiina app key show {}), then delete {} and every copy of it.",
+        out.display(),
+        from.display()
+    );
+    if was_open {
+        println!(
+            "The old file had no passphrase. Deleting a file does not wipe the drive, so if this key was meant for real use, do not use it: make a new one."
+        );
+    } else {
+        println!("Old copies still open with the old passphrase.");
+    }
+    Ok(())
 }
 
 fn read_spare(show: bool) -> Result<SpareKey, String> {
@@ -108,13 +217,6 @@ fn show_spare(spare: &SpareKey) {
     println!("2. Keep the papers in two different buildings. No photo, no file, no message.");
 }
 
-/// The changes must be signed and lead, one to the next, to this key.
-fn leads_to(changes: &[KeyChange], fingerprint: [u8; 32]) -> bool {
-    changes.iter().all(KeyChange::verify)
-        && changes.windows(2).all(|w| w[0].to_pin() == w[1].from_pin())
-        && changes.last().is_none_or(|c| c.to_pin() == fingerprint)
-}
-
 /// The spare signs itself in as the working key and a new spare is made.
 fn change_key(a: &Args, from: &str) -> Result<(), String> {
     let e = |e: kibiina_core::Error| friendly::plain(&e);
@@ -132,10 +234,12 @@ fn change_key(a: &Args, from: &str) -> Result<(), String> {
     if apps.is_empty() {
         return Err("say which versions are still good: --last-good <app>=<version>, once for every app this key publishes".into());
     }
-    // The old key file, or any release it signed (if the key file is lost).
+    must_not_exist(&out)?;
+    // The old key file, or any release it signed (if the key file or its
+    // passphrase is lost).
     let bytes = std::fs::read(from).map_err(|x| format!("could not read {from}: {x}"))?;
-    let (old_keys, committed, mut changes) = if bytes.starts_with(b"kibiina-app-key/") {
-        let key = parse_key(&String::from_utf8(bytes).map_err(|_| "the key file is damaged")?)?;
+    let (old_keys, committed, mut changes) = if bytes.starts_with(keyfile::PREFIX.as_bytes()) {
+        let key = unlock(&bytes, Path::new(from))?;
         (
             key.identity().keys_hash(),
             *key.spare(),
@@ -160,9 +264,7 @@ fn change_key(a: &Args, from: &str) -> Result<(), String> {
     if changes.len() >= MAX_CHANGES {
         return Err("this key has been changed as often as a release can carry".into());
     }
-    if out.exists() {
-        return Err(format!("{} exists already", out.display()));
-    }
+    let passphrase = new_passphrase()?;
     let spare = read_spare(a.show)?;
     if spare.keys_hash() != committed {
         return Err("those words are not the spare of that key. Nothing was made".into());
@@ -173,7 +275,7 @@ fn change_key(a: &Args, from: &str) -> Result<(), String> {
     changes.push(change.clone());
     let key = ReleaseKey::from_spare(&spare, next.keys_hash(), changes);
     let statement = PathBuf::from(format!("{}.kibkey", out.display()));
-    write_private(&out, &key_text(&key))?;
+    write_key(&out, &key, &passphrase)?;
     std::fs::write(&statement, change.encode()).map_err(|x| x.to_string())?;
     println!("Changed keys. The new key file is {}.", out.display());
     println!(
@@ -250,9 +352,8 @@ fn install_change(home: &Path, change: &KeyChange) -> Result<(), String> {
 
 #[cfg(unix)]
 fn write_private(path: &Path, text: &str) -> Result<(), String> {
-    use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
-    let mut f = std::fs::OpenOptions::new()
+    let f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .mode(0o600)
@@ -263,13 +364,21 @@ fn write_private(path: &Path, text: &str) -> Result<(), String> {
                 path.display()
             )
         })?;
-    f.write_all(text.as_bytes()).map_err(|e| e.to_string())
+    keep(f, text)
+}
+
+/// Write it and wait for the drive: a new key that a power cut leaves empty is
+/// found out only when it is needed.
+fn keep(mut f: std::fs::File, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    f.write_all(text.as_bytes())
+        .and_then(|()| f.sync_all())
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(not(unix))]
 fn write_private(path: &Path, text: &str) -> Result<(), String> {
-    use std::io::Write;
-    let mut f = std::fs::OpenOptions::new()
+    let f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(path)
@@ -279,7 +388,7 @@ fn write_private(path: &Path, text: &str) -> Result<(), String> {
                 path.display()
             )
         })?;
-    f.write_all(text.as_bytes()).map_err(|e| e.to_string())
+    keep(f, text)
 }
 
 fn pin_arg(a: &Args) -> Result<Option<[u8; 32]>, String> {
@@ -313,11 +422,13 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
     };
     match verb(a) {
         "key" => {
-            match arg(1, "new, show, check or change")?.as_str() {
+            match arg(1, "new, show, check, change or lock")?.as_str() {
                 "new" => {
                     let path = PathBuf::from(arg(2, "a file to keep the key in")?);
+                    must_not_exist(&path)?;
+                    let passphrase = new_passphrase()?;
                     let (key, spare) = ReleaseKey::generate(&OsEntropy);
-                    write_private(&path, &key_text(&key))?;
+                    write_key(&path, &key, &passphrase)?;
                     println!("Made the publisher key in {}.", path.display());
                     println!(
                         "Its fingerprint: {}",
@@ -338,6 +449,9 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                     println!(
                         "If the key file is lost or stolen, these words change every phone to a new key. If both are lost, each phone needs a visit."
                     );
+                    println!(
+                        "If you forget the passphrase, the words and any release you packed make a new key. Keep the passphrase apart from the key file and from the words."
+                    );
                     Ok(())
                 }
                 "check" => {
@@ -349,17 +463,18 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                     Ok(())
                 }
                 "change" => change_key(a, &arg(2, "the old key file or a release it signed")?),
+                "lock" => lock_key(a, Path::new(&arg(2, "the key file")?)),
                 "show" => {
                     let key = read_key(Path::new(&arg(2, "the key file")?))?;
                     println!("{}", show_fingerprint(&key.identity().fingerprint()));
                     Ok(())
                 }
-                _ => Err("app key new <file>, show <file>, check <file> or change <file>".into()),
+                _ => Err("app key new, show, check, change or lock, then <file>".into()),
             }
         }
         "pack" => {
             let folder = arg(1, "the folder with the app")?;
-            let key = read_key(Path::new(need_opt(a, "--key", "key file")?))?;
+            let key_path = Path::new(need_opt(a, "--key", "key file")?);
             let app = need_opt(a, "--app", "app name")?;
             let version: u64 = need_opt(a, "--version", "number")?.parse().map_err(|_| {
                 "--version is a whole number, higher than the last release".to_string()
@@ -380,6 +495,7 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                 }
                 return Err("nothing was made. A release is public: every phone gets a copy and anyone holding the file can read it. Take these out of the folder, or, if you are sure one is not a secret, add --allow-secret <path>".into());
             }
+            let key = read_key(key_path)?;
             let entry = opt(a, "--entry").unwrap_or("index.html");
             let promises = files
                 .iter()
@@ -570,6 +686,7 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
             println!(
                 "kibiina app key change <old key file or release> --last-good APP=N --out <new key file> [--show]"
             );
+            println!("kibiina app key lock <file> --out <new key file>   (new passphrase)");
             println!(
                 "kibiina app pack <folder> --app NAME --version N --key FILE --out FILE [--entry index.html] [--prev ID] [--allow-secret PATH]"
             );

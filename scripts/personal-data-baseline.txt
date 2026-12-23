@@ -28,6 +28,8 @@ ghp_[a-zA-Z0-9]{36}
 github_pat_[a-zA-Z0-9_]{20,}
 xox[abprs]-[0-9A-Za-z-]{10,}
 -----BEGIN [A-Z ]*PRIVATE KEY-----
+# A publisher key file (locked or not) begins with this line.
+^kibiina-app-key/[0-9]
 AIza[0-9A-Za-z_-]{35}
 
 !/Users/(user|username|you|example|runner|Shared|Public)([^A-Za-z0-9_.-]|\.([^A-Za-z0-9]|$)|$)
