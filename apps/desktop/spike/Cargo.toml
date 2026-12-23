@@ -1,0 +1,23 @@
+# Throwaway spike (thread T7a): three ways to build the desktop app, measured.
+# See docs/DESKTOP_TOOLKIT.md. Its own workspace, so none of these GUI crates
+# enter the engine's build or lock file.
+[workspace]
+resolver = "3"
+members = ["common", "slint", "egui", "page"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+# The same small-first settings for all three, so the sizes compare fairly.
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
