@@ -72,6 +72,48 @@ named so nobody believes the system covers them.
 | Hostile or buggy dependency | minimal dependencies, audit and deny in CI, no `unsafe` | S57 |
 | Parser crash on hostile input | strict decoding, size limits, fuzzing | S56 |
 
+## The app (phone and computer)
+
+The app is a screen over the same engine as the command (ADR-0050, ADR-0051).
+It opens no network door of its own: everything that leaves the device leaves
+through the engine, to the circle's own devices and places. A lint refuses
+network code in the app (`scripts/lint-app.py`, rule 3).
+
+| Threat | Answer | Not closed |
+|--------|--------|------------|
+| Another app, or another program of the same person, drives the engine | the engine is a child of the app and listens on no port: it reads requests from the app's pipe only (ADR-0051). On a computer a second start only knocks on the first (ADR-0055) | a program running as the same person on a computer can read the app's files, and the key store may give it the key |
+| Another app sends a harmful or wrong `.circle` file | only `content:` addresses are read, a copy is size capped, the person is asked before anything is added, and the engine checks every entry as it does from any road | a person who says yes to a file from their own circle's words holder gets what that file holds |
+| A strange request or answer crashes or confuses the engine | strict parsing, and fuzzing of single lines, whole sessions and discovery packets | fuzzing finds faults, it does not prove there are none |
+| The phone is backed up to a cloud or moved to another phone, keys and all | backup and device transfer are off (`allowBackup`, extraction rules) | a phone maker's own tool that ignores these |
+| The device key is read off the disk | Android: sealed with an AES-256-GCM key that stays in the Keystore (ADR-0054). Computer: the macOS keychain or Windows Credential Manager (ADR-0055) | `state.db` (epoch keys and record text) is not sealed by us (G-500). A locked phone's own disk encryption covers it, a rooted or unlocked one does not. A phone with no working key store runs unsealed |
+| The keyboard or a password filler keeps the words or a link line | every box asks not to be filled or learned from | a keyboard that ignores the request, or records what is typed. Choose a keyboard you trust |
+| Someone takes a picture of the words or a code from the screen list or a screen share | secret screens ask Android not to be captured or shown in the recent apps | a second camera. Computers have no such switch |
+| Something else on the phone or the network learns what a person does | `scripts/privacy-test.py` runs a circle of two devices and fails if any packet goes anywhere but the other device (or a 32 byte hub question on the local network), or if a name, a record or a secret is on the wire in the clear | it watches our programs, not Android or the computer itself (G-683) |
+| A changed app is installed | Android accepts an update only with the same signing key. Releases of the command are signed objects (ADR-0033, ADR-0044) | the first install, and lab builds of the desktop app that are not signed |
+| Someone on the same Wi-Fi, or who photographs the pairing code, joins or listens (pairing is pull request 111, ADR-0053) | the code holds a 32 byte secret, lives ten minutes, serves one device and burns after ten wrong callers. Nothing is written until the admin approves and the new device says the 16 digit check number matches | a person who is shown a stranger's code can still accept that invitation |
+
+## Post-quantum, channel by channel
+
+A recorder can keep sealed traffic today and try to open it when a large
+quantum computer exists. Where each part stands:
+
+| Part | Against a later quantum computer |
+|------|----------------------------------|
+| Records and kept files | safe: symmetric sealing with 256 bit keys (ADR-0019) |
+| Epoch keys sent to members, the recovery pointer, invite codes | safe for suite 2 devices: X-Wing (ML-KEM-768 and X25519). A suite 1 member stays on X25519 (G-071) |
+| Checkpoints | safe for a partner who pinned the signer: ML-DSA-65 |
+| Entry signatures | **not** safe: Ed25519. A forger could sign new entries, but cannot move history a partner holds with a pinned checkpoint (G-063) |
+| Recovery words | safe in practice: 88 bits, each guess through a 64 MiB hash (ADR-0019) |
+| The hub road on the local network | safe while the link secret stays secret. It is mixed in before the first key (ADR-0023). Change it after a removal (ADR-0043) |
+| The road to a public hub | safe: an X-Wing hello as well as the secret (ADR-0056). The hub's own key does not rotate (G-598) |
+| Pairing by a scanned code | safe unless the code was photographed: the 32 byte secret is symmetric. Even then the circle keys inside are X-Wing sealed, and the keeper's link secret is what leaks |
+| The device key on the disk | safe: AES-256-GCM in the Android Keystore, or the computer's key store |
+| The discovery question | carries nothing to open. Its check is a keyed hash |
+
+The honest gap is signatures. Signing every entry with a lattice key would add
+about 2.4 KB to each record, which a person paying for data by the byte should
+not carry yet. The weekly checkpoint covers history instead.
+
 ## The weakest point to say out loud
 
 A web app delivered from a free host trusts that host on every first load. If
