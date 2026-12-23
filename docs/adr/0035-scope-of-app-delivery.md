@@ -1,6 +1,9 @@
 # ADR-0035: What app delivery is for, what it will not do, and when we stop
 
 Status: accepted 2026-12-06 by the maintainer (direction only: the prototype has not run on a real phone). Does **not** approve BRIEF-04 phases C, E or F.
+Since 2026-12-23 the Kibiina app (ADR-0050) plans a shell that shows signed
+circle apps, so the shell of point 5's "no hosting product" is no longer ruled
+out. Points 2 to 5 still hold.
 
 ## Context
 
