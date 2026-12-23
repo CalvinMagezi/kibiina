@@ -554,7 +554,7 @@ fn handle(sh: &Arc<Shared>, stream: TcpStream) {
             "this hub speaks only the secure road: link with the khub:// line it printed",
             true,
         );
-        let _ = writer.shutdown();
+        writer.close_gently();
         return;
     }
     for n in 0..1000 {
@@ -579,7 +579,7 @@ fn handle(sh: &Arc<Shared>, stream: TcpStream) {
             Ok(false) | Err(_) => break,
         }
     }
-    let _ = writer.shutdown();
+    writer.close_gently();
 }
 
 /// The secure hello. A device that cannot get through the handshake, or is not
