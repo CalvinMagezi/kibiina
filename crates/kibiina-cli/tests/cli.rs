@@ -1639,3 +1639,43 @@ fn a_member_hub_takes_a_new_secret_from_its_own_copy() {
     drop(hub);
     let _ = std::fs::remove_dir_all(&base);
 }
+
+/// G-535, ADR-0065. No folder and no hub: a `.circle` file and the eight words
+/// bring a blank device back.
+#[test]
+fn a_carried_file_and_the_words_restore_with_no_folder() {
+    let base = scratch("carried");
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home, new, file) = (p("a"), p("new"), p("farm.circle"));
+    let (code, out, err) = kibiina(&["init", "farm", "--home", &home]);
+    assert_eq!(code, Some(0), "{err}");
+    let phrase: Vec<String> = out
+        .lines()
+        .filter_map(|l| {
+            let (n, w) = l.trim().split_once(". ")?;
+            (n.len() == 1 && n.chars().all(|c| c.is_ascii_digit()) && !w.contains(' '))
+                .then(|| w.to_string())
+        })
+        .collect();
+    assert_eq!(phrase.len(), 8, "{out}");
+    let phrase = phrase.join(" ");
+    assert_eq!(
+        kibiina(&["add", "farm.note", "the first calf", "--home", &home]).0,
+        Some(0)
+    );
+    assert_eq!(kibiina(&["export", &file, "--home", &home]).0, Some(0));
+
+    // A blank device cannot `import`: it is told what to do instead.
+    let (code, _, err) = kibiina(&["import", &file, "--home", &new]);
+    assert_ne!(code, Some(0));
+    assert!(err.contains("restore --file"), "{err}");
+
+    let before = std::fs::metadata(&file).unwrap().len();
+    let (code, out, err) = kibiina_in(&["restore", "--file", &file, "--home", &new], &phrase);
+    assert_eq!(code, Some(0), "{out}{err}");
+    assert!(err.contains("one device at a time"), "{err}");
+    assert!(out.contains("now has this device in it"), "{out}");
+    assert!(std::fs::metadata(&file).unwrap().len() > before);
+    let (_, list, _) = kibiina(&["list", "--home", &new]);
+    assert!(list.contains("the first calf"), "{list}");
+}
