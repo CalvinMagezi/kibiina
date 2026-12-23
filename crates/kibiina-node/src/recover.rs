@@ -17,10 +17,11 @@ use kibiina_core::role::Role;
 use kibiina_core::seal::{circle_id_of, seal_entry};
 use kibiina_crypto::recovery::{self, Argon};
 use kibiina_crypto::{Ed25519Signer, OsEntropy, Suite};
-use kibiina_sync::BlindStore;
 #[cfg(feature = "native")]
 use kibiina_sync::DirBlindStore;
+use kibiina_sync::{BlindStore, MemBlindStore};
 
+use crate::bundle::{decode_bundle, encode_bundle};
 use crate::profile::{Created, Device, Profile, now_ms, random32, seal_to};
 
 /// How many times a restore asks for its turn before giving up.
@@ -1109,6 +1110,48 @@ impl Profile {
         Ok(result)
     }
 
+    /// Come back from nothing with the words and a carried `.circle` file: the
+    /// one restore road that needs no server and no folder (ADR-0065).
+    ///
+    /// Returns the report and the bytes to keep in place of the old file. They
+    /// hold everything the old file held, and this new device. There is no
+    /// shared place to take a turn in, so that file is what stops the next
+    /// restore from signing at the same seq (G-841).
+    pub fn restore_from_bundle(
+        &mut self,
+        phrase: &str,
+        bytes: &[u8],
+    ) -> Result<(RestoreReport, Vec<u8>), Error> {
+        let mut files = decode_bundle(bytes)?;
+        // Said before the slow work on the words, and apart from "wrong words".
+        if !files.iter().any(|(n, _)| is_recovery_pointer(n)) {
+            return Err(Error::Refused(
+                "this file was made by an older version and the eight words cannot open it: make a new one with `kibiina export` on a device that still has the records",
+            ));
+        }
+        let mem = MemBlindStore::new();
+        for (name, data) in &files {
+            mem.put_if_absent(name, data)
+                .map_err(|_| Error::BadEncoding("the file has a bad name inside"))?;
+        }
+        let report = self.restore(phrase, &mem).map_err(|e| match e {
+            Error::Refused(why) if why.starts_with("these words open nothing") => Error::Refused(
+                "these words do not open this file: check each word and its order, and that it is this circle's file",
+            ),
+            other => other,
+        })?;
+        // Nothing has left this device, so it has not synced.
+        self.store.kv_set("last_sync", &[])?;
+        let held: std::collections::BTreeSet<String> =
+            files.iter().map(|(n, _)| n.clone()).collect();
+        files.extend(
+            decode_bundle(&self.export()?)?
+                .into_iter()
+                .filter(|(n, _)| !held.contains(n)),
+        );
+        Ok((report, encode_bundle(&files)))
+    }
+
     /// Restore from a plain folder path, for the command line.
     #[cfg(feature = "native")]
     pub fn restore_from_folder(
@@ -1119,6 +1162,14 @@ impl Profile {
         self.set_folder(folder)?;
         self.restore(phrase, &DirBlindStore::new(PathBuf::from(folder)))
     }
+}
+
+/// Is this the recovery pointer's name, `<32 hex>/<epoch as 8 hex>.ptr`? Keys
+/// left for one member (ADR-0039) end in `.ptr` too, with a longer name.
+fn is_recovery_pointer(name: &str) -> bool {
+    name.strip_suffix(".ptr")
+        .and_then(|n| n.split_once('/'))
+        .is_some_and(|(tag, epoch)| tag.len() == 32 && epoch.len() == 8)
 }
 
 /// What a restore holds between its steps. The signing key is the recovery
