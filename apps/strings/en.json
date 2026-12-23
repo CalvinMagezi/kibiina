@@ -248,6 +248,7 @@
   "screen.record.correct": "Correct this",
   "screen.record.was_corrected": "Corrected later. See the newer record.",
   "screen.record.corrects": "Corrects an older record",
+  "screen.add_note.title": "Add a note",
   "screen.record.correction": "Correction of",
   "screen.add_note.draft": "Your unsent words were kept.",
   "screen.add_note.label": "Your note",
