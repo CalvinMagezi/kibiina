@@ -86,8 +86,9 @@ impl Default for Search {
 }
 
 /// Ask for the hub with this public key, with every secret this device holds,
-/// on the given ports. Returns the addresses that answered, in the order they
-/// did. Ends soon after the first answer.
+/// on the given ports. Returns the addresses that answered, the steadiest first
+/// ([`unsteadiness`]) and otherwise in the order they did. Ends soon after the
+/// first answer.
 pub fn search(
     hub_public: &[u8; 32],
     secrets: &[[u8; 32]],
@@ -163,7 +164,20 @@ pub fn search(
             }
         }
     }
+    // Which answer came first is luck (G-826). The sort keeps that order
+    // among equals.
+    found.sort_by_key(|a| unsteadiness(a.ip()));
     found
+}
+
+/// How likely an address is to stop working by itself. A link-local one is
+/// made up by the device or, over IPv6, tied to a network card's number.
+fn unsteadiness(ip: IpAddr) -> u8 {
+    match ip {
+        IpAddr::V4(a) if !a.is_link_local() => 0,
+        IpAddr::V6(a) if !a.is_unicast_link_local() => 1,
+        _ => 2,
+    }
 }
 
 fn client_socket(bind: SocketAddr) -> io::Result<UdpSocket> {
@@ -332,6 +346,17 @@ mod tests {
             targets: Some(vec![at]),
             wait: Duration::from_millis(1200),
         }
+    }
+
+    #[test]
+    fn the_steadiest_address_comes_first() {
+        let mut found: Vec<IpAddr> = ["fe80::1", "169.254.1.2", "fd00::1", "192.168.1.9"]
+            .iter()
+            .map(|a| a.parse().unwrap())
+            .collect();
+        found.sort_by_key(|a| unsteadiness(*a));
+        let order: Vec<String> = found.iter().map(ToString::to_string).collect();
+        assert_eq!(order, ["192.168.1.9", "fd00::1", "fe80::1", "169.254.1.2"]);
     }
 
     #[test]
