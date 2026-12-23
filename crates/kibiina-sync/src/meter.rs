@@ -119,6 +119,20 @@ impl<S: BlindStore> BlindStore for MeteredStore<S> {
         self.count_list(prefix.len() + after.len(), &names);
         Ok(names)
     }
+
+    fn answers_heads(&self) -> bool {
+        self.inner.answers_heads()
+    }
+
+    fn heads(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        let names = self.inner.heads(prefix)?;
+        self.count_list(prefix.len(), &names);
+        Ok(names)
+    }
+
+    fn place(&self) -> String {
+        self.inner.place()
+    }
 }
 
 impl<S: BlindStore> MeteredStore<S> {

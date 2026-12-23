@@ -27,10 +27,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
 use kibiina_crypto::mac::{Sha256Stream, sha256};
-use kibiina_sync::{Links, place_new, validate_name};
+use kibiina_sync::{Links, newest_per_dir, place_new, validate_name};
 
 use crate::auth::{self, Covered, MIN_TOKEN, Verdict};
-use crate::http::{Head, HeadError, hex, read_body, read_head, skip_body, write_message};
+use crate::http::{
+    Head, HeadError, MORE_HEADER, hex, read_body, read_head, skip_body, write_message,
+};
 use crate::roster::{self, Level, Roster, RosterError};
 use crate::wire::{self, Tap, Wire};
 
@@ -688,11 +690,11 @@ fn one_request(
             Ok(false)
         }
         ("GET", "", q) if q.starts_with("list=") => {
-            let Some(prefix) = pct_decode(&q[5..]) else {
-                out.text(400, "bad prefix", true)?;
+            let Some(ask) = ListAsk::parse(q) else {
+                out.text(400, "bad listing", true)?;
                 return Ok(false);
             };
-            list(sh, &mut out, head, &prefix)
+            list(sh, &mut out, head, &ask)
         }
         ("GET", "", "status") => {
             let used = *sh.used.lock().unwrap();
@@ -858,8 +860,48 @@ fn path_of(root: &Path, name: &str) -> PathBuf {
     p
 }
 
+/// The most names one page holds, whatever a caller asks for.
+const MAX_PAGE: usize = 1_000;
+
+/// What a listing call asks for: `list=<prefix>[&after=<name>][&limit=<n>][&heads=1]`.
+struct ListAsk {
+    prefix: String,
+    /// Only names that sort after this one. Empty for all.
+    after: String,
+    /// The most names in the answer. `None` (an older caller) is all of them.
+    limit: Option<usize>,
+    /// Only the last name of each directory (G-155).
+    heads: bool,
+}
+
+impl ListAsk {
+    fn parse(query: &str) -> Option<ListAsk> {
+        let mut ask = ListAsk {
+            prefix: String::new(),
+            after: String::new(),
+            limit: None,
+            heads: false,
+        };
+        for part in query.split('&') {
+            match part.split_once('=')? {
+                ("list", v) => ask.prefix = pct_decode(v)?,
+                ("after", v) => ask.after = pct_decode(v)?,
+                ("limit", v) => {
+                    let n: usize = v.parse().ok()?;
+                    ask.limit = Some(n.clamp(1, MAX_PAGE));
+                }
+                ("heads", "1") => ask.heads = true,
+                _ => return None,
+            }
+        }
+        // `after` is only compared, never opened, but hold it to the same size.
+        (ask.after.len() <= 200).then_some(ask)
+    }
+}
+
 /// Every well-named regular file under `dir`, as names relative to `root`.
-fn walk(dir: &Path, base: &str, out: &mut Vec<String>, depth: usize) {
+/// A directory whose every name sorts before `after` is not opened.
+fn walk(dir: &Path, base: &str, after: &str, out: &mut Vec<String>, depth: usize) {
     if depth > 8 {
         return;
     }
@@ -874,8 +916,12 @@ fn walk(dir: &Path, base: &str, out: &mut Vec<String>, depth: usize) {
         let Ok(kind) = it.file_type() else { continue };
         let full = format!("{base}{name}");
         if kind.is_dir() {
-            walk(&it.path(), &format!("{full}/"), out, depth + 1);
-        } else if kind.is_file() && validate_name(&full).is_ok() {
+            let inside = format!("{full}/");
+            if inside.as_str() < after && !after.starts_with(&inside) {
+                continue;
+            }
+            walk(&it.path(), &inside, after, out, depth + 1);
+        } else if kind.is_file() && full.as_str() > after && validate_name(&full).is_ok() {
             out.push(full);
         }
     }
@@ -920,7 +966,8 @@ fn sweep_parts(sh: &Shared) {
     }
 }
 
-fn list(sh: &Shared, out: &mut Out, head: &Head, prefix: &str) -> io::Result<bool> {
+fn list(sh: &Shared, out: &mut Out, head: &Head, ask: &ListAsk) -> io::Result<bool> {
+    let prefix = ask.prefix.as_str();
     if !prefix_ok(prefix) {
         out.text(400, "bad prefix", true)?;
         return Ok(false);
@@ -937,9 +984,21 @@ fn list(sh: &Shared, out: &mut Out, head: &Head, prefix: &str) -> io::Result<boo
         path_of(&sh.cfg.dir, dir_part)
     };
     let mut names = Vec::new();
-    walk(&start, &base, &mut names, 0);
+    // The newest of a directory is the newest of all of it, so look past
+    // `after` only once the heads are known.
+    let skip = if ask.heads { "" } else { ask.after.as_str() };
+    walk(&start, &base, skip, &mut names, 0);
     names.retain(|n| n.starts_with(prefix));
-    names.sort();
+    if ask.heads {
+        names = newest_per_dir(names);
+        names.retain(|n| n.as_str() > ask.after.as_str());
+    } else {
+        names.sort();
+    }
+    let more = ask.limit.is_some_and(|l| names.len() > l);
+    if let Some(l) = ask.limit {
+        names.truncate(l);
+    }
     // Names hold only a-z 0-9 . _ - and /, so no escaping is ever needed.
     let mut json = String::from("[");
     for (i, n) in names.iter().enumerate() {
@@ -951,18 +1010,24 @@ fn list(sh: &Shared, out: &mut Out, head: &Head, prefix: &str) -> io::Result<boo
         json.push('"');
     }
     json.push(']');
-    let etag = format!("\"{}\"", hex(&sha256(json.as_bytes())));
+    // The tag covers "there is more" too: a full page whose names did not
+    // change may have gained a page behind it.
+    let mut tagged = Sha256Stream::new();
+    tagged.update(json.as_bytes());
+    if more {
+        tagged.update(b"+");
+    }
+    let etag = format!("\"{}\"", hex(&tagged.finish()));
     // A poll that finds nothing new costs a few hundred bytes, not the list.
     if head.header("if-none-match") == Some(etag.as_str()) {
         out.send(304, &[("etag", etag)], b"", false)?;
         return Ok(true);
     }
-    out.send(
-        200,
-        &[("content-type", "application/json".into()), ("etag", etag)],
-        json.as_bytes(),
-        false,
-    )?;
+    let mut extra = vec![("content-type", "application/json".into()), ("etag", etag)];
+    if more {
+        extra.push((MORE_HEADER, "1".into()));
+    }
+    out.send(200, &extra, json.as_bytes(), false)?;
     Ok(true)
 }
 
