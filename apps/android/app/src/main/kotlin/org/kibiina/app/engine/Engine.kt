@@ -45,6 +45,8 @@ class Engine(
     private val launch: () -> Process,
     private val secret: () -> Secret,
     private val appVersion: String,
+    /** This build's number, so the engine can offer only newer ones (ADR-0057). 0 says nothing. */
+    private val appBuild: Long = 0,
     private val scheduler: ScheduledExecutorService,
     private val deliver: Executor,
     private val timing: Timing = Timing(),
@@ -228,6 +230,7 @@ class Engine(
 
     private fun greet(mine: Int) {
         val params = JSONObject().put("protocol", PROTOCOL).put("app_version", appVersion)
+        if (appBuild > 0) params.put("app_kind", "android").put("app_build", appBuild)
         client?.send("engine.hello", params) { r ->
             post {
                 if (mine != generation) return@post
