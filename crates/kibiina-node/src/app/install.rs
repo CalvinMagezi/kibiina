@@ -3,6 +3,9 @@
 //! ```text
 //! <root>/<app>/pin              64 hex characters: the publisher this device trusts
 //! <root>/<app>/state            highest / current / previous / rolled back, as text
+//! <root>/<app>/trial            did the current version start (ADR-0048, `trial.rs`)
+//! <root>/<app>/newest           id of the newest release this device ran
+//! <root>/<app>/port             the port it is served on (`serve.rs`)
 //! <root>/<app>/releases/<id>    the signed release, kept for each version we may run
 //! <root>/<app>/objects/<hash>   file bytes, named by their hash, shared by versions
 //! ```
@@ -24,6 +27,7 @@ use kibiina_crypto::Suite;
 use super::release::{
     Carried, FileEntry, Identity, Opened, SignedRelease, check_app_name, show_fingerprint,
 };
+use super::trial::Verdict;
 use crate::blob::content_hash;
 use crate::keep::write_atomic;
 
@@ -52,6 +56,10 @@ pub enum Refusal {
     OtherApp { want: String, got: String },
     /// Nothing to go back to.
     NothingBefore,
+    /// Another app is served on that port.
+    PortTaken(u16, String),
+    /// The hub or the folder could not be read.
+    Road(String),
     /// The disk said no.
     Disk(String),
 }
@@ -90,6 +98,11 @@ impl fmt::Display for Refusal {
                 f,
                 "there is no earlier version on this device to go back to"
             ),
+            Self::PortTaken(port, app) => write!(
+                f,
+                "port {port} belongs to the app '{app}'. A browser would mix their pages and records: use another port"
+            ),
+            Self::Road(e) => write!(f, "could not fetch from the hub or the folder: {e}"),
             Self::Disk(e) => write!(f, "the disk refused: {e}"),
         }
     }
@@ -114,14 +127,18 @@ pub struct Checked {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-struct State {
+pub(super) struct State {
     highest: u64,
-    current: Option<[u8; 32]>,
-    previous: Option<[u8; 32]>,
+    pub(super) current: Option<[u8; 32]>,
+    pub(super) previous: Option<[u8; 32]>,
     put_aside: BTreeSet<u64>,
 }
 
 impl State {
+    pub(super) fn aside_above(&self, version: u64) -> bool {
+        self.put_aside.iter().any(|v| *v > version)
+    }
+
     fn encode(&self) -> String {
         let id = |o: &Option<[u8; 32]>| o.map_or("-".to_string(), |i| hex::encode(&i));
         let aside: Vec<String> = self.put_aside.iter().map(u64::to_string).collect();
@@ -176,6 +193,9 @@ pub struct Installed {
 pub struct Switched {
     pub version: u64,
     pub was: Option<u64>,
+    /// This release does not follow the one this device had: at least one in
+    /// between never arrived here (G-244).
+    pub missed: bool,
 }
 
 /// Bytes freed by `clean`.
@@ -209,7 +229,27 @@ impl Installer {
         &self.app
     }
 
-    fn state(&self) -> Result<State, Refusal> {
+    pub(super) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The state as it now stands: a version that did not start is already put
+    /// aside and the one before runs (ADR-0048).
+    pub(super) fn state(&self) -> Result<State, Refusal> {
+        let mut s = self.state_on_disk()?;
+        let failed = self
+            .trial()
+            .filter(|t| t.verdict == Verdict::Failed && s.current == Some(t.release));
+        if let Some(t) = failed {
+            if self.load(s.previous).is_some() {
+                s.put_aside.insert(t.version);
+                s.current = s.previous.take();
+            }
+        }
+        Ok(s)
+    }
+
+    pub(super) fn state_on_disk(&self) -> Result<State, Refusal> {
         match fs::read_to_string(self.dir.join("state")) {
             Ok(t) => State::decode(&t)
                 .ok_or_else(|| Refusal::Disk("the state file is not valid".to_string())),
@@ -337,13 +377,36 @@ impl Installer {
         .map_err(|e| Refusal::Disk(format!("{e:?}")))?;
         let mut s = self.state()?;
         let was = self.load(s.current).map(|i| i.opened.manifest.version);
-        s.previous = s.current;
+        let newest = fs::read_to_string(self.dir.join("newest"))
+            .ok()
+            .and_then(|t| hex::decode_array::<32>(t.trim()).ok());
+        let missed = c
+            .opened
+            .manifest
+            .prev
+            .is_some_and(|p| s.current.is_some() && s.current != Some(p) && newest != Some(p));
+        // A version that never showed it starts does not replace one that did.
+        let keep_older = match (s.current, s.previous) {
+            (Some(cur), Some(prev)) => self.unproven(cur, prev),
+            _ => false,
+        };
+        if !keep_older {
+            s.previous = s.current;
+        }
         s.current = Some(c.opened.id);
         s.highest = s.highest.max(c.opened.manifest.version);
         self.save_state(&s)?;
+        // Neither of these is worth failing an update that has happened.
+        let _ = write_atomic(
+            &self.dir.join("newest"),
+            hex::encode(&c.opened.id).as_bytes(),
+        );
+        // Old versions go at once: the phone's storage is small (G-247).
+        let _ = self.clean();
         Ok(Switched {
             version: c.opened.manifest.version,
             was,
+            missed,
         })
     }
 
@@ -365,7 +428,7 @@ impl Installer {
         self.activate(&c)
     }
 
-    fn load(&self, id: Option<[u8; 32]>) -> Option<Installed> {
+    pub(super) fn load(&self, id: Option<[u8; 32]>) -> Option<Installed> {
         let id = id?;
         let bytes = fs::read(self.dir.join("releases").join(hex::encode(&id))).ok()?;
         let signed = SignedRelease::decode(&bytes).ok()?;
@@ -424,6 +487,7 @@ impl Installer {
         Ok(Switched {
             version: back.opened.manifest.version,
             was: Some(left),
+            missed: false,
         })
     }
 
@@ -445,6 +509,11 @@ impl Installer {
     /// version needs. Keeps what a rollback and a restart need.
     pub fn clean(&self) -> Result<Cleaned, Refusal> {
         let s = self.state()?;
+        // If what runs does not check out, remove nothing: a person may yet
+        // need what is here.
+        if s.current.is_some() && self.load(s.current).is_none() {
+            return Ok(Cleaned::default());
+        }
         let keep_ids: Vec<[u8; 32]> = [s.current, s.previous].into_iter().flatten().collect();
         let mut keep_objects = BTreeSet::new();
         for id in &keep_ids {
