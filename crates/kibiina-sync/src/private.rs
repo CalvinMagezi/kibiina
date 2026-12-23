@@ -143,6 +143,8 @@ mod imp {
     /// Folders this process has already seen to be private, so that writing a
     /// file in one does not start a program each time.
     static PRIVATE_DIRS: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+    /// The same for files that were there when this process first opened them.
+    static PRIVATE_FILES: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
 
     pub(super) fn make_dir(dir: &Path) -> io::Result<()> {
         let fresh = !dir.exists() || fs::read_dir(dir)?.next().is_none();
@@ -168,22 +170,40 @@ mod imp {
         }
         let f = how.open(path)?;
         // In a private folder a new file is private from the start. A file that
-        // was there is looked at before it is changed, so that opening the
-        // database each time does not start a program each time.
-        if !dir_is_private(path) && (!existed || too_open(path) == Some(true)) {
-            let closed = restrict(path, false, existed);
-            if must == Must::Close {
-                closed?;
-            }
+        // was there may name other people itself, whatever its folder says, so
+        // it is looked at, once in a process.
+        let closed = if existed {
+            close_if_open(path)
+        } else if dir_is_private(path) {
+            Ok(())
+        } else {
+            restrict(path, false, false)
+        };
+        if must == Must::Close {
+            closed?;
         }
         Ok(f)
     }
 
-    pub(super) fn close_again(path: &Path) -> io::Result<()> {
-        if too_open(path) == Some(true) {
-            restrict(path, false, true)?;
+    /// Close a file that is there, if it is open to other people.
+    fn close_if_open(path: &Path) -> io::Result<()> {
+        let full = std::path::absolute(path)?;
+        let seen = || PRIVATE_FILES.lock().unwrap_or_else(|p| p.into_inner());
+        if seen().contains(&full) {
+            return Ok(());
         }
+        match too_open(&full) {
+            Some(true) => restrict(&full, false, true)?,
+            Some(false) => {}
+            // Nothing to learn here (a drive with no lists): ask again.
+            None => return Ok(()),
+        }
+        seen().insert(full);
         Ok(())
+    }
+
+    pub(super) fn close_again(path: &Path) -> io::Result<()> {
+        close_if_open(path)
     }
 
     fn parent_of(path: &Path) -> Option<PathBuf> {
