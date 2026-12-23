@@ -116,7 +116,9 @@ internet, put it behind a tunnel or a VPN you already trust.
 The client assumes the link will drop.
 
 - One connection serves a whole sync, so there is one handshake and not one per file. On the secure road the hello is one round trip and 150 bytes, and no proof header is sent with each request.
-- A listing that has not changed costs a 304 and a few hundred bytes. A sync with nothing new is about 4 KB over the wire in the tests.
+- A sync with nothing new is one question, "what is newest in each directory", and about 600 bytes with the hello, however long the history is. It was three calls and 3 to 12 KB (G-155).
+- A long listing comes in pages of 200 names, each with its own tries, so a link that drops costs one page and not the whole list (G-158). An unchanged page is a 304.
+- A hub from before pages still works: the client takes its whole listing.
 - A download that breaks carries on from the byte it reached (`Range`).
 - An upload larger than 256 KiB goes in pieces. After a break the client asks how much arrived and sends the rest. A cut costs at most the piece in flight.
 - Every object has its SHA-256 on the way in and on the way out.
@@ -146,7 +148,10 @@ missing header is `-`. The exact rules are at the top of
 
 | Call | Meaning |
 |------|---------|
-| `GET /?list=<prefix>` | JSON array of names that start with the prefix. Has an `ETag`. `If-None-Match` gets a 304 |
+| `GET /?list=<prefix>` | JSON array of names that start with the prefix, sorted. Has an `ETag`. `If-None-Match` gets a 304 |
+| `..&after=<name>` | Only names that sort after this one |
+| `..&limit=<n>` | One page of at most `n` names (1000 is the most). `x-kibiina-more: 1` when names are left: ask again with `after` set to the last name. Without `limit` the answer is whole |
+| `..&heads=1` | Only the last name of each directory under the prefix, so one call says who has written something new |
 | `GET /?status` | `{"hub":"kibiina","version":..,"used":..,"max":..}` |
 | `GET /<name>` | the bytes with `X-Kibiina-Sha256`. `Range: bytes=N-` gets a 206 |
 | `PUT /<name>` | with `If-None-Match: *` and `X-Kibiina-Sha256`. 201 written, 412 taken, 422 digest wrong, 507 full |

@@ -10,7 +10,7 @@ use std::path::Path;
 use kibiina_core::codec::{decode_entry_with_id, encode_entry};
 use kibiina_core::ids::EntryId;
 use kibiina_core::{DeviceId, Entry, Error, Heads};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::{Appended, Persist, Store};
 
@@ -149,53 +149,61 @@ impl SqliteStore {
     }
 }
 
-impl Store for SqliteStore {
-    fn append(&mut self, entry: Entry) -> Result<Appended, Error> {
-        let author = entry.header.author;
-        let seq = entry.header.seq;
-        // One transaction: the check and the insert happen together or not at all.
-        let tx = self.db.transaction().map_err(db_err)?;
-        let held: i64 = tx
+/// The checks and the insert of one entry, inside the caller's transaction.
+fn append_in(tx: &Transaction<'_>, entry: Entry) -> Result<Appended, Error> {
+    let author = entry.header.author;
+    let seq = entry.header.seq;
+    let held: i64 = tx
+        .query_row(
+            // Seqs run from 1 with no gaps, so the newest is also the count,
+            // and the index finds it without walking the log.
+            "SELECT IFNULL(MAX(seq), 0) FROM entries WHERE author = ?1",
+            [author.0.as_slice()],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?;
+    let held = held as u64;
+    if seq == 0 || seq > held + 1 {
+        return Err(Error::NonContiguous {
+            author,
+            expected: held + 1,
+            got: seq,
+        });
+    }
+    if seq <= held {
+        let id: Vec<u8> = tx
             .query_row(
-                "SELECT COUNT(*) FROM entries WHERE author = ?1",
-                [author.0.as_slice()],
+                "SELECT id FROM entries WHERE author = ?1 AND seq = ?2",
+                params![author.0.as_slice(), seq as i64],
                 |r| r.get(0),
             )
             .map_err(db_err)?;
-        let held = held as u64;
-        if seq == 0 || seq > held + 1 {
-            return Err(Error::NonContiguous {
-                author,
-                expected: held + 1,
-                got: seq,
-            });
-        }
-        if seq <= held {
-            let id: Vec<u8> = tx
-                .query_row(
-                    "SELECT id FROM entries WHERE author = ?1 AND seq = ?2",
-                    params![author.0.as_slice(), seq as i64],
-                    |r| r.get(0),
-                )
-                .map_err(db_err)?;
-            return if id == entry.id.0 {
-                Ok(Appended::Duplicate)
-            } else {
-                Err(Error::Fork { author, seq })
-            };
-        }
-        tx.execute(
-            "INSERT INTO entries (author, seq, id, bytes) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                author.0.as_slice(),
-                seq as i64,
-                entry.id.0.as_slice(),
-                encode_entry(&entry)
-            ],
-        )
-        .map_err(db_err)?;
+        return if id == entry.id.0 {
+            Ok(Appended::Duplicate)
+        } else {
+            Err(Error::Fork { author, seq })
+        };
+    }
+    tx.execute(
+        "INSERT INTO entries (author, seq, id, bytes) VALUES (?1, ?2, ?3, ?4)",
+        params![
+            author.0.as_slice(),
+            seq as i64,
+            entry.id.0.as_slice(),
+            encode_entry(&entry)
+        ],
+    )
+    .map_err(db_err)?;
+    Ok(Appended::Added)
+}
+
+impl Store for SqliteStore {
+    fn append(&mut self, entry: Entry) -> Result<Appended, Error> {
+        // One transaction: the check and the insert happen together or not at all.
+        let tx = self.db.transaction().map_err(db_err)?;
+        let outcome = append_in(&tx, entry)?;
         tx.commit().map_err(db_err)?;
-        Ok(Appended::Added)
+        Ok(outcome)
     }
 
     fn range(&self, author: &DeviceId, first_seq: u64, last_seq: u64) -> Vec<Entry> {
@@ -225,7 +233,18 @@ impl Store for SqliteStore {
     fn heads(&self) -> Heads {
         let mut heads = Heads::new();
         let Ok(mut st) = self.db.prepare(
-            "SELECT author, seq, id FROM entries e WHERE seq = (SELECT MAX(seq) FROM entries WHERE author = e.author)",
+            // Hop from author to author on the index, so the cost follows the
+            // number of authors and not of entries: this runs on every write
+            // and every round of a device that stays on (G-190, G-302).
+            "WITH RECURSIVE a(author) AS (
+                 SELECT MIN(author) FROM entries
+                 UNION ALL
+                 SELECT (SELECT MIN(author) FROM entries WHERE author > a.author)
+                 FROM a WHERE a.author IS NOT NULL
+             )
+             SELECT e.author, e.seq, e.id FROM a JOIN entries e
+             ON e.author = a.author
+             AND e.seq = (SELECT MAX(seq) FROM entries WHERE author = a.author)",
         ) else {
             return heads;
         };
@@ -265,6 +284,13 @@ impl Persist for SqliteStore {
     }
     fn all_entries(&self) -> Result<Vec<Entry>, Error> {
         SqliteStore::all_entries(self)
+    }
+    fn append_all(&mut self, entries: Vec<Entry>) -> Result<(), Error> {
+        let tx = self.db.transaction().map_err(db_err)?;
+        for e in entries {
+            append_in(&tx, e)?;
+        }
+        tx.commit().map_err(db_err)
     }
     fn flush(&self) -> Result<(), Error> {
         SqliteStore::flush(self)

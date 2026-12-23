@@ -226,7 +226,7 @@ fn a_device_outside_the_circle_names_no_piece_and_removes_none() {
         keep_and_send(&mut a, &src, &folder);
     }
     let before = pieces_in(&folder);
-    let stranger = Profile::open(&t.path("stranger"), "somebody else").unwrap();
+    let mut stranger = Profile::open(&t.path("stranger"), "somebody else").unwrap();
     let opts = SweepOptions {
         apply: true,
         ..now()

@@ -227,6 +227,8 @@ test("S48: replay time of a year of records on this machine, and slowed to a che
     for (let i = 0; i < 20000; i++) k.engine.add("ledger.sale", `{"text":"record ${i}","amount":${i}}`);
     await k.commit();
   });
+  // Closed, so that the window measured is the one that writes.
+  await a.page.close();
   const measure = async (rate) => {
     const page = await a.context.newPage();
     const cdp = await a.context.newCDPSession(page);
@@ -234,15 +236,27 @@ test("S48: replay time of a year of records on this machine, and slowed to a che
     const t0 = Date.now();
     await page.goto(APP());
     await page.waitForFunction(() => window.__kibiina);
-    const n = await page.evaluate(() => window.__kibiina.entries().length);
     const ms = Date.now() - t0;
+    const n = await page.evaluate(() => window.__kibiina.entries().length);
+    // Only a page of them is drawn (G-090), the newest first, and more on asking.
+    assert.equal(await page.locator("#rows tr").count(), 100);
+    assert.equal(await page.locator("#count").innerText(), String(n));
+    assert.match(await page.locator("#rows tr").first().innerText(), /record 19999/);
+    await page.click("#older");
+    await page.waitForFunction(() => document.querySelectorAll("#rows tr").length === 200);
+    // Opening alone keeps the note of what was checked, so the next open checks another slice.
+    const note = await page.evaluate(async () => {
+      await window.__kibiina.chain;
+      return Array.from(await window.__kibiina.db.one("kv", "snapshot/v1"));
+    });
     await page.close();
-    return { n, ms };
+    return { n, ms, note };
   };
   const normal = await measure(1);
   const slow = await measure(4);
   console.error(`S48: ${normal.n} records open in ${normal.ms} ms, and in ${slow.ms} ms with the CPU slowed 4x`);
   assert.ok(normal.n >= 20000);
+  assert.notDeepEqual(slow.note, normal.note, "a second open wrote its own note");
   assert.ok(slow.ms < 120000, "opening a year of records must not take minutes");
   await a.context.close();
 });

@@ -1175,3 +1175,34 @@ fn a_batch_does_not_turn_away_entries_that_arrive_before_their_author_is_added()
     assert_eq!(c.status(&early[0].id), Some(Status::Valid));
     assert_eq!(c.storage_report()[&newcomer.id()].uncounted_entries, 0);
 }
+
+/// The page a list view asks for is the end of the whole history, in the same
+/// order, whatever order the entries arrived in (G-090).
+#[test]
+fn the_newest_page_is_the_end_of_the_valid_replay() {
+    let mut f = fixture();
+    let mut writer = Dev::new(6);
+    let add = f.add(&writer, Role::Writer, &[]);
+    let data: Vec<Entry> = (0..20)
+        .map(|_| writer.data(f.circle, "farm.milk_sale", 0, Some(add.id)))
+        .collect();
+    let mut c = f.replica();
+    feed(&mut c, &[&f.genesis, &add]);
+    for e in &data {
+        ingest(&mut c, e).unwrap();
+    }
+    let keep = |e: &Entry| e.header.class == EntryClass::Data;
+    let all: Vec<EntryId> = c
+        .valid_replay()
+        .into_iter()
+        .filter(|e| keep(e))
+        .map(|e| e.id)
+        .collect();
+    assert_eq!(all.len(), 20);
+    for n in [0, 1, 7, 19, 20, 21, usize::MAX] {
+        let (total, page) = c.newest_valid(n, keep);
+        assert_eq!(total, 20);
+        let page: Vec<EntryId> = page.into_iter().map(|e| e.id).collect();
+        assert_eq!(page, all[20 - n.min(20)..]);
+    }
+}

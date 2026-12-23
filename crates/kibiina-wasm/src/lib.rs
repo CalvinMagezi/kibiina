@@ -245,8 +245,20 @@ impl Engine {
 
     /// The records that count, oldest first, as JSON: `[{"author","seq","kind","text","ms"}]`.
     pub fn list(&self) -> Result<String, JsError> {
+        Ok(self.rows(usize::MAX)?.1)
+    }
+
+    /// The newest `n` of them and how many there are in all, for a screen that
+    /// shows one page: `{"total":N,"entries":[...]}` (G-090).
+    #[wasm_bindgen(js_name = listNewest)]
+    pub fn list_newest(&self, n: u32) -> Result<String, JsError> {
+        let (total, rows) = self.rows(n as usize)?;
+        Ok(format!("{{\"total\":{total},\"entries\":{rows}}}"))
+    }
+
+    fn rows(&self, n: usize) -> Result<(usize, String), JsError> {
         let c = self.profile.circle().ok_or_else(|| err("no circle yet"))?;
-        let rows = self.profile.list().map_err(err)?;
+        let (total, rows) = self.profile.list_newest(n).map_err(err)?;
         let ms = |author: &_, seq: u64| {
             c.log()
                 .chain(author)
@@ -266,7 +278,7 @@ impl Engine {
                 )
             })
             .collect();
-        Ok(format!("[{}]", items.join(",")))
+        Ok((total, format!("[{}]", items.join(","))))
     }
 
     /// `[{"device","label","role"}]`

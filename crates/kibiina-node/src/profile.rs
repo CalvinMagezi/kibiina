@@ -77,6 +77,8 @@ pub(crate) fn io(e: std::io::Error) -> Error {
 const DELTA_MIN_FILES: usize = 64;
 /// How often a long directory is listed whole.
 const FULL_LISTING_EVERY_MS: u64 = 86_400_000;
+/// What is noted about each place a device syncs with, as `<what>/<place>`.
+const PLACE_NOTES: [&str; 3] = ["last_full_listing", "pushed_through", "pointer_published"];
 
 static CLOCK: std::sync::OnceLock<fn() -> u64> = std::sync::OnceLock::new();
 
@@ -325,6 +327,16 @@ impl Profile {
         if let Some(f) = self.store.kv_get("folder")? {
             self.folder = Some(PathBuf::from(String::from_utf8_lossy(&f).into_owned()));
         }
+        self.load_keys()?;
+        self.load_circle(true)?;
+        if self.circle.is_some() {
+            self.refresh_keys()?;
+        }
+        Ok(())
+    }
+
+    /// The circle keys kept in the database.
+    fn load_keys(&mut self) -> Result<(), Error> {
         for (k, v) in self.store.kv_prefix("key/")? {
             // "key/3" is the first key of epoch 3, "key/3.1" a second one (ADR-0030).
             let name = &k["key/".len()..];
@@ -338,10 +350,6 @@ impl Profile {
                 v.try_into()
                     .map_err(|_| Error::BadEncoding("stored key length"))?,
             );
-        }
-        self.load_circle(true)?;
-        if self.circle.is_some() {
-            self.refresh_keys()?;
         }
         Ok(())
     }
@@ -423,11 +431,64 @@ impl Profile {
     /// records are never sent, and its next entry takes a sequence number a
     /// command already used. Cheap when nothing changed: one query for each
     /// author's newest entry and a few settings.
+    ///
+    /// Records added since are read on their own, so the cost follows what is
+    /// new and not the length of the history (G-302). Anything else, such as
+    /// another circle, hub or folder, or a log that no longer agrees with
+    /// memory, reads it all again.
     pub fn catch_up(&mut self) -> Result<bool, Error> {
         if !self.disk_differs()? {
             return Ok(false);
         }
-        self.load()?;
+        if !self.read_what_is_new()? {
+            self.load()?;
+        }
+        Ok(true)
+    }
+
+    /// Take in the entries added to the database since memory last agreed with
+    /// it, each through all seven checks. False means memory could not be
+    /// brought up to date this way and everything must be read again.
+    fn read_what_is_new(&mut self) -> Result<bool, Error> {
+        if !self.settings_match()? {
+            return Ok(false);
+        }
+        let Some(c) = self.circle.as_ref() else {
+            return Ok(false);
+        };
+        let mut new = Vec::new();
+        for (author, (seq, _)) in self.store.heads().iter() {
+            let chain = c.log().chain(author);
+            let held = chain.len() as u64;
+            if *seq <= held {
+                continue;
+            }
+            // The entry both sides hold last must be the same one.
+            if let Some(last) = chain.last()
+                && self.store.range(author, held, held).first().map(|e| e.id) != Some(last.id)
+            {
+                return Ok(false);
+            }
+            new.extend(self.store.range(author, held + 1, *seq));
+        }
+        self.load_keys()?;
+        let suite = Suite::default();
+        let keys = self.keys.clone();
+        let c = self.circle_mut()?;
+        for (e, k) in &keys {
+            c.add_epoch_key(&suite.aead, *e, *k);
+        }
+        let report = kibiina_sync::ingest_batch(c, &suite.crypto(), now_ms(), new);
+        if report.held > 0 || report.rejected_total() > 0 {
+            return Ok(false);
+        }
+        self.refresh_keys()?;
+        // Whatever is still different (an entry that would not decode, an
+        // author gone) is for the full read to find and say.
+        if self.disk_differs()? {
+            return Ok(false);
+        }
+        self.refresh_note()?;
         Ok(true)
     }
 
@@ -435,21 +496,7 @@ impl Profile {
     /// other way round? Either way the database wins: it is what a restart
     /// would read, and what every other command has already acted on.
     fn disk_differs(&self) -> Result<bool, Error> {
-        let text = |k: &str| -> Result<Option<String>, Error> {
-            Ok(self
-                .store
-                .kv_get(k)?
-                .map(|v| String::from_utf8_lossy(&v).into_owned()))
-        };
-        if text("hub")? != self.hub {
-            return Ok(true);
-        }
-        if text("folder")?.map(PathBuf::from) != self.folder {
-            return Ok(true);
-        }
-        let stored_circle = self.store.kv_get("circle")?;
-        let held_circle = self.circle.as_ref().map(|c| c.id().0);
-        if stored_circle.as_deref() != held_circle.as_ref().map(|id| id.as_slice()) {
+        if !self.settings_match()? {
             return Ok(true);
         }
         let Some(c) = self.circle.as_ref() else {
@@ -472,6 +519,22 @@ impl Profile {
             .filter(|a| c.log().head_seq(a) > 0)
             .count();
         Ok(held != authors)
+    }
+
+    /// Are the hub, the folder and the circle in the database the ones held?
+    fn settings_match(&self) -> Result<bool, Error> {
+        let text = |k: &str| -> Result<Option<String>, Error> {
+            Ok(self
+                .store
+                .kv_get(k)?
+                .map(|v| String::from_utf8_lossy(&v).into_owned()))
+        };
+        if text("hub")? != self.hub || text("folder")?.map(PathBuf::from) != self.folder {
+            return Ok(false);
+        }
+        let stored = self.store.kv_get("circle")?;
+        let held = self.circle.as_ref().map(|c| c.id().0);
+        Ok(stored.as_deref() == held.as_ref().map(|id| id.as_slice()))
     }
 
     /// What the last open did: how many signatures it checked, how many it took
@@ -571,6 +634,7 @@ impl Profile {
 
     pub fn set_hub(&mut self, address: &str) -> Result<(), Error> {
         self.store.kv_set("hub", address.as_bytes())?;
+        self.forget_places("hub:")?;
         self.hub = Some(address.to_string());
         Ok(())
     }
@@ -595,11 +659,20 @@ impl Profile {
     pub fn set_folder(&mut self, folder: &Path) -> Result<(), Error> {
         self.store
             .kv_set("folder", folder.to_string_lossy().as_bytes())?;
-        // A different place holds different files: look at all of it next time.
-        self.store.kv_set("last_full_listing", &[])?;
-        self.store.kv_set("pushed_through", &[])?;
-        self.store.kv_set("pointer_published", &[])?;
+        self.forget_places("dir:")?;
         self.folder = Some(folder.to_path_buf());
+        Ok(())
+    }
+
+    /// A different place holds different files: forget what we noted about
+    /// the places of this kind (hubs or folders), and look at all of the new
+    /// one next time.
+    fn forget_places(&mut self, kind: &str) -> Result<(), Error> {
+        for what in PLACE_NOTES {
+            for (k, _) in self.store.kv_prefix(&format!("{what}/{kind}"))? {
+                self.store.kv_set(&k, &[])?;
+            }
+        }
         Ok(())
     }
 
@@ -659,7 +732,7 @@ impl Profile {
             return Ok(());
         };
         let heads = self.store.heads();
-        let mut wrote = false;
+        let mut new = Vec::new();
         for author in c.log().authors() {
             let (held, stored_head) = heads
                 .get(author)
@@ -677,12 +750,10 @@ impl Profile {
                     });
                 }
             }
-            for e in c.log().chain(author).iter().skip(held) {
-                self.store.append(e.clone())?;
-                wrote = true;
-            }
+            new.extend(c.log().chain(author).iter().skip(held).cloned());
         }
-        if wrote {
+        if !new.is_empty() {
+            self.store.append_all(new)?;
             self.refresh_note()?;
         }
         Ok(())
@@ -727,6 +798,22 @@ impl Profile {
         payload: &[u8],
         sealed_at: Option<Epoch>,
     ) -> Result<Entry, Error> {
+        let mut written = self.write_entries(signer, class, kind, &[payload], sealed_at)?;
+        written
+            .pop()
+            .ok_or(Error::Storage("nothing was written".into()))
+    }
+
+    /// Write one entry for each payload and keep them together: the history is
+    /// looked at once however many there are (G-190).
+    fn write_entries(
+        &mut self,
+        signer: &Ed25519Signer,
+        class: EntryClass,
+        kind: &str,
+        payloads: &[&[u8]],
+        sealed_at: Option<Epoch>,
+    ) -> Result<Vec<Entry>, Error> {
         let suite = Suite::default();
         let me = signer.device_id();
         // The next sequence number comes from the saved log, not from a copy
@@ -734,7 +821,7 @@ impl Profile {
         self.catch_up()?;
         let c = self.need_circle()?;
         let chain = c.log().chain(&me);
-        let (seq, prev, last_hlc) = chain.last().map_or((1, None, None), |l| {
+        let (mut seq, mut prev, last_hlc) = chain.last().map_or((1, None, None), |l| {
             (l.header.seq + 1, Some(l.id), Some(l.header.hlc))
         });
         let epoch = sealed_at.unwrap_or(c.state().epoch);
@@ -751,41 +838,67 @@ impl Profile {
                 clock.observe(wall, last.header.hlc);
             }
         }
-        let header = Header {
-            circle: c.id(),
-            author: me,
-            seq,
-            prev,
-            epoch,
-            class,
-            hlc: clock.tick(wall),
-            control_head: head,
-            kind: kind.to_string(),
-            schema: 1,
-        };
-        let entry = seal_entry(
-            &suite.hasher,
-            signer,
-            &suite.aead,
-            &OsEntropy,
-            &key,
-            header,
-            payload,
-        )?;
-        self.circle_mut()?
-            .ingest(&suite.crypto(), now_ms(), entry.clone())?;
-        if let Err(e) = self.persist_new() {
-            // Lost a race with another command on this home: forget the entry
-            // that was not saved, so memory matches what is stored.
+        let circle = c.id();
+        let mut entries = Vec::with_capacity(payloads.len());
+        for payload in payloads {
+            let header = Header {
+                circle,
+                author: me,
+                seq,
+                prev,
+                epoch,
+                class,
+                hlc: clock.tick(wall),
+                control_head: head,
+                kind: kind.to_string(),
+                schema: 1,
+            };
+            let entry = seal_entry(
+                &suite.hasher,
+                signer,
+                &suite.aead,
+                &OsEntropy,
+                &key,
+                header,
+                payload,
+            )?;
+            seq += 1;
+            prev = Some(entry.id);
+            entries.push(entry);
+        }
+        let saved = entries
+            .iter()
+            .try_for_each(|e| {
+                self.circle_mut()?
+                    .ingest(&suite.crypto(), now_ms(), e.clone())
+                    .map(drop)
+            })
+            .and_then(|()| self.persist_new());
+        if let Err(e) = saved {
+            // Lost a race with another command on this home: forget what was
+            // not saved, so memory matches what is stored.
             let _ = self.load();
             return Err(e);
         }
-        Ok(entry)
+        Ok(entries)
     }
 
     /// Add a record of an app-defined kind. The text is the payload.
     pub fn add(&mut self, kind: &str, text: &str) -> Result<Entry, Error> {
         self.write_entry(EntryClass::Data, kind, text.as_bytes())
+    }
+
+    /// Add many records of one kind at once, for bringing in old records. The
+    /// history is opened once, not once for each (G-190), and they are saved
+    /// together: all of them or none.
+    pub fn add_many(&mut self, kind: &str, texts: &[&str]) -> Result<usize, Error> {
+        if texts.is_empty() {
+            return Ok(0);
+        }
+        let signer = Ed25519Signer::from_seed(self.device.seed);
+        let payloads: Vec<&[u8]> = texts.iter().map(|t| t.as_bytes()).collect();
+        let written = self.write_entries(&signer, EntryClass::Data, kind, &payloads, None)?;
+        Ok(written.len())
     }
 
     /// What a new device shows an admin, before it is in any circle.
@@ -893,7 +1006,9 @@ impl Profile {
         self.restore_turn(store)?;
         // A long directory is listed whole only now and then; in between each
         // author's directory is asked for what comes after what we hold (G-151).
-        let delta = self.use_delta_listing()?;
+        // Each place a device syncs with has its own notes (G-413).
+        let place = store.place();
+        let delta = self.use_delta_listing(&place, store.answers_heads())?;
         // Keys left for this device by an admin, used to find folders (G-250).
         let mut hints = Keys::new();
         let mut looked = false;
@@ -946,7 +1061,11 @@ impl Profile {
         self.note_heads_seen()?;
         self.maybe_heartbeat()?;
         let keys = self.keys.clone();
-        let through = if delta { self.pushed_through()? } else { 0 };
+        let through = if delta {
+            self.pushed_through(&place)?
+        } else {
+            0
+        };
         let c = self.need_circle()?;
         // Our own log, and the recovery member's: a device restored from the
         // words writes as the recovery member once, and must carry that entry.
@@ -1000,35 +1119,38 @@ impl Profile {
             // so a new phone or a restore makes a few requests and not one per
             // sync we ever had (G-152). Each pass uploads the small ones again
             // inside a bigger one, so it is not done more often.
-            let last = self.store.kv_get("last_compaction")?;
-            let due = last
-                .and_then(|v| v.get(..8).and_then(|b| b.try_into().ok()))
-                .map(u64::from_be_bytes)
-                .is_none_or(|t| now_ms().saturating_sub(t) >= FULL_LISTING_EVERY_MS);
-            if due {
+            let note = format!("last_compaction/{place}");
+            if self.a_day_since(&note)? {
                 self.compact_store(store)?;
-                self.store
-                    .kv_set("last_compaction", &now_ms().to_be_bytes())?;
+                self.store.kv_set(&note, &now_ms().to_be_bytes())?;
             }
         }
-        self.store
-            .kv_set("pushed_through", &now_in_store.to_be_bytes())?;
+        self.store.kv_set(
+            &format!("pushed_through/{place}"),
+            &now_in_store.to_be_bytes(),
+        )?;
         if !delta {
-            self.store
-                .kv_set("last_full_listing", &now_ms().to_be_bytes())?;
+            self.store.kv_set(
+                &format!("last_full_listing/{place}"),
+                &now_ms().to_be_bytes(),
+            )?;
         }
         // The recovery pointer is a body of over a kilobyte that the store refuses
-        // when it already has it. Send it when it is new, and on the daily whole
-        // listing in case the store was changed or lost it (G-155).
+        // when it already has it. Send it when it is new, and once a day in case
+        // the store was changed or lost it (G-155). The note is the time it was
+        // sent, then what was sent.
         let want = self.pointer_state()?;
+        let note = format!("pointer_published/{place}");
         let have = self
             .store
-            .kv_get("pointer_published")?
-            .and_then(|v| String::from_utf8(v).ok());
-        if !delta || want != have {
+            .kv_get(&note)?
+            .and_then(|v| String::from_utf8(v.get(8..)?.to_vec()).ok());
+        if want != have || self.a_day_since(&note)? {
             self.publish_pointer(store)?;
             if let Some(w) = &want {
-                self.store.kv_set("pointer_published", w.as_bytes())?;
+                let mut v = now_ms().to_be_bytes().to_vec();
+                v.extend_from_slice(w.as_bytes());
+                self.store.kv_set(&note, &v)?;
             }
         }
         self.leave_keys(store, false)?;
@@ -1055,34 +1177,49 @@ impl Profile {
         .map_err(|e| Error::Storage(e.to_string()))
     }
 
-    /// Whether this sync may ask for names after what we hold, and not list
-    /// whole directories. Only when a directory is long enough for that to pay,
-    /// when we know how much of our own log the store holds, and when a whole
-    /// listing was done within the last day (it finds a segment the store lost,
-    /// and one that starts before what we hold). Anything that changes the store
-    /// clears the two notes this reads.
-    fn use_delta_listing(&self) -> Result<bool, Error> {
-        let be = |v: Vec<u8>| {
-            v.get(..8)
-                .and_then(|b| b.try_into().ok())
-                .map(u64::from_be_bytes)
-        };
-        let last_full = self.store.kv_get("last_full_listing")?.and_then(be);
-        let through = self.pushed_through()?;
-        let long = self.store.seen_all()?.len() >= DELTA_MIN_FILES;
-        Ok(long
-            && through > 0
-            && last_full.is_some_and(|t| now_ms().saturating_sub(t) < FULL_LISTING_EVERY_MS))
-    }
-
-    /// How much of our own log the store held after the last whole listing or
-    /// push. Zero when unknown.
-    fn pushed_through(&self) -> Result<u64, Error> {
+    /// The time a note starts with, if it has one.
+    fn noted_ms(&self, note: &str) -> Result<Option<u64>, Error> {
         Ok(self
             .store
-            .kv_get("pushed_through")?
+            .kv_get(note)?
             .and_then(|v| v.get(..8).and_then(|b| b.try_into().ok()))
-            .map_or(0, u64::from_be_bytes))
+            .map(u64::from_be_bytes))
+    }
+
+    /// True when `note` is missing or older than a day.
+    fn a_day_since(&self, note: &str) -> Result<bool, Error> {
+        Ok(self
+            .noted_ms(note)?
+            .is_none_or(|t| now_ms().saturating_sub(t) >= FULL_LISTING_EVERY_MS))
+    }
+
+    /// Whether this sync may ask `place` for names after what we hold, and not
+    /// list whole directories. Only when that pays (a long directory, or a place
+    /// that answers "what is newest" in one question), when we know how much of
+    /// our own log the place holds, and when a whole listing was done within the
+    /// last day (it finds a segment the store lost, and one that starts before
+    /// what we hold). Anything that changes the place clears the notes this reads.
+    fn use_delta_listing(&self, place: &str, cheap_heads: bool) -> Result<bool, Error> {
+        if self.a_day_since(&format!("last_full_listing/{place}"))? {
+            return Ok(false);
+        }
+        let me = self.device_id();
+        let nothing_of_ours = self
+            .circle
+            .as_ref()
+            .is_some_and(|c| c.log().head_seq(&me) == 0);
+        if self.pushed_through(place)? == 0 && !nothing_of_ours {
+            return Ok(false);
+        }
+        Ok(cheap_heads || self.store.seen_all()?.len() >= DELTA_MIN_FILES)
+    }
+
+    /// How much of our own log `place` held after the last whole listing or
+    /// push. Zero when unknown.
+    fn pushed_through(&self, place: &str) -> Result<u64, Error> {
+        Ok(self
+            .noted_ms(&format!("pushed_through/{place}"))?
+            .unwrap_or(0))
     }
 
     /// Write a bundle of everything this device holds, for sending by hand.
@@ -1159,12 +1296,18 @@ impl Profile {
 
     /// The history that counts, oldest first, with text payloads shown as text.
     pub fn list(&self) -> Result<Vec<Row>, Error> {
+        Ok(self.list_newest(usize::MAX)?.1)
+    }
+
+    /// The newest `n` rows of [`Profile::list`], oldest first, and how many
+    /// there are in all.
+    pub fn list_newest(&self, n: usize) -> Result<(usize, Vec<Row>), Error> {
         let c = self.need_circle()?;
-        Ok(c.valid_replay()
+        let (total, entries) = c.newest_valid(n, |e| {
+            e.header.class == EntryClass::Data && !e.header.kind.starts_with("kibiina.")
+        });
+        let rows = entries
             .into_iter()
-            .filter(|e| {
-                e.header.class == EntryClass::Data && !e.header.kind.starts_with("kibiina.")
-            })
             .map(|e| Row {
                 author: e.header.author,
                 seq: e.header.seq,
@@ -1174,7 +1317,8 @@ impl Profile {
                     |p| String::from_utf8_lossy(p).into_owned(),
                 ),
             })
-            .collect())
+            .collect();
+        Ok((total, rows))
     }
 
     /// This device's key on the hub road: the X25519 secret inside its
@@ -1243,10 +1387,12 @@ impl Profile {
 
 /// The newest control entry we hold, in replay order.
 pub(crate) fn newest_control(c: &Circle) -> Option<EntryId> {
-    c.log()
-        .replay()
-        .into_iter()
-        .rev()
-        .find(|e| e.header.class == EntryClass::Control)
+    // The last control entry in replay order. The state has judged every one of
+    // them, so only they are looked at: this runs on every write (G-190).
+    c.state()
+        .status
+        .keys()
+        .filter_map(|id| c.log().get(id))
+        .max_by_key(|e| e.order_key())
         .map(|e| e.id)
 }

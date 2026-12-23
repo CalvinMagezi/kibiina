@@ -5,6 +5,8 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::time::{Duration, Instant};
 
+/// On a page of a listing: there are names after the last one here.
+pub const MORE_HEADER: &str = "x-kibiina-more";
 /// A request or response head is never longer than this.
 pub const MAX_HEAD: usize = 8 * 1024;
 /// A head never has more header lines than this.

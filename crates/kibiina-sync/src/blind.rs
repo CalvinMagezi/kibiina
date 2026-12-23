@@ -1,5 +1,6 @@
 //! Blind stores: write once, read, list. Nothing else.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -53,6 +54,40 @@ pub trait BlindStore {
             .filter(|n| n.as_str() > after)
             .collect())
     }
+
+    /// True when [`Self::heads`] costs far less than listing each directory,
+    /// which is the case over a network.
+    fn answers_heads(&self) -> bool {
+        false
+    }
+
+    /// The last name, in sort order, of every directory under `prefix`: one
+    /// question that says which authors have something new (G-155).
+    fn heads(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        Ok(newest_per_dir(self.list(prefix)?))
+    }
+
+    /// A name for where this store is, so a device keeps its notes about one
+    /// place apart from its notes about another (G-413). Empty when a device
+    /// has only one place.
+    fn place(&self) -> String {
+        String::new()
+    }
+}
+
+/// Of `names`, the last one in sort order in each directory. Sorted.
+pub fn newest_per_dir(names: Vec<String>) -> Vec<String> {
+    let mut newest: BTreeMap<String, String> = BTreeMap::new();
+    for n in names {
+        let dir = n.rfind('/').map_or("", |i| &n[..i]).to_string();
+        let held = newest.entry(dir).or_default();
+        if n > *held {
+            *held = n;
+        }
+    }
+    let mut out: Vec<String> = newest.into_values().collect();
+    out.sort();
+    out
 }
 
 /// A borrowed store is a store, so two devices can share one in a test.
@@ -71,6 +106,18 @@ impl<T: BlindStore + ?Sized> BlindStore for &T {
 
     fn list_after(&self, prefix: &str, after: &str) -> Result<Vec<String>, StoreError> {
         (**self).list_after(prefix, after)
+    }
+
+    fn answers_heads(&self) -> bool {
+        (**self).answers_heads()
+    }
+
+    fn heads(&self, prefix: &str) -> Result<Vec<String>, StoreError> {
+        (**self).heads(prefix)
+    }
+
+    fn place(&self) -> String {
+        (**self).place()
     }
 }
 
@@ -138,6 +185,10 @@ impl DirBlindStore {
 }
 
 impl BlindStore for DirBlindStore {
+    fn place(&self) -> String {
+        format!("dir:{}", self.root.display())
+    }
+
     fn put_if_absent(&self, name: &str, bytes: &[u8]) -> Result<bool, StoreError> {
         validate_name(name)?;
         let target = self.path_of(name);

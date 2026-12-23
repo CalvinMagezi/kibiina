@@ -208,7 +208,8 @@ impl Profile {
         let circle = c.id();
         let now = now_ms();
         for (name, agreement, keys) in work {
-            let note = format!("left/{name}");
+            // Noted for each place, so a second copy is not left out (G-413).
+            let note = format!("left/{}/{name}", store.place());
             let lately = self
                 .store
                 .kv_get(&note)?

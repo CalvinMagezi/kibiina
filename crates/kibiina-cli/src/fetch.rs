@@ -7,10 +7,11 @@ use std::io::{BufRead, IsTerminal, Read, Write};
 use std::path::Path;
 
 use kibiina_node::Profile;
-use kibiina_node::keep::Needed;
+use kibiina_node::keep::{Needed, Roads};
+use kibiina_node::keep_history::Brought;
 use kibiina_sync::BlindStore;
 
-use crate::hub;
+use crate::{hub, kept};
 
 /// Above this a person at a screen is asked before the hub is read.
 const ASK_ABOVE: u64 = 5_000_000;
@@ -49,7 +50,96 @@ fn agree(needed: &Needed, yes: bool) -> bool {
     read.is_ok() && said_yes(&line)
 }
 
-pub fn run(p: &Profile, home: &Path, root: &Path, yes: bool) -> Result<(), String> {
+/// Bytes free where `path` is, or would be once made. `None` where the system
+/// cannot be asked, and then nothing is checked.
+fn free_bytes(path: &Path) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        let real = path
+            .ancestors()
+            .find(|p| !p.as_os_str().is_empty() && p.exists())
+            .unwrap_or(Path::new("."));
+        let v = rustix::fs::statvfs(real).ok()?;
+        Some(v.f_bavail.saturating_mul(v.f_frsize))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+/// `kibiina bring-back`: one old version of a kept file, into a new file.
+pub fn bring_back(
+    p: &Profile,
+    home: &Path,
+    path: &str,
+    version: &str,
+    dest: &Path,
+    yes: bool,
+    ignore_space: bool,
+) -> Result<(), String> {
+    let roads = hub::roads(p, home).unwrap_or_default();
+    let free: Vec<&dyn BlindStore> = roads
+        .iter()
+        .filter(|r| r.stats.is_none())
+        .map(|r| r.store.as_ref())
+        .collect();
+    let paid = roads.iter().find(|r| r.stats.is_some());
+    let stats = paid.and_then(|r| r.stats.clone());
+    let mut word = None;
+    let got = p
+        .keep_bring_back(
+            path,
+            version,
+            dest,
+            &Roads {
+                free: &free,
+                paid: paid.map(|r| r.store.as_ref()),
+                room: (!ignore_space).then_some(&free_bytes),
+            },
+            &mut |needed| {
+                let go = paid.is_none() || agree(needed, yes);
+                if go {
+                    word = Some(hub::Ticker::for_person(stats.clone()));
+                }
+                go
+            },
+        )
+        .map_err(|e| crate::friendly::plain(&e))?;
+    drop(word);
+    match got {
+        Brought::Written => {
+            println!("Done. {version} of {path} is in {}.", dest.display());
+            Ok(())
+        }
+        Brought::Declined => {
+            println!("Nothing was fetched.");
+            Ok(())
+        }
+        Brought::Retired(ms) => Err(format!(
+            "that old version was retired on {}: `kibiina sweep` removed it to save space, and it cannot be brought back from here",
+            kept::date(ms)
+        )),
+        Brought::NotHere => Err(
+            "its pieces are not on this device or in the shared place yet: run `kibiina sync`, or `kibiina sync` on the device that kept it, then try again"
+                .into(),
+        ),
+        Brought::NoRoom(need, free) => Err(format!(
+            "not enough space: it needs about {} and {} is free. Free some, or add --ignore-space",
+            hub::human_bytes(need),
+            hub::human_bytes(free)
+        )),
+    }
+}
+
+pub fn run(
+    p: &Profile,
+    home: &Path,
+    root: &Path,
+    yes: bool,
+    ignore_space: bool,
+) -> Result<(), String> {
     let roads = hub::roads(p, home).unwrap_or_default();
     let free: Vec<&dyn BlindStore> = roads
         .iter()
@@ -62,8 +152,13 @@ pub fn run(p: &Profile, home: &Path, root: &Path, yes: bool) -> Result<(), Strin
     let used_before = stats.as_ref().map(|s| s.snapshot());
 
     let mut word = None;
+    let places = Roads {
+        free: &free,
+        paid: paid.map(|r| r.store.as_ref()),
+        room: (!ignore_space).then_some(&free_bytes),
+    };
     let r = p
-        .keep_fetch_asking(root, &free, paid.map(|r| r.store.as_ref()), &mut |needed| {
+        .keep_fetch_asking(root, &places, &mut |needed| {
             // Without a hub there is nothing to pay for and nothing to say.
             let go = paid.is_none() || agree(needed, yes);
             if go {
@@ -111,6 +206,21 @@ pub fn run(p: &Profile, home: &Path, root: &Path, yes: bool) -> Result<(), Strin
     }
     for (path, why) in &r.skipped {
         println!("  left alone: {path} ({why})");
+    }
+    for n in &r.no_room {
+        println!(
+            "  no room: {} (needs about {}, {} is free). Free some space, or add --ignore-space.",
+            n.path,
+            hub::human_bytes(n.need),
+            hub::human_bytes(n.free)
+        );
+    }
+    let names = kept::names(p);
+    for other in &r.rivals {
+        println!(
+            "  changed on two devices apart: {}",
+            kept::apart(other, &names)
+        );
     }
     Ok(())
 }

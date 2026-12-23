@@ -1130,6 +1130,45 @@ fn sweep_removes_old_versions_only_when_told() {
     );
 }
 
+/// ADR-0049: `list` says what happened to a kept file, and an old version is
+/// listed and brought back into a new file, never over one.
+#[test]
+fn an_old_version_of_a_kept_file_is_listed_and_brought_back() {
+    let base = scratch("versions");
+    std::fs::create_dir_all(base.join("src")).unwrap();
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home, src, old) = (p("a"), p("src"), p("old.txt"));
+    assert_eq!(kibiina(&["init", "farm", "--home", &home]).0, Some(0));
+    for text in ["six litres", "nine litres"] {
+        std::fs::write(base.join("src/book.txt"), text).unwrap();
+        assert_eq!(kibiina(&["keep", &src, "--home", &home]).0, Some(0));
+    }
+
+    let (_, out, _) = kibiina(&["list", "--home", &home]);
+    assert!(out.contains("book.txt, saved (11 bytes)"), "{out}");
+    assert!(!out.contains("chunk") && !out.contains("over "), "{out}");
+
+    let (_, out, _) = kibiina(&["versions", "--home", &home]);
+    assert!(out.contains("book.txt"), "{out}");
+    let (code, out, err) = kibiina(&["versions", "book.txt", "--home", &home]);
+    assert_eq!(code, Some(0), "{err}");
+    let oldest = out
+        .lines()
+        .rfind(|l| l.starts_with("  "))
+        .and_then(|l| l.split_whitespace().next())
+        .expect("a version line")
+        .to_string();
+
+    let args = ["bring-back", "book.txt", &oldest, &old, "--home", &home];
+    let (code, _, err) = kibiina(&args);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(std::fs::read_to_string(&old).unwrap(), "six litres");
+    let (code, _, err) = kibiina(&args);
+    assert_ne!(code, Some(0));
+    assert!(err.contains("nothing is written over"), "{err}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// Stops a background command when the test ends, however it ends.
 struct Kill(std::process::Child);
 
@@ -1376,5 +1415,29 @@ fn a_device_is_let_in_only_after_the_numbers_are_compared() {
         !err.contains('\u{1b}') && !err.contains('\u{202e}'),
         "{err:?}"
     );
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn old_records_come_in_from_a_file_one_on_each_line() {
+    let base = scratch("from");
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home, lines) = (p("a"), p("book.txt"));
+    assert_eq!(kibiina(&["init", "farm", "--home", &home]).0, Some(0));
+    std::fs::write(
+        &lines,
+        "\u{feff}12 litres\r\n\r\n  sold a calf  \nbought feed\n",
+    )
+    .unwrap();
+    let (code, out, err) = kibiina(&["add", "farm.note", "--from", &lines, "--home", &home]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(out.contains("Saved 3 records."), "{out}");
+    let (_, out, _) = kibiina(&["list", "--home", &home]);
+    for text in ["12 litres", "sold a calf", "bought feed"] {
+        assert!(out.contains(text), "{out}");
+    }
+    let (code, _, err) = kibiina(&["add", "farm.note", "x", "--from", &lines, "--home", &home]);
+    assert_ne!(code, Some(0));
+    assert!(err.contains("not both"), "{err}");
     let _ = std::fs::remove_dir_all(&base);
 }

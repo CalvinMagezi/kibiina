@@ -161,3 +161,34 @@ for a cheap phone (G-027, G-036, G-037 stay open).
 | `lab-run.sh` on the Note 10 | 68 s in all (500 record device check 41 s) |
 | `lab-run.sh` on the Intel Mac and the Apple chip Mac | 37 s and 15 s |
 | `sync` on the Note with Wi-Fi off, until it gives up | 91 s |
+
+## Cheap-phone speed (2026-12-23)
+
+Chromium headless on the cloud reference machine, 20,000 records written on the
+device, processor slowed with the developer tools. Slowed 12x gives the same open
+time as the A32 did (G-272), so it is the stand-in used here. It is still not a
+phone: each row needs one to confirm it.
+
+| At 12x slower, 20,000 records | Before | After |
+|-------------------------------|--------|-------|
+| Open the app until it can be used | 11.1 s | 6.1 s |
+| Of that: read IndexedDB / the engine | 1.2 s / 5.8 s | 1.2 s / 3.4 s |
+| Draw the list again after a change | 13.8 s (all records) | 0.12 s (newest 100) |
+| Add one record, until it is on the screen | 28 s | 0.17 s |
+| Check every signature (`check`, or a new device) | 36 s | 27 s |
+| Sync with nothing new | not measured | 0.2 s |
+| A new device's first sync of them | not measured | 38 s, page held |
+| WebAssembly gzipped | 278 KB | 338 KB |
+
+At 50,000 records after the changes: 2.3 s, 5.2 s and 13 s to open at 1x, 4x and
+12x.
+
+What changed: the hashing, opening and signature crates are built for speed
+(`opt-level` 3) and the core crates at 2, with the rest still built for size. The
+ledger draws the newest 100 records and more on asking. A write finds the newest
+control entry among the control entries, not by sorting the history.
+
+Native, release build, same machine: 20,000 records brought in with
+`add --from` in 1.7 s (one at a time, 1,000 took 30 s before, G-190), one `add` on
+top of them 0.14 s, `list` 0.18 s.
+
