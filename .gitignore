@@ -36,3 +36,10 @@ __pycache__/
 *.sqlite
 *.sqlite3
 *.circle
+
+# Android build output (the APK and the engine libraries are binaries).
+/apps/android/.gradle/
+/apps/android/build/
+/apps/android/app/build/
+/apps/android/.kotlin/
+/apps/android/local.properties
