@@ -33,7 +33,7 @@ hash over every part's content hash. This is the app's layer, not the protocol's
 - **Resumable.** Unsent chunks stay on the device until the store has them. Chunks are uploaded with put-if-absent, so a cut upload restarts and nothing is stored twice.
 - **Deduplicating.** The same photo added twice stores its chunks once.
 - **Verifiable.** A fetched chunk is hashed against its name, then opened, and the whole is checked against the content hash. A damaged chunk is refused and never cached or shown.
-- **Bounded.** v0 has a budget per device, a setting of the app (default 256 MB of what that device added). A budget set by an admin in the circle is not built (G-045).
+- **Bounded.** v0 has a budget per device, a setting of the app (default 256 MB of what that device added). A budget set by an admin in the circle is not built (G-045). A hub gives each member device a share of its own, outside the protocol (ADR-0045).
 
 ## Limits and gaps to watch
 

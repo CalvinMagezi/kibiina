@@ -43,7 +43,7 @@ use kibiina_core::hex;
 use kibiina_core::hlc::is_clock_suspect;
 use kibiina_core::ids::{DeviceId, EntryId, Epoch};
 use kibiina_crypto::Suite;
-use kibiina_sync::BlindStore;
+use kibiina_sync::{BlindStore, StoreError};
 
 use crate::blob::{
     BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, SMALL_CHUNK_BYTES, chunk_size, content_hash,
@@ -154,6 +154,30 @@ pub struct KeepReport {
 }
 
 /// What `keep_free_sent` did.
+/// What [`Profile::keep_send_chunks`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct SentPieces {
+    pub sent: usize,
+    /// Pieces the store had no room for. They stay here and go later.
+    pub held_back: u64,
+    pub why: Option<kibiina_sync::NoRoom>,
+}
+
+/// One more piece that waits on this device.
+fn add_waiting(w: &mut Waiting, meta: &fs::Metadata) {
+    w.pieces += 1;
+    w.bytes += meta.len();
+    let made = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64);
+    w.oldest_ms = match (w.oldest_ms, made) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    };
+}
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct FreeReport {
     /// Sealed pieces removed from this device, and the bytes they held.
@@ -684,15 +708,18 @@ impl Profile {
     }
 
     /// Send the pieces held on this device to the store. Safe to repeat and to
-    /// cut off: a piece already there is left alone. Returns how many were sent.
-    pub fn keep_send_chunks(&self, store: &dyn BlindStore) -> Result<usize, Error> {
+    /// cut off: a piece already there is left alone. A store with no room for a
+    /// piece (ADR-0045) is not an error: the piece stays here, is counted, and
+    /// goes in a later round.
+    pub fn keep_send_chunks(&self, store: &dyn BlindStore) -> Result<SentPieces, Error> {
         let root = self.dir.join("chunks");
+        let mut out = SentPieces::default();
         let Ok(epochs) = fs::read_dir(&root) else {
-            return Ok(0); // nothing was ever kept here
+            return Ok(out); // nothing was ever kept here
         };
         // Sending a retired piece again would undo the sweep and cost data.
         let retired = self.keep_retired_pieces()?;
-        let mut sent = 0;
+        let mut held = Waiting::default();
         for e in epochs {
             let e = e.map_err(io)?;
             let Some(n) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
@@ -715,15 +742,48 @@ impl Profile {
                     continue;
                 }
                 let bytes = fs::read(f.path()).map_err(io)?;
-                if store
-                    .put_if_absent(&format!("{dir}{name}"), &bytes)
-                    .map_err(|x| Error::Storage(x.to_string()))?
-                {
-                    sent += 1;
+                match store.put_if_absent(&full, &bytes) {
+                    Ok(true) => out.sent += 1,
+                    Ok(false) => {}
+                    Err(StoreError::NoRoom(why)) => {
+                        out.why = Some(why);
+                        let meta = f.metadata().map_err(io)?;
+                        add_waiting(&mut held, &meta);
+                    }
+                    Err(x) => return Err(Error::Storage(x.to_string())),
                 }
             }
         }
-        Ok(sent)
+        out.held_back = held.pieces;
+        self.note_held_back(&store.place(), &held)?;
+        Ok(out)
+    }
+
+    /// What the last send to `place` had to leave here for want of room, for
+    /// `status` on a device that has no folder to look in.
+    pub fn keep_held_back(&self, place: &str) -> Result<Waiting, Error> {
+        let mut w = Waiting::default();
+        if let Some(v) = self.store.kv_get(&format!("held_back/{place}"))?
+            && v.len() == 24
+        {
+            let at = |i: usize| u64::from_be_bytes(v[i..i + 8].try_into().unwrap_or_default());
+            w.pieces = at(0);
+            w.bytes = at(8);
+            w.oldest_ms = (at(16) > 0).then(|| at(16));
+        }
+        Ok(w)
+    }
+
+    fn note_held_back(&self, place: &str, w: &Waiting) -> Result<(), Error> {
+        let key = format!("held_back/{place}");
+        if w.pieces == 0 && self.store.kv_get(&key)?.is_none() {
+            return Ok(());
+        }
+        let mut v = Vec::with_capacity(24);
+        for n in [w.pieces, w.bytes, w.oldest_ms.unwrap_or(0)] {
+            v.extend_from_slice(&n.to_be_bytes());
+        }
+        self.store.kv_set(&key, &v)
     }
 
     /// Give back the space the sealed copies of kept files take on this device
@@ -828,17 +888,7 @@ impl Profile {
                     continue;
                 }
                 let meta = f.metadata().map_err(io)?;
-                w.pieces += 1;
-                w.bytes += meta.len();
-                let made = meta
-                    .modified()
-                    .ok()
-                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                    .map(|d| d.as_millis() as u64);
-                w.oldest_ms = match (w.oldest_ms, made) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                };
+                add_waiting(&mut w, &meta);
             }
         }
         Ok(w)

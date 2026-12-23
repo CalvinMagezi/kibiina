@@ -66,7 +66,7 @@ In order of value to the farm:
 - [ ] **Sign releases** (G-067, Q32, ADR-0025). Built: the installer checks `SHA256SUMS.sig` and `scripts/sign-sums.sh` signs. Waiting on the maintainer: say yes to ADR-0025, make the key (`docs/RELEASING.md`, "The release key") and commit `release/allowed_signers`. Then **release the browser bundle** (G-069).
 - [~] **Open time** (G-027, G-037). Done in code: a sealed note of what the device already checked (ADR-0022), 4.2 s to 2.3 s in Chromium, 16.8 s to 8.1 s slowed. Open: the floor (G-090), the first sync of a blank device (G-092), a real phone (G-043).
 - [x] **Health for devices that only read** (G-031) and **unsent photos as a health risk** (G-044). Done in code (ADR-0022). Open: a reminder in the apps (G-095) and the maintainers' yes on reader heartbeats (G-093).
-- [ ] **Admin-set picture budget** (G-045) and **delete a photo** (G-047).
+- [ ] **Admin-set picture budget** (G-045; the hub has a share for each device, ADR-0045, but no budget travels in the circle) and **delete a photo** (G-047).
 - [ ] **Hide the words as they are typed** (G-035) in the command line.
 - [ ] **Smaller library** (G-040). About seventeen calls today. Cut it to what the farm app uses.
 - [x] **Per-author storage cap** (G-022). Done for entries that do not count (ADR-0022). Live writers are G-096.

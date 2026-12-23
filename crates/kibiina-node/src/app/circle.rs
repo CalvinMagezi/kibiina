@@ -28,7 +28,7 @@ use super::install::{Checked, Installer, Refusal};
 use super::keys::{KeyChange, MAX_CHANGES, follow};
 use super::release::{Carried, Manifest, SignedRelease};
 use crate::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, chunk_size};
-use crate::keep::write_atomic;
+use crate::keep::{SentPieces, write_atomic};
 use crate::profile::{Profile, io};
 
 pub const KIND_RELEASE: &str = "app.release";
@@ -285,7 +285,7 @@ impl Profile {
     }
 
     /// Send the file pieces held here to the store (same pieces as `keep`).
-    pub fn app_send_chunks(&self, store: &dyn BlindStore) -> Result<usize, Error> {
+    pub fn app_send_chunks(&self, store: &dyn BlindStore) -> Result<SentPieces, Error> {
         self.keep_send_chunks(store)
     }
 

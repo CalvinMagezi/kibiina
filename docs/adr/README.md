@@ -44,7 +44,7 @@ says it supersedes the old one.
 | 0042 | A wrong clock must not decide which version is the latest | accepted |
 | 0043 | Change the hub's secret after a removal, and keep the lattice KEM for later | accepted, amends 0023 |
 | 0044 | A sleeping next key, so a lost or stolen publisher key is not the end | accepted, built, amends 0033 |
-| 0045 | Give each device a share of the hub, and never turn records away for pictures | proposed |
+| 0045 | Give each device a share of the hub, and never turn records away for pictures | accepted |
 | 0046 | Keys in the browser are locked with a key that cannot be exported | accepted, amends 0015 |
 | 0047 | The hub slows a wrong try and shuts nobody out, takes a short owner number, and lets an admin raise a level | proposed |
 | 0048 | An update that fails safely | proposed |

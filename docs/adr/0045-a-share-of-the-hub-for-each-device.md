@@ -1,7 +1,7 @@
 # ADR-0045: Give each device a share of the hub, and never turn records away for pictures
 
-Status: proposed. Not accepted and not built. It answers G-045 and the hub side
-of G-096, and names G-394.
+Status: accepted by the maintainer on 2026-12-23 and built (`kibiina-net`,
+`share.rs`). It answers G-394 and the hub side of G-045 and G-096.
 
 ## The problem
 
@@ -28,7 +28,7 @@ thing that cannot be taken again.
 | A budget each writing device obeys | Easy | Stops only honest, working devices |
 | **A share enforced by the hub** | The hub knows who is calling (ADR-0023) and sees every byte. No protocol change | Protects the hub road only |
 
-## Recommendation
+## Decision
 
 Enforce it at the hub.
 
@@ -41,8 +41,26 @@ Enforce it at the hub.
 3. The person starting the hub can change both numbers, or turn them off. A named
    device can be given more, for a backup job.
 4. A refused upload says why in plain words. The pictures stay on the phone and
-   are sent later, and health already turns amber when they wait (ADR-0022).
+   are sent later, and health turns amber when they wait (ADR-0022).
 5. The roster carries no new field at first. The numbers are settings of the hub.
+
+## As built
+
+* The hub tells pictures from records by name: `blobs/` is pictures and kept
+  files, everything else is records.
+* The room kept for records is 128 MiB, or an eighth of a limit under 1 GiB.
+* A named device has no share at all (`--no-share <number>`), rather than a
+  larger one of its own.
+* The count is by the hub's clock, by whole days, in `hub.shares`. A clock that
+  ran ahead and was put right cannot keep a device out for good. A wrong clock,
+  a deleted file or a damaged one only gives a share back early.
+* An upload in flight holds its whole size, so many connections at once cannot
+  pass a share.
+* A client that was turned away sends no more of that kind for an hour.
+* A status on a device with a hub and no folder counts the pictures the hub had
+  no room for at the last sync, so health can turn amber without asking the hub.
+* A file named like a directory is refused (G-475): without that, one small
+  upload by any member would have blocked everyone's, shares or not.
 
 ## Consequences
 
@@ -59,7 +77,8 @@ A real circle hits the default share in honest use, a hub is run for people who
 do not trust each other (then shares must be visible and set by the circle), or
 circles mostly sync by folder.
 
-## Question for the maintainer
+## The question that was asked
 
 Is a share enforced by the hub enough (records always get through, no protocol
 change), or must the limit travel inside the circle so every store follows it?
+The maintainer said yes to the hub.

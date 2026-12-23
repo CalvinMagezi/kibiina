@@ -59,7 +59,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "hub",
-        "serve sealed files to your other devices: hub [--lan] [--plain] [--expect NUMBER] [--owner KEY] [--dir D] [--max-bytes N] [--every SECONDS] [--new-secret]",
+        "serve sealed files to your other devices: hub [--lan] [--plain] [--expect NUMBER] [--owner KEY] [--dir D] [--max-bytes N] [--share-pictures N] [--share-records N] [--no-share NUMBER] [--records-room N] [--every SECONDS] [--new-secret]",
         "",
     ),
     (
@@ -310,11 +310,11 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--expect" => a.hub_opts.expect = Some(value()?),
             "--new-secret" => a.hub_opts.new_secret = true,
             "--allow-host" => a.hub_opts.allow_hosts.push(value()?),
-            "--max-bytes" => {
-                a.hub_opts.max_bytes = Some(value()?.parse().map_err(|_| {
-                    "--max-bytes needs a number of bytes (0 means no limit)".to_string()
-                })?);
-            }
+            "--max-bytes" => a.hub_opts.max_bytes = Some(bytes_arg(flag, &value()?)?),
+            "--records-room" => a.hub_opts.records_room = Some(bytes_arg(flag, &value()?)?),
+            "--share-pictures" => a.hub_opts.share_pictures = Some(bytes_arg(flag, &value()?)?),
+            "--share-records" => a.hub_opts.share_records = Some(bytes_arg(flag, &value()?)?),
+            "--no-share" => a.hub_opts.no_share.push(value()?),
             "--every" => {
                 let n: u64 = value()?
                     .parse()
@@ -330,6 +330,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
         i += 1;
     }
     Ok(a)
+}
+
+fn bytes_arg(flag: &str, value: &str) -> Result<u64, String> {
+    value
+        .parse()
+        .map_err(|_| format!("{flag} needs a number of bytes (0 means no limit)"))
 }
 
 /// A code can be typed or pasted, or sit in a file (`@request.txt`, a file name, or `-`).
@@ -548,8 +554,14 @@ fn sync_road(p: &mut Profile, road: &hub::Road, say_where: bool) -> Result<(), S
     }
     let n = p.keep_send_chunks(road.store.as_ref()).map_err(e)?;
     drop(word);
-    if n > 0 {
-        println!("{n} pieces of kept files were sent.");
+    if n.sent > 0 {
+        println!("{} pieces of kept files were sent.", n.sent);
+    }
+    if let Some(why) = n.why {
+        println!(
+            "{} pieces of pictures and kept files stayed on this device: {why}.",
+            n.held_back
+        );
     }
     if let (Some(s), Some(before)) = (&road.stats, used_before) {
         let now = s.snapshot();
@@ -818,6 +830,11 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 if let Ok(w) = p.keep_waiting(&store) {
                     p.set_waiting(w);
                 }
+            } else if let Some(addr) = p.hub() {
+                // With only a hub, count what it had no room for last time.
+                // Asking the hub would cost data, so this is from the notes.
+                let w = p.keep_held_back(&format!("hub:{addr}")).map_err(e)?;
+                p.set_waiting(w);
             }
             let r = p.status().map_err(e)?;
             for row in &r.rows {
