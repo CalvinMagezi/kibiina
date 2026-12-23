@@ -712,15 +712,3 @@ pub fn verify_proof(code: &str, proof: Vec<u8>) -> Result<String, JsError> {
         v.authors_checked, v.entries_since
     ))
 }
-
-/// Does `signature` sign `manifest` under `public_key`? For the app to check a
-/// release before the person taps "update": the key is pinned in the code that
-/// is already installed, so a new bundle cannot choose its own.
-#[wasm_bindgen(js_name = verifyRelease)]
-pub fn verify_release(manifest: Vec<u8>, signature: Vec<u8>, public_key: Vec<u8>) -> bool {
-    use kibiina_core::crypto::Verifier;
-    let Ok(key) = <[u8; 32]>::try_from(public_key) else {
-        return false;
-    };
-    kibiina_crypto::Ed25519Verifier.verify(&kibiina_core::ids::DeviceId(key), &manifest, &signature)
-}

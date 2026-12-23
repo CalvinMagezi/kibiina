@@ -51,6 +51,7 @@ says it supersedes the old one.
 | 0049 | Kept files: old versions, changes made apart, and a sweep that does not trust dates | accepted |
 | 0050 | Our own Kibiina app for Android, Windows and macOS | accepted |
 | 0052 | A hub that changed its address is found again, with no typing | proposed, amends 0021 and 0023 |
+| 0061 | A guard worker in the browser that only runs whole, signed releases | proposed, amends 0015 and 0034 |
 | 0065 | A carried file can bring a device back | accepted |
 
 Format: Context, Decision, Consequences, and what would make us revisit.
