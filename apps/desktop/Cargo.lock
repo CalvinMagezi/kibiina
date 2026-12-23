@@ -2602,6 +2602,7 @@ dependencies = [
  "kibiina-desktop-core",
  "kibiina-engine",
  "kibiina-node",
+ "kibiina-sync",
  "rfd",
  "tray-icon",
  "winit",
@@ -2649,6 +2650,7 @@ dependencies = [
  "kibiina-core",
  "kibiina-crypto",
  "kibiina-engine",
+ "kibiina-sync",
  "windows-native-keyring-store",
  "windows-registry",
 ]

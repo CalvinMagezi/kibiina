@@ -69,15 +69,12 @@ fn texts(v: &Json, key: &str) -> Vec<String> {
         .collect()
 }
 
-/// Write a file that holds a secret, for this user's eyes only where the
-/// system keeps such a setting. On Windows the person's folders already are.
+/// Write a file that holds a secret where the person chose, such as a code to
+/// carry on a USB stick: for this person only, where the drive can keep others
+/// out (ADR-0059).
 fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?.write_all(bytes)
+    kibiina_sync::private::create_carried(path)?.write_all(bytes)
 }
 
 fn no_params() -> Json {

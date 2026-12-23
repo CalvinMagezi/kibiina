@@ -105,8 +105,12 @@ impl Prefs {
     /// Write beside and rename, so a reader never sees half of it.
     pub fn write(&self, path: &Path) -> io::Result<()> {
         let tmp = path.with_extension("json.tmp");
-        std::fs::write(&tmp, self.to_json().to_string())?;
-        std::fs::rename(tmp, path)
+        // For this person only, and renamed past a scanner that holds the file
+        // for a moment (ADR-0059).
+        let mut file = kibiina_sync::private::create(&tmp)?;
+        io::Write::write_all(&mut file, self.to_json().to_string().as_bytes())?;
+        drop(file);
+        kibiina_sync::place::replace(&tmp, path)
     }
 }
 

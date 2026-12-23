@@ -13,6 +13,7 @@ zeroize = "1"
 kibiina-desktop-core = { path = "../core" }
 kibiina-engine = { path = "../../../crates/kibiina-engine" }
 kibiina-node = { path = "../../../crates/kibiina-node" }
+kibiina-sync = { path = "../../../crates/kibiina-sync" }
 winit = "0.30"
 # Local time for "last sent": reading the time zone safely is not something to
 # write again.
