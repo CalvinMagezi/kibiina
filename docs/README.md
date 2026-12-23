@@ -13,7 +13,7 @@ Pick the line that sounds like you.
 | Building an app on top | `CONSUMERS.md`, `IDEAS.md`, `ESTATE.md`, `../spec/README.md`, `../packages/kibiina-web` |
 | Choosing where the app page and backups live | `HOSTING.md`, `HUB.md` |
 | Cutting a release | `RELEASING.md` |
-| Working on the Kibiina app | `app/PLAN.md`, `app/SCREENS.md`, `app/ENGINE_CONTRACT.md`, `app/DEPENDENCIES.md`, `adr/0050-*` |
+| Working on the Kibiina app | `app/PLAN.md`, `app/SCREENS.md`, `app/ENGINE_CONTRACT.md`, `app/DEPENDENCIES.md`, `app/DESKTOP_TOOLKIT.md`, `adr/0050-*` |
 
 ## What each file is
 
