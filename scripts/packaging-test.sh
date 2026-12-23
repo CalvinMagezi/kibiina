@@ -48,6 +48,12 @@ sh scripts/install.sh --file "$tarball" --sha256 "$want" --dir "$work/bin"
 "$work/bin/kibiina" --version | grep -q '^kibiina '
 test -x "$work/bin/kibiina-device-check"
 
+echo "== the lab kit in the tarball runs from where it was unpacked"
+mkdir "$work/unpacked"
+tar -xzf "$tarball" -C "$work/unpacked"
+unpacked="$work/unpacked/kibiina-$version-$target"
+sh scripts/lab/lab-kit-test.sh "$unpacked/kibiina" "$unpacked/lab"
+
 echo "== a wrong checksum is refused"
 if sh scripts/install.sh --file "$tarball" --sha256 "$(printf '0%.0s' $(seq 1 64))" --dir "$work/bin2" 2>"$work/err"; then
   echo "FAIL: a wrong checksum was accepted" >&2

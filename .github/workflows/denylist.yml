@@ -1,0 +1,72 @@
+name: denylist
+# The private denylist scan, run by main's copy of this file and main's copy of the scanner, so
+# that the secret can live in an environment only `main` may use (G-139, docs/RELEASING.md,
+# "Moving the denylist secret"). Off until the repository variable DENYLIST_FROM_MAIN is "true";
+# until then check.yml does the scan.
+#
+# `workflow_run` runs with main's rights each time `check` starts, for branches and pull requests
+# alike. That is safe only while this job never checks out, builds or runs anything from the other
+# commit: it is fetched and read as data. Keep it so. (`pull_request_target` is not used: GitHub
+# blocks it by default on public repositories since December 2026.)
+on:
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [check]
+    types: [requested]
+
+permissions: {}
+
+concurrency:
+  group: denylist-${{ github.event.workflow_run.head_sha }}
+
+jobs:
+  denylist:
+    name: Denylist scan run from main
+    if: vars.DENYLIST_FROM_MAIN == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: denylist
+    permissions:
+      contents: read
+      pull-requests: read # the title and body of the pull request are scanned too
+      statuses: write # puts the verdict on the commit, where a pull request shows it
+    steps:
+      # No ref: a workflow_run job checks out main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Scan the commits and the pull request text
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PERSONAL_DENYLIST: ${{ secrets.PERSONAL_DENYLIST }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+        run: |
+          status() { # status STATE DESCRIPTION
+            gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state="$1" \
+              -f context="Personal-data scan (denylist, from main)" -f description="$2" \
+              -f target_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          }
+          # Forks are left out, as before: a stranger could otherwise guess at the list, word by word.
+          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then status success "not run for forks"; exit 0; fi
+          status pending "scanning"
+          trap 'status failure "the scan did not pass: open the run"' EXIT
+          if [ -z "$PERSONAL_DENYLIST" ]; then echo "the PERSONAL_DENYLIST secret is not set"; exit 1; fi
+          git cat-file -e "$HEAD_SHA^{commit}" 2>/dev/null || git fetch --quiet --no-tags origin "$HEAD_SHA"
+          # The list of page media that commit adds is read the same way (a text file of hashes).
+          if git cat-file -e "$HEAD_SHA:site/media/SHA256SUMS" 2>/dev/null; then
+            mkdir -p site/media
+            git cat-file blob "$HEAD_SHA:site/media/SHA256SUMS" > "$RUNNER_TEMP/media-sums"
+            cp "$RUNNER_TEMP/media-sums" site/media/SHA256SUMS
+          fi
+          SCAN_REVS="$HEAD_SHA" bash scripts/personal-data-scan.sh --history || {
+            echo "::error::A commit on this branch holds a refused file or line (see above). A pushed branch cannot be cleaned: delete it, make a new one from main and move the good files across."
+            exit 1
+          }
+          # The branch name and the pull request text are public too.
+          printf '%s\n' "$HEAD_BRANCH" > "$RUNNER_TEMP/pr-text"
+          gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/pulls" --jq '.[] | .title, (.body // "")' >> "$RUNNER_TEMP/pr-text"
+          bash scripts/personal-data-scan.sh --text "$RUNNER_TEMP/pr-text"
+          trap - EXIT
+          status success "no listed word found"

@@ -55,11 +55,7 @@ fn too_open(_path: &Path) -> Option<bool> {
 pub fn run(home: &Path, label: &str, ask_hub: bool) -> Result<Findings, String> {
     let e = |e: kibiina_core::Error| crate::friendly::plain(&e);
     let mut f = Findings::default();
-    println!(
-        "kibiina {}  (home: {})",
-        env!("CARGO_PKG_VERSION"),
-        home.display()
-    );
+    println!("kibiina {}  (home: {})", crate::VERSION, home.display());
     println!();
 
     println!("This machine");

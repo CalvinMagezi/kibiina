@@ -168,8 +168,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
 ];
 
+/// The package version, then the source commit in brackets when the build knew it.
+const VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), env!("KIBIINA_BUILD_SUFFIX"));
+
 fn help() {
-    println!("kibiina {}", env!("CARGO_PKG_VERSION"));
+    println!("kibiina {VERSION}");
     println!("Encrypted, replicated logs for small groups. Experimental: do not keep");
     println!("anything here that you cannot afford to lose or leak.");
     println!();
@@ -1344,7 +1347,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "--version" | "-V" => {
-            println!("kibiina {}", env!("CARGO_PKG_VERSION"));
+            println!("kibiina {VERSION}");
             ExitCode::SUCCESS
         }
         _ => {
