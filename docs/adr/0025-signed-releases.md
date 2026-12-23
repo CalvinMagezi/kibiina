@@ -34,6 +34,7 @@ Rejected: GPG (heavy, absent on a Mac, hard to explain), minisign (a new tool on
 ## Consequences
 
 - The next release tag waits for a key ceremony. It takes a few minutes and a USB stick. Until then the workflow refuses to make a release.
+- Added 2026-12-23 (G-488): the Mac tarballs are listed in `SHA256SUMS-macos`, signed the same way, so that a release never waits for a Mac runner. `SHA256SUMS` lists the Linux tarballs and `install.sh`.
 - `SHA256SUMS` now includes `install.sh`. The per-file `.sha256` files stay for the build jobs and for a person with only one tarball.
 - The installer's own filled-in copy had a bug: the release workflow's `sed` rewrote the placeholder inside the "not filled in" test too, so a release installer refused itself (G-165). It is fixed here and the test builds a filled-in copy.
 
