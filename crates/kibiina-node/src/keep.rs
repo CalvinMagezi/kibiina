@@ -22,8 +22,9 @@
 //!   Nothing a person typed is lost by running it.
 //!
 //! The newest entry for a path, in replay order, is the file as the circle
-//! sees it. Two devices that change one file between syncs both stay in the
-//! history, and one wins. No conflict is shown yet (G-057).
+//! sees it. Two devices that change one file apart both stay in the history,
+//! one wins, and each device is told once, with the way to get the other back
+//! (`keep_history`, ADR-0049).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -37,8 +38,14 @@ use kibiina_core::ids::{DeviceId, Epoch};
 use kibiina_crypto::Suite;
 use kibiina_sync::BlindStore;
 
-use crate::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, chunk_size, content_hash};
+use crate::blob::{
+    BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, SMALL_CHUNK_BYTES, chunk_size, content_hash,
+};
 use crate::keep_big::{self, BigRef, KIND_BIG, MAX_BIG_BYTES};
+use crate::keep_history::{
+    self, Brought, KIND_OVER, KIND_RETIRED, Parents, Rival, Seen, VersionId,
+};
+use crate::keep_space::{self, FreeSpace, NoRoom, Wants};
 use crate::profile::{Profile, io};
 
 pub const KIND_FILE: &str = "keep.file";
@@ -46,6 +53,8 @@ pub const KIND_GONE: &str = "keep.gone";
 const MAGIC: &str = "keep/1";
 const MAX_PATH_BYTES: usize = 240;
 const MAX_PART_BYTES: usize = 120;
+/// What sealing adds to a piece.
+const SEAL_BYTES: usize = 16;
 
 /// A file as the circle holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +73,14 @@ impl Kept {
     /// Is the file there, small or big?
     pub fn is_there(&self) -> bool {
         self.file.is_some() || self.big.is_some()
+    }
+
+    /// Bytes in the file. `None` for a removal.
+    pub fn size(&self) -> Option<u64> {
+        self.file
+            .as_ref()
+            .map(|f| f.size)
+            .or(self.big.as_ref().map(|b| b.total))
     }
 
     /// What identifies these bytes: a blob's content hash, or a big file's identity.
@@ -93,6 +110,10 @@ pub(crate) struct KeepLog {
     pub unreadable: usize,
     /// Entries whose key this device does not hold.
     pub unseen: usize,
+    /// What each version was made from, where its writer said.
+    pub parents: Parents,
+    /// Versions a sweep noted as removed: when, and which device said so.
+    pub retired: BTreeMap<VersionId, (u64, DeviceId)>,
 }
 
 /// What `keep` did.
@@ -105,6 +126,12 @@ pub struct KeepReport {
     pub bytes_sealed: u64,
     /// `(path, why)` for files left out.
     pub skipped: Vec<(String, String)>,
+    /// Another device changed these since this folder last had them. What was
+    /// just saved replaces them, and they are still in the history.
+    pub rivals: Vec<Rival>,
+    /// Saved, but this other version still counts as the newest: it is dated
+    /// later, which on a phone usually means a wrong date.
+    pub outranked: Vec<Rival>,
 }
 
 /// What `keep_free_sent` did.
@@ -129,6 +156,29 @@ pub struct FetchReport {
     pub waiting: Vec<String>,
     /// `(path, why)` for files left alone.
     pub skipped: Vec<(String, String)>,
+    /// Files left out because they do not fit on this disk.
+    pub no_room: Vec<NoRoom>,
+    /// Changed apart from what was written, said once.
+    pub rivals: Vec<Rival>,
+}
+
+/// Where a fetch may read from and how much room it has.
+#[derive(Clone, Copy, Default)]
+pub struct Roads<'a> {
+    /// Stores that cost nothing, such as a shared folder.
+    pub free: &'a [&'a dyn BlindStore],
+    /// A store that costs data: a hub. Read last.
+    pub paid: Option<&'a dyn BlindStore>,
+    /// Free disk space, checked before anything is read. `None` checks nothing.
+    pub room: Option<FreeSpace<'a>>,
+}
+
+impl<'a> Roads<'a> {
+    fn all(&self) -> Vec<&'a dyn BlindStore> {
+        let mut stores = self.free.to_vec();
+        stores.extend(self.paid);
+        stores
+    }
 }
 
 /// What a fetch would still have to read from the store that costs money: what
@@ -145,6 +195,33 @@ pub struct Needed {
 enum Write<'a> {
     Small(&'a BlobRef),
     Big(&'a BigRef),
+}
+
+impl<'a> Write<'a> {
+    fn of(k: &'a Kept) -> Option<Self> {
+        match (&k.file, &k.big) {
+            (Some(blob), _) => Some(Write::Small(blob)),
+            (None, Some(big)) => Some(Write::Big(big)),
+            (None, None) => None,
+        }
+    }
+}
+
+/// Names Windows keeps for devices, with or without an ending. Writing to one
+/// there does not make a file, so such a path is not written on Windows.
+fn windows_reserved(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or("").trim_end_matches(' ');
+    let up = stem.to_ascii_uppercase();
+    if ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&up.as_str()) {
+        return true;
+    }
+    let Some(n) = up.strip_prefix("COM").or_else(|| up.strip_prefix("LPT")) else {
+        return false;
+    };
+    matches!(
+        n,
+        "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+    )
 }
 
 /// Check a path from an entry or from the disk.
@@ -347,6 +424,9 @@ fn safe_to_write(root: &Path, rel: &str) -> Result<(), &'static str> {
     let parts: Vec<&str> = rel.split('/').collect();
     let mut at = root.to_path_buf();
     for (i, part) in parts.iter().enumerate() {
+        if cfg!(windows) && windows_reserved(part) {
+            return Err("Windows keeps this name for a device: rename it elsewhere");
+        }
         at.push(part);
         let meta = match fs::symlink_metadata(&at) {
             Ok(m) => m,
@@ -377,9 +457,32 @@ impl Profile {
         let mut log = KeepLog::default();
         for e in c.valid_replay() {
             let kind = e.header.kind.as_str();
-            if e.header.class != EntryClass::Data
-                || (kind != KIND_FILE && kind != KIND_GONE && kind != KIND_BIG)
-            {
+            if e.header.class != EntryClass::Data {
+                continue;
+            }
+            // Notes only explain. One that cannot be read is passed over, and
+            // never stops a sweep.
+            if kind == KIND_OVER || kind == KIND_RETIRED {
+                let Some(payload) = c.log().payload(&e.id) else {
+                    continue;
+                };
+                if kind == KIND_OVER {
+                    for (seq, from) in keep_history::decode_over(payload).unwrap_or_default() {
+                        log.parents
+                            .entry((e.header.author, seq))
+                            .or_default()
+                            .extend(from);
+                    }
+                } else {
+                    for id in keep_history::decode_retired(payload).unwrap_or_default() {
+                        log.retired
+                            .entry(id)
+                            .or_insert((e.header.hlc.wall_ms, e.header.author));
+                    }
+                }
+                continue;
+            }
+            if kind != KIND_FILE && kind != KIND_GONE && kind != KIND_BIG {
                 continue;
             }
             let Some(payload) = c.log().payload(&e.id) else {
@@ -410,18 +513,7 @@ impl Profile {
 
     /// What the circle holds now.
     pub fn keep_view(&self) -> Result<KeepView, Error> {
-        let log = self.keep_log()?;
-        let mut v = KeepView {
-            unreadable: log.unreadable,
-            ..KeepView::default()
-        };
-        for (kept, _) in log.entries {
-            if let Some(h) = kept.identity() {
-                v.history.entry(kept.path.clone()).or_default().insert(h);
-            }
-            v.latest.insert(kept.path.clone(), kept);
-        }
-        Ok(v)
+        Ok(view_of(&self.keep_log()?))
     }
 
     /// Save every new or changed file under `root` as entries. With `prune`,
@@ -429,7 +521,13 @@ impl Profile {
     /// removed. Without it a wrong or empty folder can never erase anything.
     pub fn keep_folder(&mut self, root: &Path, prune: bool) -> Result<KeepReport, Error> {
         let suite = Suite::default();
-        let view = self.keep_view()?;
+        let log = self.keep_log()?;
+        let view = view_of(&log);
+        let mut seen = self.keep_seen(root)?;
+        let mine = self.device_id();
+        let wrote_before = log.entries.iter().any(|(k, _)| k.author == mine);
+        // `(new seq, made from)` and the path of each version written now.
+        let mut made: Vec<(u64, Vec<VersionId>, String)> = Vec::new();
         let (files, skipped) = walk(root)?;
         let mut r = KeepReport {
             skipped,
@@ -446,10 +544,24 @@ impl Profile {
             if meta.len() > MAX_BLOB_BYTES as u64 {
                 let before = view.latest.get(&path).and_then(|k| k.identity());
                 match self.keep_big_file(&path, &full, before)? {
-                    keep_big::Kept::Unchanged => r.unchanged += 1,
+                    keep_big::Kept::Unchanged => {
+                        r.unchanged += 1;
+                        if let Some(k) = view.latest.get(&path) {
+                            seen.hold(&path, (k.author, k.seq));
+                        }
+                    }
                     keep_big::Kept::Skipped(why) => r.skipped.push((path, why)),
-                    keep_big::Kept::Written(bytes) => {
+                    keep_big::Kept::Written(bytes, seq, identity) => {
                         r.bytes_sealed += bytes;
+                        let latest = view.latest.get(&path);
+                        let from = made_from(&seen, &log, &path, latest, mine, wrote_before);
+                        let parents = noted(&log, &seen, latest, from);
+                        if let Some(k) = changed_apart(latest, from, mine, Some(identity)) {
+                            r.rivals.push(Rival::of(k));
+                            seen.tell((k.author, k.seq));
+                        }
+                        made.push((seq, parents, path.clone()));
+                        seen.hold(&path, (mine, seq));
                         if view.latest.get(&path).is_some_and(Kept::is_there) {
                             r.changed += 1;
                         } else {
@@ -462,8 +574,9 @@ impl Profile {
             let bytes = fs::read(&full).map_err(io)?;
             let content = content_hash(&suite.hasher, &bytes);
             let before = view.latest.get(&path).filter(|k| k.is_there());
-            if before.is_some_and(|b| b.identity() == Some(content)) {
+            if let Some(b) = before.filter(|b| b.identity() == Some(content)) {
                 r.unchanged += 1;
+                seen.hold(&path, (b.author, b.seq));
                 continue;
             }
             let blob = if bytes.is_empty() {
@@ -486,7 +599,18 @@ impl Profile {
                 blob
             };
             // The pieces are on this device before the entry that needs them.
-            self.write_entry(EntryClass::Data, KIND_FILE, &encode_file(&path, &blob))?;
+            let written =
+                self.write_entry(EntryClass::Data, KIND_FILE, &encode_file(&path, &blob))?;
+            let seq = written.header.seq;
+            let latest = view.latest.get(&path);
+            let from = made_from(&seen, &log, &path, latest, mine, wrote_before);
+            let parents = noted(&log, &seen, latest, from);
+            if let Some(k) = changed_apart(latest, from, mine, Some(content)) {
+                r.rivals.push(Rival::of(k));
+                seen.tell((k.author, k.seq));
+            }
+            made.push((seq, parents, path.clone()));
+            seen.hold(&path, (mine, seq));
             r.bytes_sealed += bytes.len() as u64;
             if before.is_some() {
                 r.changed += 1;
@@ -497,11 +621,41 @@ impl Profile {
         if prune {
             for (path, k) in &view.latest {
                 if k.is_there() && !on_disk.contains(path) {
-                    self.write_entry(EntryClass::Data, KIND_GONE, &encode_gone(path))?;
+                    let written =
+                        self.write_entry(EntryClass::Data, KIND_GONE, &encode_gone(path))?;
+                    let seq = written.header.seq;
+                    let from = made_from(&seen, &log, path, Some(k), mine, wrote_before);
+                    let parents = noted(&log, &seen, Some(k), from);
+                    if let Some(other) = changed_apart(Some(k), from, mine, None) {
+                        r.rivals.push(Rival::of(other));
+                        seen.tell((other.author, other.seq));
+                    }
+                    made.push((seq, parents, path.clone()));
+                    seen.hold(path, (mine, seq));
                     r.removed += 1;
                 }
             }
         }
+        if !made.is_empty() {
+            let notes: Vec<_> = made
+                .iter()
+                .map(|(seq, from, _)| (*seq, from.clone()))
+                .collect();
+            for record in keep_history::over_records(&notes) {
+                // A note only explains. A role limited to other kinds still
+                // keeps files, without being warned about them later.
+                let _ = self.write_entry(EntryClass::Data, KIND_OVER, &record);
+            }
+            let now = view_of(&self.keep_log()?);
+            for (seq, _, path) in &made {
+                if let Some(k) = now.latest.get(path)
+                    && (k.author, k.seq) != (mine, *seq)
+                {
+                    r.outranked.push(Rival::of(k));
+                }
+            }
+        }
+        seen.save()?;
         Ok(r)
     }
 
@@ -512,6 +666,8 @@ impl Profile {
         let Ok(epochs) = fs::read_dir(&root) else {
             return Ok(0); // nothing was ever kept here
         };
+        // Sending a retired piece again would undo the sweep and cost data.
+        let retired = self.keep_retired_pieces()?;
         let mut sent = 0;
         for e in epochs {
             let e = e.map_err(io)?;
@@ -530,7 +686,8 @@ impl Profile {
                 if name.len() != 64 || !name.bytes().all(|b| b.is_ascii_hexdigit()) {
                     continue; // a half written file or something else: not ours
                 }
-                if have.contains(&format!("{dir}{name}")) {
+                let full = format!("{dir}{name}");
+                if have.contains(&full) || retired.contains(&full) {
                     continue;
                 }
                 let bytes = fs::read(f.path()).map_err(io)?;
@@ -566,6 +723,7 @@ impl Profile {
         let Ok(epochs) = fs::read_dir(&root) else {
             return Ok(r);
         };
+        let retired = self.keep_retired_pieces()?;
         for e in epochs {
             let e = e.map_err(io)?;
             let Some(n) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
@@ -588,7 +746,7 @@ impl Profile {
                     continue; // a half written file or something else: not ours
                 }
                 let full = format!("{dir}{name}");
-                if !held.iter().all(|h| h.contains(&full)) {
+                if !retired.contains(&full) && !held.iter().all(|h| h.contains(&full)) {
                     r.unsent += 1;
                     continue;
                 }
@@ -623,6 +781,7 @@ impl Profile {
         let Ok(epochs) = fs::read_dir(&root) else {
             return Ok(w);
         };
+        let retired = self.keep_retired_pieces()?;
         for e in epochs {
             let e = e.map_err(io)?;
             let Some(n) = e.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else {
@@ -640,6 +799,7 @@ impl Profile {
                 if name.len() != 64
                     || !name.bytes().all(|b| b.is_ascii_hexdigit())
                     || have.contains(&format!("{dir}{name}"))
+                    || retired.contains(&format!("{dir}{name}"))
                 {
                     continue;
                 }
@@ -671,6 +831,15 @@ impl Profile {
         stores: &[&dyn BlindStore],
     ) -> Result<Option<Vec<Vec<u8>>>, Error> {
         let stash = self.stash_dir(blob.epoch);
+        // A writer's record says how big the file is. A store must not be able
+        // to hand over more than that just because the hash fits (G-281).
+        let large = blob.chunks.len() as u64 == blob.size.div_ceil(CHUNK_BYTES as u64);
+        let most = SEAL_BYTES
+            + if large {
+                CHUNK_BYTES
+            } else {
+                SMALL_CHUNK_BYTES
+            };
         let mut out = Vec::with_capacity(blob.chunks.len());
         for want in &blob.chunks {
             let name = hex::encode(want);
@@ -682,7 +851,7 @@ impl Profile {
                     return Ok(None);
                 }
                 let dir = self.blob_dir(blob.epoch)?;
-                let Some(b) = read_piece(stores, &format!("{dir}{name}"), want)? else {
+                let Some(b) = read_piece(stores, &format!("{dir}{name}"), want, most)? else {
                     return Ok(None);
                 };
                 fs::create_dir_all(&stash).map_err(io)?;
@@ -701,27 +870,35 @@ impl Profile {
         root: &Path,
         store: Option<&dyn BlindStore>,
     ) -> Result<FetchReport, Error> {
-        let r = self.keep_fetch_asking(root, &[], store, &mut |_| true)?;
+        let roads = Roads {
+            paid: store,
+            ..Roads::default()
+        };
+        let r = self.keep_fetch_asking(root, &roads, &mut |_| true)?;
         Ok(r.unwrap_or_default())
     }
 
     /// Like [`Self::keep_fetch`], reading each piece from this device first,
-    /// then the `free` stores (a shared folder), then `paid` (a hub), so data
-    /// is spent only on what nothing nearer has (G-312). Before reading any
-    /// piece, `ask` is told what `paid` would have to give. `Ok(None)` when it
-    /// says no: then nothing on the disk was changed.
+    /// then the free stores (a shared folder), then the paid one (a hub), so
+    /// data is spent only on what nothing nearer has (G-312). A file that does
+    /// not fit on the disk is left out before anything is read for it (G-281).
+    /// Then `ask` is told what the paid store would have to give. `Ok(None)`
+    /// when it says no: then nothing on the disk was changed.
     pub fn keep_fetch_asking(
         &self,
         root: &Path,
-        free: &[&dyn BlindStore],
-        paid: Option<&dyn BlindStore>,
+        roads: &Roads<'_>,
         ask: &mut dyn FnMut(&Needed) -> bool,
     ) -> Result<Option<FetchReport>, Error> {
-        let view = self.keep_view()?;
+        let log = self.keep_log()?;
+        let view = view_of(&log);
         fs::create_dir_all(root).map_err(io)?;
+        let mut seen = self.keep_seen(root)?;
         let mut r = FetchReport::default();
         let mut removals = Vec::new();
         let mut writes = Vec::new();
+        // Paths this folder holds the newest of when this is done.
+        let mut held: Vec<&Kept> = Vec::new();
         for (path, k) in &view.latest {
             if let Err(why) = safe_to_write(root, path) {
                 r.skipped.push((path.clone(), why.into()));
@@ -734,88 +911,185 @@ impl Profile {
                 None
             };
             let saved = |h: &[u8; 32]| view.history.get(path).is_some_and(|s| s.contains(h));
-            let (write, want) = match (&k.file, &k.big) {
-                (None, None) => {
-                    match local {
-                        None => {}
-                        Some(h) if saved(&h) => removals.push(dest),
-                        Some(_) => r.skipped.push((
-                            path.clone(),
-                            "removed elsewhere, but this copy has changes that were never kept"
-                                .into(),
-                        )),
+            let Some(want) = k.identity() else {
+                match local {
+                    None => held.push(k),
+                    Some(h) if saved(&h) => {
+                        removals.push(dest);
+                        held.push(k);
                     }
-                    continue;
+                    Some(_) => r.skipped.push((
+                        path.clone(),
+                        "removed elsewhere, but this copy has changes that were never kept".into(),
+                    )),
                 }
-                (None, Some(big)) => (Write::Big(big), big.identity),
-                (Some(blob), _) => (Write::Small(blob), blob.content),
+                continue;
             };
             if local == Some(want) {
                 r.unchanged += 1;
+                held.push(k);
             } else if local.is_some_and(|h| !saved(&h)) {
                 r.skipped.push((
                     path.clone(),
                     "this copy has changes that were never kept: run keep first".into(),
                 ));
-            } else {
-                writes.push((path, dest, write));
+            } else if let Some(write) = Write::of(k) {
+                writes.push((path, dest, write, k));
             }
         }
 
-        if !ask(&self.keep_needed(&writes, free)?) {
+        // Leave out what cannot fit before anything is paid for.
+        let wants: Vec<Wants> = writes
+            .iter()
+            .map(|(_, dest, write, _)| self.keep_wants(write, dest, roads.free))
+            .collect();
+        let (fits, too_big) = keep_space::fit(&wants, root, &self.dir, roads.room);
+        for (i, need, free) in too_big {
+            r.no_room.push(NoRoom {
+                path: writes[i].0.clone(),
+                need,
+                free,
+            });
+        }
+        let mut writes: Vec<Option<_>> = writes.into_iter().map(Some).collect();
+        let writes: Vec<_> = fits.iter().filter_map(|&i| writes[i].take()).collect();
+
+        let needed = self.keep_needed(writes.iter().map(|w| &w.2), roads.free)?;
+        if !ask(&needed) {
             return Ok(None);
         }
 
-        let mut stores = free.to_vec();
-        stores.extend(paid);
+        let stores = roads.all();
         for dest in removals {
             fs::remove_file(&dest).map_err(io)?;
             r.removed += 1;
         }
-        for (path, dest, write) in writes {
+        for (path, dest, write, k) in writes {
             if let Some(parent) = dest.parent() {
                 fs::create_dir_all(parent).map_err(io)?;
             }
-            let done = match write {
-                Write::Big(big) => self.keep_big_fetch(big, &stores, &dest)?,
-                Write::Small(blob) => {
-                    let bytes = if blob.chunks.is_empty() {
-                        Some(Vec::new())
-                    } else {
-                        match self.keep_pieces(blob, &stores)? {
-                            Some(p) => Some(self.blob_open(blob, &p)?),
-                            None => None,
-                        }
-                    };
-                    match bytes {
-                        Some(b) => {
-                            write_atomic(&dest, &b)?;
-                            true
-                        }
-                        None => false,
-                    }
-                }
-            };
-            if done {
+            if self.keep_put(&write, &stores, &dest)? {
                 r.written += 1;
+                held.push(k);
             } else {
                 r.waiting.push(path.clone());
             }
         }
+        for k in held {
+            seen.hold(&k.path, (k.author, k.seq));
+            for other in keep_history::rivals(&log, k) {
+                if seen.tell((other.author, other.seq)) {
+                    r.rivals.push(Rival::of(other));
+                }
+            }
+        }
+        seen.save()?;
         Ok(Some(r))
+    }
+
+    /// Put one file at `dest`. `false` when some of it has not arrived.
+    fn keep_put(
+        &self,
+        write: &Write<'_>,
+        stores: &[&dyn BlindStore],
+        dest: &Path,
+    ) -> Result<bool, Error> {
+        match write {
+            Write::Big(big) => self.keep_big_fetch(big, stores, dest),
+            Write::Small(blob) => {
+                let bytes = if blob.chunks.is_empty() {
+                    Vec::new()
+                } else {
+                    match self.keep_pieces(blob, stores)? {
+                        Some(p) => self.blob_open(blob, &p)?,
+                        None => return Ok(false),
+                    }
+                };
+                write_atomic(dest, &bytes)?;
+                Ok(true)
+            }
+        }
+    }
+
+    /// One version to one new file, for [`Profile::keep_bring_back`].
+    pub(crate) fn keep_write_one(
+        &self,
+        k: &Kept,
+        dest: &Path,
+        roads: &Roads<'_>,
+        ask: &mut dyn FnMut(&Needed) -> bool,
+    ) -> Result<Brought, Error> {
+        let Some(write) = Write::of(k) else {
+            return Ok(Brought::NotHere);
+        };
+        let parent = match dest.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
+        fs::create_dir_all(&parent).map_err(io)?;
+        let wants = [self.keep_wants(&write, dest, roads.free)];
+        if let Some((_, need, free)) = keep_space::fit(&wants, &parent, &self.dir, roads.room)
+            .1
+            .first()
+        {
+            return Ok(Brought::NoRoom(*need, *free));
+        }
+        if !ask(&self.keep_needed(std::iter::once(&write), roads.free)?) {
+            return Ok(Brought::Declined);
+        }
+        Ok(if self.keep_put(&write, &roads.all(), dest)? {
+            Brought::Written
+        } else {
+            Brought::NotHere
+        })
+    }
+
+    /// What writing one file takes on disk. Pieces already cached here cost
+    /// nothing more.
+    fn keep_wants(&self, write: &Write<'_>, dest: &Path, free: &[&dyn BlindStore]) -> Wants {
+        let uncached = |blob: &BlobRef| {
+            let stash = self.stash_dir(blob.epoch);
+            let missing = blob
+                .chunks
+                .iter()
+                .filter(|c| !stash.join(hex::encode(*c)).exists())
+                .count() as u64;
+            (blob.size * missing).div_ceil((blob.chunks.len() as u64).max(1))
+        };
+        let (plain, cache) = match write {
+            Write::Small(blob) => (blob.size, uncached(blob)),
+            Write::Big(big) => {
+                let parts = self
+                    .keep_pieces(&big.manifest, free)
+                    .ok()
+                    .flatten()
+                    .and_then(|p| self.blob_open(&big.manifest, &p).ok())
+                    .and_then(|m| keep_big::decode_manifest(&m, big).ok());
+                let cache = match parts {
+                    Some(parts) => parts.iter().map(uncached).sum(),
+                    None => big.total,
+                };
+                (big.total, cache)
+            }
+        };
+        Wants {
+            plain,
+            cache,
+            replaces: fs::metadata(dest).map_or(0, |m| m.len()),
+        }
     }
 
     /// What these writes lack here and in the free stores. Reads only this
     /// device and the free stores, never the one that costs money.
-    fn keep_needed(
+    fn keep_needed<'a>(
         &self,
-        writes: &[(&String, PathBuf, Write<'_>)],
+        writes: impl Iterator<Item = &'a Write<'a>>,
         free: &[&dyn BlindStore],
     ) -> Result<Needed, Error> {
         let mut held = BTreeMap::new();
         let mut counted = BTreeSet::new();
         let mut needed = Needed::default();
-        for (_, _, write) in writes {
+        for write in writes {
             let mut bytes = 0;
             match write {
                 Write::Small(blob) => {
@@ -885,18 +1159,94 @@ impl Profile {
     }
 }
 
+/// The newest version of each path, and every content each has held.
+fn view_of(log: &KeepLog) -> KeepView {
+    let mut v = KeepView {
+        unreadable: log.unreadable,
+        ..KeepView::default()
+    };
+    for (kept, _) in &log.entries {
+        if let Some(h) = kept.identity() {
+            v.history.entry(kept.path.clone()).or_default().insert(h);
+        }
+        v.latest.insert(kept.path.clone(), kept.clone());
+    }
+    v
+}
+
+/// The version what is being saved was made from: the one this folder last
+/// held. A folder that never held it made it from nothing, unless this device
+/// kept files before it began to record that.
+fn made_from(
+    seen: &Seen,
+    log: &KeepLog,
+    path: &str,
+    latest: Option<&Kept>,
+    mine: DeviceId,
+    wrote_before: bool,
+) -> Option<VersionId> {
+    let is_version = |id: &VersionId| {
+        log.entries
+            .iter()
+            .any(|(k, _)| k.path == path && (k.author, k.seq) == *id)
+    };
+    if let Some(id) = seen.base(path).filter(is_version) {
+        return Some(id);
+    }
+    let latest = latest?;
+    (latest.author == mine || (seen.first_time && wrote_before))
+        .then_some((latest.author, latest.seq))
+}
+
+/// What the note for a new version says it was made from: the version this
+/// folder held, and, when that was the newest, every other version the folder
+/// had been told of. Saving after being told is the person's answer.
+fn noted(
+    log: &KeepLog,
+    seen: &Seen,
+    latest: Option<&Kept>,
+    from: Option<VersionId>,
+) -> Vec<VersionId> {
+    let mut all: Vec<VersionId> = from.into_iter().collect();
+    if let Some(top) = latest.filter(|k| from == Some((k.author, k.seq))) {
+        all.extend(
+            keep_history::rivals(log, top)
+                .iter()
+                .map(|k| (k.author, k.seq))
+                .filter(|id| seen.was_told(*id)),
+        );
+    }
+    all
+}
+
+/// The newest version, when another device wrote it and this folder had not
+/// held it, and it says something else.
+fn changed_apart(
+    latest: Option<&Kept>,
+    from: Option<VersionId>,
+    mine: DeviceId,
+    identity: Option<[u8; 32]>,
+) -> Option<&Kept> {
+    latest
+        .filter(|k| k.author != mine && from != Some((k.author, k.seq)) && k.identity() != identity)
+}
+
 /// One piece by name from the first store that has a good copy.
 fn read_piece(
     stores: &[&dyn BlindStore],
     name: &str,
     want: &[u8; 32],
+    most: usize,
 ) -> Result<Option<Vec<u8>>, Error> {
     use kibiina_core::crypto::Hasher;
     let hasher = Suite::default().hasher;
     let mut trouble = None;
     for store in stores {
         match store.get(name) {
-            Ok(Some(b)) if hasher.hash(crate::blob::LABEL_BLOB_CHUNK, &[&b]) == *want => {
+            Ok(Some(b))
+                if b.len() <= most
+                    && hasher.hash(crate::blob::LABEL_BLOB_CHUNK, &[&b]) == *want =>
+            {
                 return Ok(Some(b));
             }
             Ok(Some(_)) => {
@@ -947,6 +1297,44 @@ mod tests {
         assert!(decode(KIND_FILE, b"keep/2\npath a\n").is_err());
         assert!(decode(KIND_GONE, b"keep/1\npath a.txt\nsize 1\n").is_err());
         assert!(decode(KIND_GONE, b"keep/1\npath a.txt\n").is_ok());
+    }
+
+    #[test]
+    fn a_piece_bigger_than_its_record_allows_is_refused() {
+        use kibiina_core::crypto::Hasher;
+        let dir = std::env::temp_dir().join(format!("kibiina-piece-{}", std::process::id()));
+        let store = kibiina_sync::DirBlindStore::new(dir.clone());
+        let bytes = vec![7u8; 4096];
+        let want = Suite::default()
+            .hasher
+            .hash(crate::blob::LABEL_BLOB_CHUNK, &[&bytes]);
+        store.put_if_absent("blobs/aa/bb", &bytes).unwrap();
+        let stores: [&dyn BlindStore; 1] = [&store];
+        assert!(
+            read_piece(&stores, "blobs/aa/bb", &want, 4096)
+                .unwrap()
+                .is_some()
+        );
+        assert!(read_piece(&stores, "blobs/aa/bb", &want, 4095).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn windows_device_names_are_known() {
+        for bad in [
+            "CON",
+            "nul",
+            "Aux.txt",
+            "com1",
+            "LPT9.tar.gz",
+            "nul .x",
+            "COM¹",
+        ] {
+            assert!(windows_reserved(bad), "{bad}");
+        }
+        for ok in ["console", "nullable.txt", "com", "com10", "lpt0", "a.con"] {
+            assert!(!windows_reserved(ok), "{ok}");
+        }
     }
 
     #[test]

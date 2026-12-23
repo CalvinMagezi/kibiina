@@ -15,6 +15,10 @@ pub mod keep;
 #[cfg(feature = "native")]
 pub mod keep_big;
 #[cfg(feature = "native")]
+pub mod keep_history;
+#[cfg(feature = "native")]
+pub mod keep_space;
+#[cfg(feature = "native")]
 pub mod keep_sweep;
 pub mod listed;
 pub mod peek;

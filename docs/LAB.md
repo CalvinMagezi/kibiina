@@ -172,7 +172,7 @@ and `keep` and `fetch` for a folder of files.
 
 1. On the main laptop: `kibiina init notes --folder <a folder that a sync tool shares> --card card.html`. Print the card, delete `card.html`, and keep the printout somewhere that is not the laptop.
 2. On the old laptop: `kibiina request --label "old laptop"`. Paste the code to the main laptop and run `kibiina invite <code> --role writer`. Paste the invite back and run `kibiina join <invite> --folder <the same shared folder>` there.
-3. Keep a folder: `kibiina keep <folder>` on one device, `kibiina sync` on both, then `kibiina fetch <other folder>` on the second. Run `keep` before `fetch` on a folder you also edit by hand: `fetch` leaves any file alone that holds changes you did not keep, and says so. `keep --prune` also records files you deleted. Hidden names such as `.git` are never kept.
+3. Keep a folder: `kibiina keep <folder>` on one device, `kibiina sync` on both, then `kibiina fetch <other folder>` on the second. Run `keep` before `fetch` on a folder you also edit by hand: `fetch` leaves any file alone that holds changes you did not keep, and says so. `keep --prune` also records files you deleted. `kibiina versions <path>` lists the older versions and `kibiina bring-back <path> <version> <new file>` writes one out. Hidden names such as `.git` are never kept.
    On both: `kibiina add notes.note "text"` and `kibiina sync`. Edit on each while offline, then sync. `kibiina list` shows the same on both.
 4. Carry a file: `kibiina export week1.circle` on one, send it by chat, `kibiina import week1.circle` on the other. It should add nothing new once synced.
 5. Note every pause, odd message and surprise in `docs/GAPS.md`. Watch the folder: only hex names, no readable words.

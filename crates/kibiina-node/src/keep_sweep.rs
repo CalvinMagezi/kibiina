@@ -14,24 +14,35 @@
 //! - It only removes pieces that a retired version of a kept file names. A piece
 //!   nothing in the log names (a photo of a record, say, or a piece that arrived
 //!   before its entry) is left alone.
-//! - It keeps the newest `keep_versions` of every path and every version newer
-//!   than `keep_days`, and never touches a piece younger than `min_piece_age`.
+//! - It keeps the newest `keep_versions` of every path, counted twice: in
+//!   replay order, and by each device that wrote it, so a phone with a wrong
+//!   date cannot push another device's versions out (G-396, ADR-0049).
+//! - It keeps every version written in the last `keep_days`, by the writer's
+//!   date or by when its pieces reached this store. A date more than a day
+//!   ahead is not believed, and only the store's time counts.
+//! - It never touches a piece younger than `min_piece_age`.
 //! - If it cannot read what a kept version needs, or the log holds entries it
 //!   cannot judge, it removes nothing and says why.
-//! - Unless asked to apply, it removes nothing at all and only counts.
+//! - Unless asked to apply, it removes nothing at all and only counts. When it
+//!   does remove, it notes which versions in the log, so another device asked
+//!   for one says it is retired instead of waiting for it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use kibiina_core::entry::Hlc;
 use kibiina_core::error::Error;
 use kibiina_core::hex;
+use kibiina_core::hlc::is_clock_suspect;
 use kibiina_sync::{BlindStore, DirBlindStore};
 
 use crate::blob::BlobRef;
 use crate::keep::Kept;
 use crate::keep_big;
+use crate::keep_history::VersionId;
+use crate::listed::ListedStore;
 use crate::profile::{Profile, io, now_ms};
 
 const DAY_MS: u64 = 86_400_000;
@@ -79,6 +90,10 @@ pub struct SweepReport {
     pub blocked: Vec<String>,
     /// Whether the pieces were removed.
     pub applied: bool,
+    /// Versions dated more than a day ahead: some device's date is wrong.
+    pub future_dated: usize,
+    /// Why the removal could not be noted in the log, when it could not.
+    pub not_noted: Option<String>,
 }
 
 /// The pieces a version needs, as names in the store, and which are the
@@ -89,6 +104,12 @@ struct Needs {
     manifest: BTreeSet<String>,
     /// Whether the list of parts could be read.
     complete: bool,
+}
+
+/// How long ago a piece reached this store, by the clock of the disk it is on.
+fn age_of(store_dir: &Path, name: &str) -> Option<Duration> {
+    let meta = fs::symlink_metadata(store_dir.join(name)).ok()?;
+    Some(meta.modified().ok()?.elapsed().unwrap_or_default())
 }
 
 impl Profile {
@@ -154,7 +175,11 @@ impl Profile {
     /// Work out, and with `opts.apply` remove, the pieces in `store_dir` that
     /// only retired versions of kept files need. `store_dir` is a folder this
     /// device owns: a hub's store, or the shared folder.
-    pub fn keep_sweep(&self, store_dir: &Path, opts: &SweepOptions) -> Result<SweepReport, Error> {
+    pub fn keep_sweep(
+        &mut self,
+        store_dir: &Path,
+        opts: &SweepOptions,
+    ) -> Result<SweepReport, Error> {
         let mut r = SweepReport::default();
         if !store_dir.is_dir() {
             return Err(Error::Storage(format!(
@@ -186,23 +211,70 @@ impl Profile {
         }
         let now = now_ms();
         let window = opts.keep_days.saturating_mul(DAY_MS);
+        let arrival_window = Duration::from_millis(window);
         let newest = opts.keep_versions.max(1);
 
+        let mine = self.device_id();
         let mut keep = BTreeSet::new();
         let mut retired: Vec<&Kept> = Vec::new();
         for (path, versions) in &by_path {
             let first_kept = versions.len().saturating_sub(newest);
+            // Each device's own numbers only go up, whatever its clock says.
+            let mut own: BTreeMap<_, BTreeSet<u64>> = BTreeMap::new();
+            for (k, _) in versions {
+                own.entry(k.author).or_default().insert(k.seq);
+            }
             for (i, (k, ms)) in versions.iter().enumerate() {
-                if i < first_kept && now.saturating_sub(*ms) >= window {
+                let ahead = is_clock_suspect(
+                    now,
+                    Hlc {
+                        wall_ms: *ms,
+                        counter: 0,
+                    },
+                );
+                r.future_dated += usize::from(ahead);
+                let recent = !ahead && now.saturating_sub(*ms) < window;
+                if i >= first_kept || recent {
+                    r.versions_kept += 1;
+                    match self.sweep_needs(k, &store) {
+                        Ok(n) if n.complete => {
+                            keep.extend(n.parts);
+                            keep.extend(n.manifest);
+                        }
+                        _ => r
+                            .blocked
+                            .push(format!("cannot read what a kept version of {path} needs")),
+                    }
+                    continue;
+                }
+                // Kept for its writer's sake, or because it only just got here.
+                let by_writer = own[&k.author].range(k.seq..).count() <= newest;
+                let needs = self.sweep_needs(k, &store);
+                // A piece of a version this device already retired can be sent
+                // again by one that had not heard. That is not a new arrival.
+                let by_me = log.retired.get(&(k.author, k.seq)).map(|r| r.1) == Some(mine);
+                let arrived = !by_me
+                    && needs.as_ref().is_ok_and(|n| {
+                        n.parts
+                            .iter()
+                            .chain(&n.manifest)
+                            .any(|name| age_of(store_dir, name).is_some_and(|a| a < arrival_window))
+                    });
+                if !by_writer && !arrived {
                     r.versions_retired += 1;
                     retired.push(k);
                     continue;
                 }
                 r.versions_kept += 1;
-                match self.sweep_needs(k, &store) {
+                match needs {
                     Ok(n) if n.complete => {
                         keep.extend(n.parts);
                         keep.extend(n.manifest);
+                    }
+                    // Its list of parts is gone from here: it was retired
+                    // before, and there is nothing left of it to protect.
+                    Ok(n) if n.manifest.iter().all(|m| age_of(store_dir, m).is_none()) => {
+                        r.unlisted += 1;
                     }
                     _ => r
                         .blocked
@@ -218,6 +290,7 @@ impl Profile {
         // pieces. Parts go before the manifest, so a cut sweep never leaves
         // parts that no list names.
         let mut seen = BTreeSet::new();
+        let mut gone: Vec<VersionId> = Vec::new();
         for k in retired {
             let n = match self.sweep_needs(k, &store) {
                 Ok(n) if n.complete => n,
@@ -226,6 +299,7 @@ impl Profile {
                     continue;
                 }
             };
+            let mut lost = false;
             for name in n.parts.into_iter().chain(n.manifest) {
                 if keep.contains(&name) {
                     continue; // a kept version shares this piece
@@ -250,14 +324,58 @@ impl Profile {
                 r.bytes += meta.len();
                 if opts.apply {
                     match fs::remove_file(&at) {
-                        Ok(()) => {}
+                        Ok(()) => lost = true,
                         Err(x) if x.kind() == std::io::ErrorKind::NotFound => {}
                         Err(x) => return Err(io(x)),
                     }
                 }
             }
+            if lost {
+                gone.push((k.author, k.seq));
+            }
         }
         r.applied = opts.apply;
+        if !gone.is_empty() {
+            // Said in the store that was swept, so a device reading it hears
+            // before it would send the pieces back.
+            let said = self
+                .keep_note_retired(&gone)
+                .and_then(|()| self.sync_with(&store).map(|_| ()));
+            if let Err(e) = said {
+                r.not_noted = Some(e.to_string());
+            }
+        }
         Ok(r)
+    }
+
+    /// Pieces only retired versions need, as far as this device can name them.
+    /// The newest version of a path by each writer is never counted, whatever a
+    /// note says, since a sweep never retires one.
+    pub(crate) fn keep_retired_pieces(&self) -> Result<BTreeSet<String>, Error> {
+        let mut gone = BTreeSet::new();
+        if self.keep_view().is_err() {
+            return Ok(gone); // not in a circle: nothing is retired
+        }
+        let log = self.keep_log()?;
+        if log.retired.is_empty() {
+            return Ok(gone);
+        }
+        let mut newest = BTreeMap::new();
+        for (k, _) in log.entries.iter().filter(|(k, _)| k.is_there()) {
+            let top = newest.entry((&k.path, k.author)).or_insert(k.seq);
+            *top = (*top).max(k.seq);
+        }
+        let nowhere = ListedStore::new();
+        let mut needed = BTreeSet::new();
+        for (k, _) in &log.entries {
+            let n = self.sweep_needs(k, &nowhere)?;
+            let retired = log.retired.contains_key(&(k.author, k.seq))
+                && newest.get(&(&k.path, k.author)) != Some(&k.seq);
+            let into = if retired { &mut gone } else { &mut needed };
+            into.extend(n.parts);
+            into.extend(n.manifest);
+        }
+        gone.retain(|name| !needed.contains(name));
+        Ok(gone)
     }
 }

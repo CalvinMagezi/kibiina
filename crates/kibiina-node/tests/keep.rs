@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use kibiina_core::role::Role;
 use kibiina_node::Profile;
+use kibiina_node::keep::Roads;
 use kibiina_node::keep::check_path;
+use kibiina_sync::BlindStore;
 
 static N: AtomicU32 = AtomicU32::new(0);
 
@@ -46,6 +48,15 @@ fn pair(t: &Tmp) -> (Profile, Profile, PathBuf) {
     a.sync().unwrap();
     b.sync().unwrap();
     (a, b, folder)
+}
+
+/// Free stores and one that costs money, with no check of disk room.
+fn roads<'a>(free: &'a [&'a dyn BlindStore], paid: &'a dyn BlindStore) -> Roads<'a> {
+    Roads {
+        free,
+        paid: Some(paid),
+        room: None,
+    }
 }
 
 fn put(root: &Path, rel: &str, bytes: &[u8]) {
@@ -438,7 +449,7 @@ fn fetch_reads_the_free_store_first_and_tells_the_size_before_paying() {
     let dst = t.path("dst");
     let mut told = None;
     let r = b
-        .keep_fetch_asking(&dst, &[], Some(&paid), &mut |n| {
+        .keep_fetch_asking(&dst, &roads(&[], &paid), &mut |n| {
             told = Some(*n);
             false
         })
@@ -456,7 +467,7 @@ fn fetch_reads_the_free_store_first_and_tells_the_size_before_paying() {
     std::fs::write(&pieces[1], b"damaged on the card").unwrap();
     let mut told = None;
     let r = b
-        .keep_fetch_asking(&dst, &[&free], Some(&paid), &mut |n| {
+        .keep_fetch_asking(&dst, &roads(&[&free], &paid), &mut |n| {
             told = Some(*n);
             true
         })
@@ -472,7 +483,7 @@ fn fetch_reads_the_free_store_first_and_tells_the_size_before_paying() {
 
     // Everything is here now: nothing to pay, and nothing read.
     let mut told = None;
-    b.keep_fetch_asking(&t.path("dst2"), &[&free], Some(&paid), &mut |n| {
+    b.keep_fetch_asking(&t.path("dst2"), &roads(&[&free], &paid), &mut |n| {
         told = Some(*n);
         true
     })
