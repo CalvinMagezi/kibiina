@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""App rules of ADR-0050, checked by machine.
+
+1. Every third party crate in a lock file has a place in an allow-list, under a
+   heading that says why it is there.
+2. App builds never hold up the `kibiina` command: the required check does not
+   build the apps and has no macOS runner, and the root workspace leaves the
+   desktop app out.
+
+Run with: python3 -I scripts/lint-app.py             the command's own rules
+          python3 -I scripts/lint-app.py --desktop   the desktop app's crates
+"""
+import re
+import sys
+from pathlib import Path
+
+NAME = re.compile(r'^name = "([^"]+)"', re.M)
+ROOT_LIST = "release/deps-allowed.txt"
+DESKTOP_LIST = "apps/desktop/deps-allowed.txt"
+APPS = re.compile(r"apps/(desktop|android)")
+
+
+def allowed(path):
+    """Names in a list, and what is wrong with the list."""
+    names, problems, heading = set(), [], False
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = line.strip()
+        if line.startswith("## "):
+            heading = True
+        elif line and not line.startswith("#"):
+            if not heading:
+                problems.append(f"{path.name}:{n}: {line} has no '## why' heading above it")
+            names.add(line)
+    return names, problems
+
+
+def locked(path):
+    """Third party crates in a lock file. Ours are not listed anywhere."""
+    names = NAME.findall(path.read_text(encoding="utf-8"))
+    return sorted({n for n in names if not n.startswith("kibiina")})
+
+
+def check_crates(root, lock, lists):
+    problems, names = [], set()
+    for rel in lists:
+        path = root / rel
+        if path.exists():
+            found, bad = allowed(path)
+            names |= found
+            problems += bad
+    for name in locked(root / lock):
+        if name not in names:
+            problems.append(f"{lock}: {name} is not in {lists[-1]}. Add it there, with why")
+    return problems
+
+
+def code_lines(path):
+    """The lines of a workflow or script that are not comments."""
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.lstrip().startswith("#"):
+            yield n, line
+
+
+def check(root):
+    problems = check_crates(root, "Cargo.lock", [ROOT_LIST])
+    manifest = (root / "Cargo.toml").read_text(encoding="utf-8")
+    members = re.search(r"^members\s*=\s*\[(.*?)\]", manifest, re.M | re.S)
+    if members and "apps" in members.group(1):
+        problems.append("Cargo.toml: apps must not be members of the root workspace")
+    for rel in (".github/workflows/check.yml", "scripts/check.sh"):
+        path = root / rel
+        if not path.exists():
+            continue
+        for n, line in code_lines(path):
+            if APPS.search(line):
+                problems.append(f"{rel}:{n}: the required check must not build the apps")
+            if rel.endswith(".yml") and "macos" in line.lower():
+                problems.append(f"{rel}:{n}: no macOS runner in the required check")
+    return problems
+
+
+def check_desktop(root):
+    if not (root / "apps/desktop/Cargo.lock").exists():
+        return []
+    return check_crates(root, "apps/desktop/Cargo.lock", [ROOT_LIST, DESKTOP_LIST])
+
+
+def main(argv):
+    root = Path(__file__).resolve().parent.parent
+    desktop = "--desktop" in argv
+    problems = check_desktop(root) if desktop else check(root)
+    if problems:
+        print("\n".join(problems))
+        print(f"\n{len(problems)} problem(s). See docs/app/DEPENDENCIES.md.")
+        return 1
+    print("app lint: clean")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

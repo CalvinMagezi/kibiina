@@ -1,0 +1,21 @@
+# restore: a blank device gets the records back from the eight words.
+# Made up values. The words and codes are throwaway examples.
+{"v":1,"event":"engine.ready","params":{"protocol":1,"engine_version":"0.0.0-fake","locked":false}}
+{"v":1,"id":1,"cmd":"engine.hello","params":{"protocol":1,"app_version":"0.0.0"}}
+{"v":1,"re":1,"ok":true,"result":{"protocol":1,"engine_version":"0.0.0-fake","locked":false,"has_circle":false,"features":["records","files","keeper","pairing","long_code"]}}
+{"v":1,"id":2,"cmd":"circle.status","params":{}}
+{"v":1,"re":2,"ok":true,"result":{"has_circle":false,"device_id":"d100000000000000000000000000000000000000000000000000000000000000","safe":false,"reasons":[],"unsent":0,"copies":0,"places":0,"words_checked":false,"data_today_bytes":0,"paused":false,"keeper":{"linked":false,"reachable":false}}}
+{"v":1,"id":3,"cmd":"restore.start","params":{"words":["abandon","ability","able","about","above","absent","absorb","abstract"],"source":"keeper","link":"kibiina-example-link-line-not-real","device_name":"New phone"}}
+{"v":1,"event":"progress","params":{"for":3,"step":"unlock"}}
+{"v":1,"event":"progress","params":{"for":3,"step":"search"}}
+{"v":1,"event":"progress","params":{"for":3,"step":"fetch","done":1,"total":4,"bytes":4096}}
+{"v":1,"event":"progress","params":{"for":3,"step":"fetch","done":4,"total":4,"bytes":20480}}
+{"v":1,"event":"progress","params":{"for":3,"step":"check","done":3,"total":3}}
+{"v":1,"event":"progress","params":{"for":3,"step":"send"}}
+{"v":1,"re":3,"ok":true,"result":{"records":3,"newest_ms":1797996400000}}
+{"v":1,"id":4,"cmd":"circle.status","params":{}}
+{"v":1,"re":4,"ok":true,"result":{"has_circle":true,"device_id":"d100000000000000000000000000000000000000000000000000000000000000","circle_name":"Example farm","device_name":"New phone","role":"admin","health":"amber","safe":true,"reasons":["words_untested"],"unsent":0,"copies":3,"places":2,"words_checked":true,"data_today_bytes":18400,"paused":false,"last_sync_ms":1797999940000,"words_tested_ms":1797913600000,"keeper":{"linked":true,"reachable":true,"last_ok_ms":1797999940000}}}
+{"v":1,"id":5,"cmd":"records.list","params":{}}
+{"v":1,"re":5,"ok":true,"result":{"records":[{"id":"e300000000000000000000000000000000000000000000000000000000000000","author_id":"d200000000000000000000000000000000000000000000000000000000000000","author_name":"Manager phone","ms":1797996400000,"kind":"farm.note","text":"Bought two bags of maize bran"},{"id":"e200000000000000000000000000000000000000000000000000000000000000","author_id":"d100000000000000000000000000000000000000000000000000000000000000","author_name":"Record keeper phone","ms":1797910000000,"kind":"farm.note","text":"Morning milk: 24 litres","photo_path":"/tmp/example/photos/e2.jpg"},{"id":"e100000000000000000000000000000000000000000000000000000000000000","author_id":"d100000000000000000000000000000000000000000000000000000000000000","author_name":"Record keeper phone","ms":1797820000000,"kind":"farm.note","text":"Cow 4 seen by the vet"}],"total":3}}
+{"v":1,"id":6,"cmd":"devices.list","params":{}}
+{"v":1,"re":6,"ok":true,"result":{"devices":[{"device_id":"d300000000000000000000000000000000000000000000000000000000000000","name":"Office laptop","role":"admin","me":false,"removed":false,"last_seen_ms":1797999940000,"place":"office"},{"device_id":"d200000000000000000000000000000000000000000000000000000000000000","name":"Lost phone","role":"writer","me":false,"removed":false,"last_seen_ms":1797136000000,"place":"farm"},{"device_id":"d100000000000000000000000000000000000000000000000000000000000000","name":"New phone","role":"admin","me":true,"removed":false,"last_seen_ms":1797999880000,"place":"farm"}]}}

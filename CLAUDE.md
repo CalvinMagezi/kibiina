@@ -11,8 +11,10 @@ open source library and a few tools that let a small group of devices keep
 one encrypted history together, offline first, with no server we must run. It
 exists to power apps: first a pilot dairy farm app, then a bookkeeping
 assistant, a coffee business, a personal assistant app and the systems on a
-rural estate (`docs/ESTATE.md`). It is infrastructure, not an app, and not a
-hosted product. Read `docs/adr/0007-internal-first.md` (who we build for first)
+rural estate (`docs/ESTATE.md`). It is infrastructure, not a consumer app and
+not a hosted product. We also build a small Kibiina app of our own (Android,
+Windows, macOS) so a person can join a circle without a terminal (ADR-0050,
+`docs/app/PLAN.md`). Read `docs/adr/0007-internal-first.md` (who we build for first)
 and `docs/adr/0011-open-source.md` (why the repository is open) before anything else.
 
 Status: **M5 in progress: the browser build runs in desktop Chromium**. M4 recovery, health, removal and checkpoints work. The core encodes, seals, signs, ingests (all seven checks), judges membership and roles by seq (ADR-0012), replays and hashes state, with conformance vectors and an independent second reader. Two devices converge through a shared folder and a `.circle` file imports, and a blank device gets everything back from the words. The week of dogfood and the human cold-start run (S53) have not been done. The WebAssembly engine, the TypeScript library and the ledger testbed pass eighteen scenarios in Chromium. Photos of records work in Chromium (ADR-0016). Safari and the iPad and the farm's chosen store are not done.
@@ -37,7 +39,7 @@ site, no registry name hunts, no extra language SDKs, no brand work (ADR-0011).
 - **Gates before any pull request:** `./scripts/check.sh` must pass. It runs the personal-data scan, format check, clippy with warnings denied, all tests, doc tests and the docs lint.
 - **Before you `git add` anything, run `./scripts/preflight.sh`.** It shows whether the scan would refuse what `git add -A` stages (a downloaded wheel, an archive, a photo, a database), checks your unpushed commits and the gap, question and ADR numbers. It matters most where the hooks do not load (a project thread, a second clone). A pushed branch cannot be cleaned: a stray binary means deleting the branch. Download tools and fixtures outside the repository, never `pip download` or `curl -O` inside it, and add files by name, not with `git add -A`. Take the next free number for a gap, question or ADR only after fetching `origin/main`, and use the range your brief gives you: `scripts/lint-ids.py` fails the second branch to land.
 - **Install the hook once per clone:** `./scripts/install-hooks.sh`. It checks commits, commit messages and pushes for personal data and secrets, and formats staged Rust files. A push to this public repository is publication: never skip a hook. Cloud sessions install the hooks from `.claude/settings.json`. Do not commit photos, databases, logs, bundles or any other binary file. The one exception is page media in `site/media/`, listed by hash in `site/media/SHA256SUMS` (ADR-0020). Start cloud sessions on this repository alone: with several repositories, or inside a project thread, these hooks do not load. If a scan fails on a pushed branch, delete the branch, open no pull request and tell the maintainer.
-- **Disk space.** The developer's laptop fills up. Run `./scripts/disk-check.sh` before any build. Stop if free space is under 20 GB. Prefer `cargo check` and `cargo nextest run -p <crate>` over full builds. Keep any spike's build output out of the workspace and delete it when done. Do not install large toolchains (Android NDK, emulators) without asking.
+- **Disk space.** The developer's laptop fills up. Run `./scripts/disk-check.sh` before any build. Stop if free space is under 20 GB. Prefer `cargo check` and `cargo nextest run -p <crate>` over full builds. Keep any spike's build output out of the workspace and delete it when done. Large toolchains (Android SDK and NDK, emulators, GUI libraries) are fine in CI and throwaway cloud machines for app work. Ask before installing them on a person's machine.
 - **One branch per task, small commits.** Do not commit or push unless asked. If asked, end commit messages with the attribution lines the session supplies.
 - **Specs and code agree.** Change the spec and add an ADR in the same change when the code must differ. Never let them drift.
 - **Every surprise goes to the gaps log the same session, before it is fixed:** a new file `docs/gaps/G-NNN.md` (`docs/GAPS.md` says how).
@@ -53,8 +55,10 @@ site, no registry name hunts, no extra language SDKs, no brand work (ADR-0011).
 6. **No unsafe code in our crates.** The workspace forbids it.
 7. **No file over 1,500 lines of production code.** Split by concern.
 8. **Tests that need external state** (a real browser, a cloud store, a device) are marked `#[ignore = "reason"]` with the opt-in command in the reason.
-9. **No frontend product work here.** `apps/hosting-probe` and the later `examples/ledger-pwa` are testbeds, and `site/` is the one explainer page (ADR-0018). The farm app and the bookkeeping app live in their own repositories.
+9. **No consumer product work here.** `apps/` holds the Kibiina app, which manages circles (ADR-0050), and the hosting probe. `examples/ledger-pwa` is a testbed and `site/` the one explainer page (ADR-0018). The farm app and the bookkeeping app live in their own repositories.
 10. **Do not hand-deploy anything.** Hosting is a decision for the developer (`docs/HOSTING.md`).
+11. **App builds never hold up the command.** `apps/desktop` is its own cargo workspace, app builds live in `.github/workflows/app.yml` and none is a required check, and `check.yml` never uses a macOS runner.
+12. **Third party code needs a reason.** A new crate gets a line in `release/deps-allowed.txt` (`docs/app/DEPENDENCIES.md`). No service sees or carries our data. `scripts/lint-app.py` checks 11 and the list.
 
 ## Writing style
 
@@ -80,6 +84,7 @@ farmer's relative on a cheap phone, not for engineers.
 | `crates/kibiina-backup` | The recovery phrase (word list, encoding) and the health rules |
 | `crates/kibiina-sim` | Deterministic simulator and scenario list read from the test plan |
 | `crates/kibiina-cli` | The `kibiina` command |
+| `crates/kibiina-engine` | The app's engine contract (`docs/app/ENGINE_CONTRACT.md`), a fake engine, later the engine (ADR-0050) |
 | `crates/kibiina-wasm` | The device logic as WebAssembly for the browser (ADR-0015) |
 | `crates/kibiina-release` | Signed app releases, publisher keys and the rules to run one. Pure (ADR-0033, ADR-0044) |
 | `crates/kibiina-guard` | The browser guard: those rules in a small WebAssembly module for the service worker (ADR-0061) |
@@ -87,6 +92,7 @@ farmer's relative on a cheap phone, not for engineers.
 | `examples/ledger-pwa` | The browser testbed and its scenarios. `./scripts/web-test.sh` runs them |
 | `tools/` | A reference blind store over HTTP and a static file server, for tests |
 | `apps/hosting-probe` | Static page that tests hosts and devices |
+| `apps/android`, `apps/desktop`, `apps/strings`, `apps/design` | The Kibiina app, its words and screen specs (`docs/app/`) |
 | `site/` | The one explainer page (ADR-0018). One file, a size budget, no outside requests. `node site/check.mjs` |
 | `docs/` | Product, plan, tests, threats, consumers, hosting, lab |
 | `docs/briefs/` | One brief per build session |
