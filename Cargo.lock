@@ -953,6 +953,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kibiina-guard"
+version = "0.0.0"
+dependencies = [
+ "js-sys",
+ "kibiina-core",
+ "kibiina-crypto",
+ "kibiina-release",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "kibiina-net"
 version = "0.0.0"
 dependencies = [
@@ -969,9 +980,19 @@ dependencies = [
  "kibiina-backup",
  "kibiina-core",
  "kibiina-crypto",
+ "kibiina-release",
  "kibiina-store",
  "kibiina-sync",
  "kibiina-testkit",
+]
+
+[[package]]
+name = "kibiina-release"
+version = "0.0.0"
+dependencies = [
+ "kibiina-backup",
+ "kibiina-core",
+ "kibiina-crypto",
 ]
 
 [[package]]

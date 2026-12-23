@@ -1,0 +1,17 @@
+[package]
+name = "kibiina-release"
+description = "Kibiina: the signed app release, the publisher's keys and the rules a device applies before it runs one (ADR-0033, ADR-0044). No files, no clock, no network."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+kibiina-backup = { path = "../kibiina-backup" }
+kibiina-core = { path = "../kibiina-core" }
+kibiina-crypto = { path = "../kibiina-crypto", features = ["mldsa"] }
+
+[lints]
+workspace = true
