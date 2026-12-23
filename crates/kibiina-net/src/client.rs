@@ -19,13 +19,14 @@
 
 use std::collections::HashMap;
 use std::io::BufReader;
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use kibiina_crypto::mac::sha256;
+use kibiina_crypto::{OsEntropy, hybrid};
 use kibiina_sync::{BlindStore, NoRoom, StoreError, newest_per_dir, validate_name};
 
 use crate::auth::{self, Covered};
@@ -95,6 +96,8 @@ pub struct Stats {
     pub(crate) received: AtomicU64,
     requests: AtomicU64,
     retries: AtomicU64,
+    /// The hub answered to the newest link secret (ADR-0043).
+    newest: AtomicBool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -106,6 +109,10 @@ pub struct StatsSnapshot {
 }
 
 impl Stats {
+    pub fn answered_newest(&self) -> bool {
+        self.newest.load(Ordering::Relaxed)
+    }
+
     pub fn snapshot(&self) -> StatsSnapshot {
         StatsSnapshot {
             sent: self.sent.load(Ordering::Relaxed),
@@ -213,6 +220,41 @@ pub struct HttpStore {
     stats: Arc<Stats>,
     /// Told a plain sentence each time a try fails and the client waits.
     notice: Option<Notice>,
+    /// The secret the hub last answered to (ADR-0043).
+    opened_with: Mutex<Option<[u8; 32]>>,
+}
+
+/// What became of a link secret offered to the hub.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretSent {
+    /// The hub holds it now.
+    Taken,
+    /// The hub already holds one drawn after more removals.
+    Older,
+    /// The hub is from before it could be told (ADR-0043).
+    NotSupported,
+}
+
+const SECRET_MAGIC: &str = "kibiina-hub-secret/1";
+
+/// What is sealed to the hub's key.
+fn secret_message(removals: u64, secret: &[u8; 32]) -> Vec<u8> {
+    format!(
+        "{SECRET_MAGIC}\n{removals}\n{}\n",
+        kibiina_core::hex::encode(secret)
+    )
+    .into_bytes()
+}
+
+pub(crate) fn parse_secret(plain: &[u8]) -> Option<(u64, [u8; 32])> {
+    let text = std::str::from_utf8(plain).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != SECRET_MAGIC {
+        return None;
+    }
+    let removals = lines.next()?.parse().ok()?;
+    let secret = kibiina_core::hex::decode_array::<32>(lines.next()?).ok()?;
+    lines.next().is_none().then_some((removals, secret))
 }
 
 /// Where the client says it is waiting (G-283). The command prints it, so a
@@ -237,6 +279,7 @@ impl HttpStore {
             refused: Mutex::new(HashMap::new()),
             stats: Arc::new(Stats::default()),
             notice: None,
+            opened_with: Mutex::new(None),
         }
     }
 
@@ -286,6 +329,38 @@ impl HttpStore {
         }
     }
 
+    /// Give the hub a new link secret (an admin device only). It is sealed
+    /// with X-Wing to a key the hub offers inside the channel, so a recording
+    /// of this call does not give it away to someone who knows the old secret.
+    pub fn send_secret(&self, removals: u64, secret: &[u8; 32]) -> Result<SecretSent, StoreError> {
+        let key = self.run_raw(|_| Req::get("/?secret-key".into()))?;
+        match key.code {
+            200 => {}
+            400 | 404 => return Ok(SecretSent::NotSupported),
+            403 => return Err(io_err("this device is not an admin of the hub")),
+            c => return Err(io_err(&format!("the hub answered {c}"))),
+        }
+        let body = hybrid::seal_to(&key.body, &secret_message(removals, secret), &OsEntropy)
+            .ok_or_else(|| io_err("the hub's key for a new secret was not understood"))?;
+        let reply = self.run_raw(|_| {
+            let mut r = Req::get("/?secret".into());
+            r.method = "PUT";
+            r.cov.content_length = Some(body.len() as u64);
+            r.body = body.clone();
+            r
+        })?;
+        match reply.code {
+            200 => Ok(SecretSent::Taken),
+            409 => Ok(SecretSent::Older),
+            c => Err(io_err(&format!("the hub answered {c} to the new secret"))),
+        }
+    }
+
+    /// The link secret the hub last answered to, once a connection was made.
+    fn opened_with(&self) -> Option<[u8; 32]> {
+        *self.opened_with.lock().unwrap()
+    }
+
     pub fn stats(&self) -> Arc<Stats> {
         self.stats.clone()
     }
@@ -321,36 +396,80 @@ impl HttpStore {
             .collect();
         let mut last = String::from("no address");
         for a in addrs {
-            match TcpStream::connect_timeout(&a, self.retry.connect_timeout) {
-                Ok(s) => {
-                    let _ = s.set_nodelay(true);
-                    let _ = s.set_write_timeout(Some(self.retry.io_timeout));
-                    // The hello is a few hundred bytes. A hub that has not
-                    // answered it in the time allowed to connect is not going
-                    // to, so do not wait as long as for a file (G-309).
-                    let hello = self.retry.connect_timeout.min(self.retry.io_timeout);
-                    let _ = s.set_read_timeout(Some(hello));
-                    let wire = match &self.link {
-                        None => Wire::plain(s, Some(self.stats.clone())),
-                        Some(l) => wire::connect(Tap::new(s, Some(self.stats.clone())), l)
-                            .map_err(|e| {
-                                Fail::transient(format!(
-                                    "the secure hello to the hub failed ({e}). The hub may be \
-                                     off, may not have this device on its list yet (a device that is an \
-                                     admin adds it when it runs `kibiina sync`), or the link line \
-                                     may be wrong"
-                                ))
-                            })?,
-                    };
+            match self.open(&a)? {
+                Ok(wire) => {
                     let _ = wire.set_read_timeout(Some(self.retry.io_timeout));
                     return Ok(BufReader::with_capacity(32 * 1024, wire));
                 }
-                Err(e) => last = e.to_string(),
+                Err(e) => last = e,
             }
         }
         Err(Fail::transient(format!(
             "cannot reach the hub at {} ({last})",
             self.url.authority()
+        )))
+    }
+
+    /// Connect to one address. The inner error means this address could not be
+    /// reached; the outer one that it answered and the hello did not work.
+    fn open(&self, a: &SocketAddr) -> Result<Result<Wire, String>, Fail> {
+        let dial = || -> Result<TcpStream, String> {
+            let s = TcpStream::connect_timeout(a, self.retry.connect_timeout)
+                .map_err(|e| e.to_string())?;
+            let _ = s.set_nodelay(true);
+            let _ = s.set_write_timeout(Some(self.retry.io_timeout));
+            // The hello is a few hundred bytes. A hub that has not answered it
+            // in the time allowed to connect is not going to, so do not wait as
+            // long as for a file (G-309).
+            let hello = self.retry.connect_timeout.min(self.retry.io_timeout);
+            let _ = s.set_read_timeout(Some(hello));
+            Ok(s)
+        };
+        let Some(l) = &self.link else {
+            return Ok(dial().map(|s| Wire::plain(s, Some(self.stats.clone()))));
+        };
+        // Start with the one that worked last, then the newest, then the rest.
+        let mut secrets = vec![l.psk];
+        secrets.extend(l.older.iter().copied());
+        if let Some(at) = self
+            .opened_with()
+            .and_then(|w| secrets.iter().position(|s| *s == w))
+        {
+            secrets.swap(0, at);
+        }
+        let mut refused = String::new();
+        for psk in &secrets {
+            let s = match dial() {
+                Ok(s) => s,
+                Err(e) => return Ok(Err(e)),
+            };
+            match wire::connect(Tap::new(s, Some(self.stats.clone())), l, psk) {
+                Ok(wire) => {
+                    *self.opened_with.lock().unwrap() = Some(*psk);
+                    if *psk == l.psk {
+                        self.stats.newest.store(true, Ordering::Relaxed);
+                    }
+                    return Ok(Ok(wire));
+                }
+                Err(e) => {
+                    let slow = matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    );
+                    refused = e.to_string();
+                    // A hub that does not know a secret hangs up. One that
+                    // says nothing at all would say nothing to the next too.
+                    if slow {
+                        break;
+                    }
+                }
+            }
+        }
+        Err(Fail::transient(format!(
+            "the secure hello to the hub failed ({refused}). The hub may be off, may not have \
+             this device on its list yet (a device that is an admin adds it when it runs \
+             `kibiina sync`), or the link line may be wrong or out of date (the hub's secret \
+             changes after a device is removed: run `kibiina link` with the line the hub prints now)"
         )))
     }
 

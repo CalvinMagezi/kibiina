@@ -28,20 +28,24 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
+use kibiina_crypto::hybrid;
 use kibiina_crypto::mac::{Sha256Stream, sha256};
-use kibiina_sync::{Links, newest_per_dir, place_new, validate_name};
+use kibiina_sync::{Links, place_new, validate_name};
 
 use crate::auth::{self, Covered, MIN_TOKEN, Verdict};
-use crate::http::{
-    Head, HeadError, MORE_HEADER, hex, read_body, read_head, skip_body, write_message,
-};
+use crate::http::{Head, HeadError, hex, read_body, read_head, skip_body, write_message};
 use crate::roster::{self, Level, Roster, RosterError};
+use crate::secrets::{Secrets, SecretsError};
 use crate::share::{self, Kind, Ledger, Shares};
 use crate::wire::{self, Tap, Wire};
 
+mod listing;
 mod room;
+use listing::{ListAsk, list};
 use room::{Caller, takes_a_directory};
 
+/// A sealed link secret is about 1.2 KB.
+const MAX_SEALED_SECRET: u64 = 2048;
 /// The fewest bytes of a device's channel key that can name the hub's owner
 /// (`SecureConfig::expect`). 64 bits: too many to make a key that fits.
 pub const MIN_EXPECT: usize = 8;
@@ -63,8 +67,10 @@ const SKIP_LIMIT: u64 = 320 * 1024;
 pub struct SecureConfig {
     /// The hub's own agreement secret. Its public half is in the link line.
     pub hub_secret: [u8; 32],
-    /// The secret in the link line, mixed into every key.
-    pub psk: [u8; 32],
+    /// The secrets the hub answers to, the newest of them in the link line.
+    pub secrets: Arc<Secrets>,
+    /// The hub's key for receiving a new link secret (X-Wing, ADR-0043).
+    pub box_secret: [u8; 32],
     /// Who may call. The hub keeps it, and admins and the runner replace it.
     pub roster: Arc<Roster>,
     /// A hub with an empty roster belongs to the first device that gets
@@ -574,7 +580,7 @@ fn meet(sh: &Arc<Shared>, stream: TcpStream, ip: IpAddr) -> Option<(Wire, [u8; 3
     let _ = stream.set_write_timeout(Some(sh.cfg.read_timeout));
     // Kept open while a bad hello waits, so the caller learns nothing sooner.
     let held = stream.try_clone();
-    let hello = match wire::hear(Tap::new(stream, None), &sc.hub_secret, &sc.psk) {
+    let hello = match wire::hear(Tap::new(stream, None), &sc.hub_secret, &sc.secrets.all()) {
         Ok(h) => h,
         Err(_) => {
             sh.turn_away(ip);
@@ -749,6 +755,8 @@ fn one_request(
         ("PUT", "", q) if q.starts_with("roster=") => {
             roster_put(sh, r, &mut out, who, level, &cov, &q[7..])
         }
+        ("GET", "", "secret-key") => secret_key(sh, &mut out, level),
+        ("PUT", "", "secret") => secret_put(sh, r, &mut out, level, &cov),
         ("GET", name, "") => get(sh, &mut out, head, name),
         ("PUT", name, "") => put(
             sh,
@@ -847,6 +855,73 @@ fn roster_put(
     }
 }
 
+/// `GET /?secret-key`: the key an admin seals a new link secret to.
+fn secret_key(sh: &Shared, out: &mut Out, level: Option<Level>) -> io::Result<bool> {
+    let (Some(Level::Admin), Some(sc)) = (level, sh.cfg.secure.as_ref()) else {
+        out.text(403, "only an admin device can change the secret", true)?;
+        return Ok(false);
+    };
+    out.send(
+        200,
+        &[("content-type", "application/octet-stream".into())],
+        &hybrid::public_from_secret(&sc.box_secret),
+        false,
+    )?;
+    Ok(true)
+}
+
+/// `PUT /?secret`: an admin gives the hub a new link secret, sealed with
+/// X-Wing to the key above. The channel alone would hand it to whoever recorded
+/// it and knows the old secret (ADR-0043).
+fn secret_put(
+    sh: &Shared,
+    r: &mut BufReader<Wire>,
+    out: &mut Out,
+    level: Option<Level>,
+    cov: &Covered,
+) -> io::Result<bool> {
+    let (Some(Level::Admin), Some(sc)) = (level, sh.cfg.secure.as_ref()) else {
+        out.text(403, "only an admin device can change the secret", true)?;
+        return Ok(false);
+    };
+    let Some(len) = cov.content_length else {
+        out.text(400, "send a Content-Length", true)?;
+        return Ok(false);
+    };
+    if len > MAX_SEALED_SECRET {
+        out.text(413, "too big", true)?;
+        return Ok(false);
+    }
+    let mut body = Vec::with_capacity(len as usize);
+    read_body(r, len, sh.cfg.read_timeout, sh.cfg.read_timeout * 4, |c| {
+        body.extend_from_slice(c);
+        Ok(())
+    })?;
+    let Some((removals, secret)) =
+        hybrid::open_sealed(&sc.box_secret, &body).and_then(|p| crate::client::parse_secret(&p))
+    else {
+        out.text(400, "that is not a secret for this hub", false)?;
+        return Ok(true);
+    };
+    match sc.secrets.add(removals, secret) {
+        Ok(new) => {
+            if new {
+                sh.log(
+                    "the hub's secret changed. Devices move to it by themselves; a new device needs the new line",
+                );
+            }
+            out.send(200, &[], b"", false)?;
+        }
+        Err(SecretsError::Stale { .. }) => {
+            out.send(409, &[], b"a newer secret is already held", false)?;
+        }
+        Err(SecretsError::Save) => {
+            out.text(403, "the hub could not save the secret", false)?;
+        }
+    }
+    Ok(true)
+}
+
 fn pct_decode(s: &str) -> Option<String> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
@@ -864,102 +939,10 @@ fn pct_decode(s: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-/// A listing prefix: whole segments, then maybe the start of one.
-fn prefix_ok(p: &str) -> bool {
-    if p.len() > 200 {
-        return false;
-    }
-    let mut segs = p.split('/').peekable();
-    while let Some(seg) = segs.next() {
-        let last = segs.peek().is_none();
-        if seg.is_empty() {
-            if last {
-                break;
-            }
-            return false;
-        }
-        if seg.starts_with('.')
-            || !seg.bytes().all(|b| {
-                b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'.' | b'_' | b'-')
-            })
-        {
-            return false;
-        }
-    }
-    true
-}
-
 fn path_of(root: &Path, name: &str) -> PathBuf {
     let mut p = root.to_path_buf();
     p.extend(name.split('/'));
     p
-}
-
-/// The most names one page holds, whatever a caller asks for.
-const MAX_PAGE: usize = 1_000;
-
-/// What a listing call asks for: `list=<prefix>[&after=<name>][&limit=<n>][&heads=1]`.
-struct ListAsk {
-    prefix: String,
-    /// Only names that sort after this one. Empty for all.
-    after: String,
-    /// The most names in the answer. `None` (an older caller) is all of them.
-    limit: Option<usize>,
-    /// Only the last name of each directory (G-155).
-    heads: bool,
-}
-
-impl ListAsk {
-    fn parse(query: &str) -> Option<ListAsk> {
-        let mut ask = ListAsk {
-            prefix: String::new(),
-            after: String::new(),
-            limit: None,
-            heads: false,
-        };
-        for part in query.split('&') {
-            match part.split_once('=')? {
-                ("list", v) => ask.prefix = pct_decode(v)?,
-                ("after", v) => ask.after = pct_decode(v)?,
-                ("limit", v) => {
-                    let n: usize = v.parse().ok()?;
-                    ask.limit = Some(n.clamp(1, MAX_PAGE));
-                }
-                ("heads", "1") => ask.heads = true,
-                _ => return None,
-            }
-        }
-        // `after` is only compared, never opened, but hold it to the same size.
-        (ask.after.len() <= 200).then_some(ask)
-    }
-}
-
-/// Every well-named regular file under `dir`, as names relative to `root`.
-/// A directory whose every name sorts before `after` is not opened.
-fn walk(dir: &Path, base: &str, after: &str, out: &mut Vec<String>, depth: usize) {
-    if depth > 8 {
-        return;
-    }
-    let Ok(items) = fs::read_dir(dir) else { return };
-    for it in items.flatten() {
-        let Ok(name) = it.file_name().into_string() else {
-            continue;
-        };
-        if name.starts_with('.') {
-            continue;
-        }
-        let Ok(kind) = it.file_type() else { continue };
-        let full = format!("{base}{name}");
-        if kind.is_dir() {
-            let inside = format!("{full}/");
-            if inside.as_str() < after && !after.starts_with(&inside) {
-                continue;
-            }
-            walk(&it.path(), &inside, after, out, depth + 1);
-        } else if kind.is_file() && full.as_str() > after && validate_name(&full).is_ok() {
-            out.push(full);
-        }
-    }
 }
 
 fn size_of(dir: &Path) -> u64 {
@@ -1002,71 +985,6 @@ fn sweep_parts(sh: &Shared) {
             }
         }
     }
-}
-
-fn list(sh: &Shared, out: &mut Out, head: &Head, ask: &ListAsk) -> io::Result<bool> {
-    let prefix = ask.prefix.as_str();
-    if !prefix_ok(prefix) {
-        out.text(400, "bad prefix", true)?;
-        return Ok(false);
-    }
-    let dir_part = prefix.rsplit_once('/').map_or("", |(d, _)| d);
-    let base = if dir_part.is_empty() {
-        String::new()
-    } else {
-        format!("{dir_part}/")
-    };
-    let start = if dir_part.is_empty() {
-        sh.cfg.dir.clone()
-    } else {
-        path_of(&sh.cfg.dir, dir_part)
-    };
-    let mut names = Vec::new();
-    // The newest of a directory is the newest of all of it, so look past
-    // `after` only once the heads are known.
-    let skip = if ask.heads { "" } else { ask.after.as_str() };
-    walk(&start, &base, skip, &mut names, 0);
-    names.retain(|n| n.starts_with(prefix));
-    if ask.heads {
-        names = newest_per_dir(names);
-        names.retain(|n| n.as_str() > ask.after.as_str());
-    } else {
-        names.sort();
-    }
-    let more = ask.limit.is_some_and(|l| names.len() > l);
-    if let Some(l) = ask.limit {
-        names.truncate(l);
-    }
-    // Names hold only a-z 0-9 . _ - and /, so no escaping is ever needed.
-    let mut json = String::from("[");
-    for (i, n) in names.iter().enumerate() {
-        if i > 0 {
-            json.push(',');
-        }
-        json.push('"');
-        json.push_str(n);
-        json.push('"');
-    }
-    json.push(']');
-    // The tag covers "there is more" too: a full page whose names did not
-    // change may have gained a page behind it.
-    let mut tagged = Sha256Stream::new();
-    tagged.update(json.as_bytes());
-    if more {
-        tagged.update(b"+");
-    }
-    let etag = format!("\"{}\"", hex(&tagged.finish()));
-    // A poll that finds nothing new costs a few hundred bytes, not the list.
-    if head.header("if-none-match") == Some(etag.as_str()) {
-        out.send(304, &[("etag", etag)], b"", false)?;
-        return Ok(true);
-    }
-    let mut extra = vec![("content-type", "application/json".into()), ("etag", etag)];
-    if more {
-        extra.push((MORE_HEADER, "1".into()));
-    }
-    out.send(200, &extra, json.as_bytes(), false)?;
-    Ok(true)
 }
 
 fn get(sh: &Shared, out: &mut Out, head: &Head, name: &str) -> io::Result<bool> {

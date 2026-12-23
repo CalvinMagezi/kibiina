@@ -14,12 +14,13 @@ use kibiina_crypto::mac::sha256;
 use kibiina_net::auth::{self, Covered};
 use kibiina_net::roster::{self, Level, MAX_DEVICES, Roster};
 use kibiina_net::wire::{self, Tap};
-use kibiina_net::{Hub, HubConfig, HubHandle, Link, SecureConfig};
+use kibiina_net::{Hub, HubConfig, HubHandle, Link, Secrets, SecureConfig};
 
 use crate::take::{Take, damage};
 
 const HUB_SECRET: [u8; 32] = [41; 32];
 const PSK: [u8; 32] = [42; 32];
+const BOX_SECRET: [u8; 32] = [45; 32];
 const DEVICE: [u8; 32] = [22; 32];
 const TOKEN: &str = "fuzz-token-0123456789-abcdef";
 
@@ -317,7 +318,8 @@ fn start_rig() -> Rig {
     cfg.log = Arc::new(|_| {});
     cfg.secure = Some(SecureConfig {
         hub_secret: HUB_SECRET,
-        psk: PSK,
+        secrets: Arc::new(Secrets::in_memory(PSK)),
+        box_secret: BOX_SECRET,
         roster: roster.clone(),
         claim_open: false,
         expect: None,
@@ -539,6 +541,7 @@ pub fn hub_serve(data: &[u8]) {
                 device_secret: secret,
                 hub_public: public_of(&HUB_SECRET),
                 psk: PSK,
+                older: Vec::new(),
             };
             // A second handle, to close the sending half once the request is
             // out, so the hub does not wait for the next one.
@@ -546,7 +549,7 @@ pub fn hub_serve(data: &[u8]) {
             // An admin earlier in this run may have taken the device off the
             // roster, and then it gets no answer, which is right.
             let listed = rig.roster.level(&public_of(&secret)).is_some();
-            let mut w = match wire::connect(Tap::new(tcp, None), &link) {
+            let mut w = match wire::connect(Tap::new(tcp, None), &link, &link.psk) {
                 Ok(w) => w,
                 Err(e) => {
                     assert!(!listed, "a device on the roster did not get in: {e}");

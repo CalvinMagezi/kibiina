@@ -1066,6 +1066,9 @@ impl Profile {
         if self.heal_exposed_epoch()? {
             report.healed += 1;
         }
+        // A removed device keeps the hub's link line: draw a new secret where
+        // it cannot read it (ADR-0043). It goes out with this push.
+        self.renew_hub_secret()?;
         self.note_heads_seen()?;
         self.maybe_heartbeat()?;
         let keys = self.keys.clone();
