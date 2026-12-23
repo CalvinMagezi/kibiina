@@ -49,8 +49,9 @@ is about keeping it in a small box.
    (U+001E) and the app's own data. Screens show the words. The app gets both
    back. The protocol still never reads the payload (ADR-0004).
 6. **Writing is rationed.** An app can write 60 records at once and then one a
-   second, each at most 16 KB, so that a broken loop cannot fill a phone or
-   spend a data bundle before someone notices.
+   second, each at most 16 KB and half a megabyte at once (refilled over two
+   hours), so that a broken loop cannot fill a phone or spend a data bundle
+   before someone notices (G-673).
 7. **Who decides what runs:**
    - *The publisher* signs (ADR-0033). Nothing unsigned ever runs.
    - *The circle's admin* may vouch for a publisher for everyone (an
@@ -66,6 +67,18 @@ is about keeping it in a small box.
 8. **A version that does not open is put aside** (ADR-0048) as before. The
    shell serves no service worker: the engine has every file and works with no
    signal, and a second copy in the browser would only get in the way.
+
+## The box on Android
+
+The page runs in a WebView in a process of its own, `:apps`, that has no engine
+and no records: a crashing page takes nothing with it, and the WebView's memory
+is not part of the process that keeps records in step. It refuses every request
+and navigation that is not for its own server, has no file or content access,
+cookies, place, camera, pop-ups or downloads, blocks screenshots, keeps the
+page's console out of the phone's log, and closes when the app lock is on and
+the person leaves. Plain HTTP is allowed by the network security file for
+`127.0.0.1` only, and the WebView's usage reports and address checks are off.
+The old web views this must run in are G-665.
 
 ## The app.choice entry
 
@@ -85,7 +98,7 @@ them, so two admins who stop different versions both win.
   limits what such an app can reach (its own records), and on Android the
   WebView also refuses every address but its own. A page can still try to leak
   through channels browsers do not let a page policy close (DNS lookups,
-  WebRTC on older WebViews). On a desktop it can also send the browser to
+  WebRTC: G-666). On a desktop it can also send the browser to
   another address with data in it. Do not vouch for a publisher you do not
   trust.
 - **The system browser on a desktop** is not ours: its extensions can read the
