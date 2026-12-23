@@ -2,17 +2,20 @@
 
 Kotlin, Android 8 (API 26) and later, arm64 and armv7, target SDK 35. The engine
 is the `kibiina` command shipped as `jniLibs/<abi>/libkibiina.so` and run as a
-child process (`docs/app/ENGINE_CONTRACT.md`). The shell is built (T6,
-ADR-0054); the rest of the screens are T9 (`docs/app/PLAN.md`). Allowed
-libraries: `docs/app/DEPENDENCIES.md`.
+child process (`docs/app/ENGINE_CONTRACT.md`). The shell (T6, ADR-0054) and the
+screens of `apps/design` (T9) are built. Scanning a code with the camera is not
+(it comes with pairing, G-540), and what the engine does not offer yet is
+hidden or says so (G-501, G-610 to G-614). Allowed libraries:
+`docs/app/DEPENDENCIES.md`.
 
 | Folder under `app/src/main/kotlin/org/kibiina/app` | What |
 |---|---|
 | `engine/` | The engine process, its JSON lines and restarts. No Android code |
-| `logic/` | The device secret, words, network rules, notices, folder paths. No Android code |
+| `logic/` | What can be tested without a phone: the device secret, words, network and Home rules, pairing and long task flows. No Android code |
 | `system/` | Key store, network and battery watch, the service, alarm, boot, notifications |
-| `ui/`, `MainActivity.kt` | The view kit and the shell's screens |
-| `files/` | `.circle` files in and out, kept folder access |
+| `screens/` | One class per screen of `apps/design` |
+| `ui/`, `MainActivity.kt` | The view kit, the stack of screens (`Nav`) and the one activity |
+| `files/` | `.circle` files in and out, pictures, kept folder access |
 
 Do not commit a Gradle wrapper jar or raster images: the scan refuses binary
 files (G-489). CI installs a pinned Gradle with a checksum. Icons are vector
@@ -45,6 +48,10 @@ for an x86_64 emulator), then:
 ```sh
 ./scripts/android-emulator-test.sh <app-debug.apk> <app-debug-androidTest.apk>
 ```
+
+It also draws every screen (`-e step walk`). Add `-e shots 1` to save a picture
+of each in the app's `files/shots`; screens with words or codes come out blank,
+because Android is told not to capture them.
 
 Every downloaded library is checked against `gradle/verification-metadata.xml`.
 After adding or raising a dependency or plugin, delete `apps/android/.gradle`,

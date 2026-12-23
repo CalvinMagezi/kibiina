@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import org.kibiina.app.EXTRA_OPEN
 import org.kibiina.app.MainActivity
 import org.kibiina.app.R
 import org.kibiina.app.logic.Words
@@ -35,7 +36,7 @@ class Notifier(private val context: Context, private val words: Words) {
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(words["screen.service.title"])
             .setContentText(line)
-            .setContentIntent(open())
+            .setContentIntent(open("home"))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
@@ -51,16 +52,25 @@ class Notifier(private val context: Context, private val words: Words) {
             .setContentTitle(words["screen.nav.home"])
             .setContentText(words[key])
             .setStyle(Notification.BigTextStyle().bigText(words[key]))
-            .setContentIntent(open())
+            .setContentIntent(open(route(key)))
             .setAutoCancel(true)
             .build()
         manager.notify(key, 2, note)
     }
 
-    private fun open(): PendingIntent = PendingIntent.getActivity(
+    private fun route(key: String): String = when (key) {
+        "screen.notify.join_request" -> "invite"
+        "screen.notify.added", "screen.notify.removed" -> "people"
+        "screen.notify.update" -> "updates"
+        "screen.notify.words" -> "words"
+        else -> "home"
+    }
+
+    /** One intent for each place, or the last one made would win for all of them. */
+    private fun open(route: String): PendingIntent = PendingIntent.getActivity(
         context,
-        0,
-        Intent(context, MainActivity::class.java),
-        PendingIntent.FLAG_IMMUTABLE,
+        route.hashCode(),
+        Intent(context, MainActivity::class.java).putExtra(EXTRA_OPEN, route),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 }
