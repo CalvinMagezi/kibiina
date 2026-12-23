@@ -7,7 +7,7 @@ what it corrects. Kept files never show here as raw records (G-320); they are in
 
 ## List `records`
 
-Layout: search field, a "person" filter chip, records newest first (text or
+Layout: search field (`screen.records.search`), a "person" filter chip, records newest first (text or
 thumbnail, who, when), a large "Add" button at the bottom right with two
 choices, note or photo.
 
@@ -41,7 +41,7 @@ Engine: `records.list`, `records.photo`.
 
 ## Add note `add_note`
 
-Layout: large text field, keyboard open, main button "Save".
+Layout: title `screen.add_note.title`, large text field, keyboard open, main button `screen.add_note.save`.
 
 | State | Shows |
 |-------|-------|

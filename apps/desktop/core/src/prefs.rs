@@ -18,6 +18,36 @@ pub struct Prefs {
     pub set_autostart: bool,
     /// Since when something has waited to be sent.
     pub unsent_since_ms: Option<u64>,
+    /// The first run step still to do, so a closed window comes back to it.
+    pub step: Option<Step>,
+}
+
+/// The first run steps that follow making, joining or restoring a circle.
+/// The words themselves are never written down here or anywhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Words,
+    /// New words made later, not yet written down.
+    NewWords,
+    Place,
+    Keep,
+}
+
+impl Step {
+    pub fn code(self) -> &'static str {
+        match self {
+            Step::Words => "words",
+            Step::NewWords => "new_words",
+            Step::Place => "place",
+            Step::Keep => "keep",
+        }
+    }
+
+    pub fn from_code(code: &str) -> Option<Self> {
+        [Step::Words, Step::NewWords, Step::Place, Step::Keep]
+            .into_iter()
+            .find(|s| s.code() == code)
+    }
 }
 
 impl Prefs {
@@ -45,6 +75,10 @@ impl Prefs {
                 .get("unsent_since_ms")
                 .and_then(Json::as_int)
                 .and_then(|n| u64::try_from(n).ok()),
+            step: v
+                .get("step")
+                .and_then(Json::as_str)
+                .and_then(Step::from_code),
         }
     }
 
@@ -61,6 +95,9 @@ impl Prefs {
                 "unsent_since_ms",
                 Json::Int(i64::try_from(ms).unwrap_or(i64::MAX)),
             ));
+        }
+        if let Some(step) = self.step {
+            out.push(("step", Json::str(step.code())));
         }
         crate::relay::object(out)
     }
@@ -84,6 +121,7 @@ mod tests {
             told_still_running: true,
             set_autostart: true,
             unsent_since_ms: Some(5),
+            step: Some(Step::Words),
         };
         assert_eq!(Prefs::parse(&p.to_json().to_string()), p);
         assert_eq!(Prefs::parse("{half"), Prefs::default());
