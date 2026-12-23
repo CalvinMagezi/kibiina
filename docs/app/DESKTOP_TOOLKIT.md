@@ -114,6 +114,8 @@ or for reading in sunlight, and the licence terms are acceptable.
    the dependency list.
 4. Add `#![windows_subsystem = "windows"]` so no console opens.
 5. Start and stop the window process cleanly: ask it to close, do not kill it.
+6. An NSIS installer step needs `windows-2022` or a pinned NSIS: the
+   `windows-2025` machines have none.
 
 ## Not measured
 
