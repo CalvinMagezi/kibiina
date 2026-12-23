@@ -739,11 +739,18 @@ export class Kibiina {
   async restoreTest(words: string): Promise<{ equal: boolean; liveEntries: number; restoredEntries: number; missing: number; extra: number }> {
     this.needWriter();
     const store = this.need();
-    await this.sync();
-    const names = await store.list("");
-    const files = await this.fetchAll(store, names);
-    const r = JSON.parse(this.engine.restoreTest(words, names, files.names, files.files));
-    await this.commit();
+    const once = async () => {
+      await this.sync();
+      const names = await store.list("");
+      const files = await this.fetchAll(store, names);
+      const r = JSON.parse(this.engine.restoreTest(words, names, files.names, files.files));
+      await this.commit();
+      return r;
+    };
+    let r = await once();
+    // A record saved here while the files were being read is not sent yet.
+    // That says nothing about the words, so send it and look again (G-558).
+    if (!r.equal && r.missing > 0) r = await once();
     this.emit();
     return r;
   }

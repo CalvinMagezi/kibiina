@@ -153,6 +153,19 @@ fn restore_test_reports_an_unsynced_live_device_as_different() {
 }
 
 #[test]
+fn restore_test_does_not_fail_the_words_over_another_devices_newest_record() {
+    let mut w = world("rtest3");
+    // As when it lands between the owner's sync and the test reading the place.
+    w.manager.add("farm.note", "just sent").unwrap();
+    w.manager.sync().unwrap();
+    let store = DirBlindStore::new(w.folder.clone());
+    let r = w.owner.restore_test(&w.words, &store).unwrap();
+    assert!(r.equal, "{r:?}");
+    assert_eq!((r.missing, r.extra), (0, 0));
+    assert!(texts(&w.owner).contains(&"just sent".to_string()));
+}
+
+#[test]
 fn s25_a_wrong_word_fails_cleanly_and_leaves_nothing_behind() {
     let w = world("s25");
     let mut words: Vec<&str> = w.words.split(' ').collect();
