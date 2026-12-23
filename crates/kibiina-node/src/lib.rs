@@ -17,6 +17,7 @@ pub mod keep;
 pub mod keep_big;
 #[cfg(feature = "native")]
 pub mod keep_history;
+#[cfg(feature = "native")]
 mod keep_links;
 #[cfg(feature = "native")]
 pub mod keep_space;
