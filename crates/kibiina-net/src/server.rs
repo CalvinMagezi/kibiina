@@ -972,7 +972,11 @@ fn sweep_parts(sh: &Shared) {
         if !name.starts_with(".part-") && !name.starts_with(".tmp-") {
             continue;
         }
-        let Ok(m) = it.metadata() else { continue };
+        // Asked of the file itself: on Windows the entry from the listing can
+        // hold the size and time from before the file was last written.
+        let Ok(m) = fs::symlink_metadata(it.path()) else {
+            continue;
+        };
         let age = m
             .modified()
             .ok()
