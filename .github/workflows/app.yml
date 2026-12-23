@@ -15,7 +15,7 @@ on:
       - 'scripts/build-android-engine.sh'
       - 'scripts/package.sh'
       - 'scripts/android-emulator-test.sh'
-      - '.github/actions/app-gradle/**'
+      - 'scripts/gradle.sh'
       - '.github/workflows/app.yml'
   # A pull request is built only when it changes the apps or how they are built. Changes to the
   # crates are built once they reach main, which keeps the shared runner queue short.
@@ -26,7 +26,7 @@ on:
       - 'scripts/build-android-engine.sh'
       - 'scripts/package.sh'
       - 'scripts/android-emulator-test.sh'
-      - '.github/actions/app-gradle/**'
+      - 'scripts/gradle.sh'
       - '.github/workflows/app.yml'
   workflow_dispatch:
 
@@ -64,7 +64,7 @@ jobs:
             # The checkout is the pull request merged into its base: its first parent is the base.
             files="$(git diff --name-only HEAD^1 HEAD)"
             shared='^(Cargo\.lock|\.github/workflows/app\.yml|apps/(strings|design)/)'
-            droid='^apps/android/|^\.github/actions/app-gradle/|^scripts/(build-android-engine|android-emulator-test)\.sh$'
+            droid='^apps/android/|^scripts/(build-android-engine|android-emulator-test|gradle)\.sh$'
             grep -qE "$shared|$droid" <<<"$files" || android=false
             grep -qE "$shared|^apps/desktop/|^scripts/package\.sh$" <<<"$files" || desktop=false
           fi
@@ -98,11 +98,10 @@ jobs:
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
       - name: Build the engine for arm64 and 32-bit arm (16 KB pages, checked)
         run: ./scripts/build-android-engine.sh
-      - uses: ./.github/actions/app-gradle
       - name: Build the app
         env:
           KIBIINA_BUILD_NUMBER: ${{ github.run_number }}
-        run: gradle --no-daemon -p apps/android :app:assembleLab
+        run: ./scripts/gradle.sh --no-daemon -p apps/android :app:assembleLab
       # What is installed must be the very bytes that passed the 16 KB check, for both processors.
       - name: The APK holds the checked engine
         run: |
@@ -149,7 +148,7 @@ jobs:
           fi
           umask 077
           base64 -d <<<"$KEYSTORE" > "$RUNNER_TEMP/lab.p12"
-          signer="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner"
+          signer="$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner | sort -V | tail -1)"
           "$signer" sign --ks "$RUNNER_TEMP/lab.p12" --ks-pass env:PASSWORD --ks-key-alias lab --min-sdk-version 26 apk/kibiina-lab.apk
           "$signer" verify --print-certs apk/kibiina-lab.apk
           rm -f "$RUNNER_TEMP/lab.p12"
@@ -176,13 +175,12 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: The real and the fake engine for this machine
         run: cargo build --release --locked -p kibiina-cli -p kibiina-engine --bin kibiina --bin kibiina-fake-engine
-      - uses: ./.github/actions/app-gradle
       - name: Unit tests against both engines, and lint for calls old phones lack
         env:
           KIBIINA_BIN: ${{ github.workspace }}/target/release/kibiina
           KIBIINA_FAKE_BIN: ${{ github.workspace }}/target/release/kibiina-fake-engine
           KIBIINA_REQUIRE_ENGINE: "1"
-        run: gradle --no-daemon -p apps/android :app:testDebugUnitTest :app:lintDebug
+        run: ./scripts/gradle.sh --no-daemon -p apps/android :app:testDebugUnitTest :app:lintDebug
 
   # The oldest Android we support (8.0, API 26): install, a circle, a killed engine, a restart.
   android-emulator:
@@ -218,8 +216,7 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Build the engine and the app for the emulator
         run: KIBIINA_ABIS=x86_64 ./scripts/build-android-engine.sh
-      - uses: ./.github/actions/app-gradle
-      - run: gradle --no-daemon -p apps/android -Pkibiina.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
+      - run: ./scripts/gradle.sh --no-daemon -p apps/android -Pkibiina.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Start the emulator
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"

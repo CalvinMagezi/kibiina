@@ -21,12 +21,12 @@ drawables. Build against `kibiina-fake-engine` until the engine is done.
 ## Build it
 
 CI builds it on every merge (`docs/app/DOWNLOADS.md`). By hand, with the Android
-SDK and NDK, JDK 17 and the Gradle version named in `.github/workflows/app.yml`:
+SDK and NDK and JDK 17. `scripts/gradle.sh` fetches the one Gradle version used:
 
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi
 ANDROID_NDK_HOME=<ndk folder> ./scripts/build-android-engine.sh
-gradle -p apps/android :app:assembleLab
+./scripts/gradle.sh -p apps/android :app:assembleLab
 ```
 
 Tests run the app's engine link against engines built for this computer:
@@ -34,7 +34,7 @@ Tests run the app's engine link against engines built for this computer:
 ```sh
 cargo build --release -p kibiina-cli -p kibiina-engine --bin kibiina --bin kibiina-fake-engine
 KIBIINA_BIN=$PWD/target/release/kibiina KIBIINA_FAKE_BIN=$PWD/target/release/kibiina-fake-engine \
-  gradle -p apps/android :app:testDebugUnitTest :app:lintDebug
+  ./scripts/gradle.sh -p apps/android :app:testDebugUnitTest :app:lintDebug
 ```
 
 On an emulator (or a test phone, whose app data it erases), build the debug and
@@ -49,5 +49,5 @@ for an x86_64 emulator), then:
 Every downloaded library is checked against `gradle/verification-metadata.xml`.
 After adding or raising a dependency or plugin, delete `apps/android/.gradle`,
 `build` and `app/build` (G-493), record it with
-`gradle -p apps/android --write-verification-metadata sha256 <the tasks CI runs>`
+`./scripts/gradle.sh -p apps/android --write-verification-metadata sha256 <the tasks CI runs>`
 and read the change before committing it.
