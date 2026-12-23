@@ -1,7 +1,7 @@
 // A small ledger on Kibiina. It is a testbed: it shows the library doing what a
 // real app (the farm's, in its own repository) will ask of it, in plain words.
 import * as wasm from "../../../packages/kibiina-web/pkg/kibiina_wasm.js";
-import { HttpStore, Kibiina, KibiinaError } from "../../../packages/kibiina-web/src/index.js";
+import { HttpStore, Kibiina, KibiinaError, keepSecret, readSecret } from "../../../packages/kibiina-web/src/index.js";
 import type { BlindStoreClient, EntryView, Member, PhotoRef } from "../../../packages/kibiina-web/src/index.js";
 import { RELEASE_PUBLIC_KEY_HEX } from "./config.js";
 
@@ -24,13 +24,22 @@ function notice(text: string, bad = false): void {
 // server, and the page wipes it from the address bar as soon as it has read it (G-274).
 // The old ?store=<url> form is still read for tests and the lab, but it carries no token.
 let storeLabel = "";
-function storeFromPage(): BlindStoreClient | undefined {
+async function storeFromPage(): Promise<BlindStoreClient | undefined> {
   try {
     const hash = new URLSearchParams(location.hash.replace(/^#/, ""));
     const query = new URLSearchParams(location.search);
     const offered = hash.get("store") ?? query.get("store");
     const wiped = offered !== null || hash.has("token");
-    let saved = JSON.parse(localStorage.getItem("kibiina.store") ?? "null") as { url: string; token?: string } | null;
+    // Wiped before anything is waited for, so the token is gone from the address at once.
+    if (wiped) history.replaceState(null, "", location.pathname);
+    // The address and token are kept locked beside the keys (ADR-0046). An older
+    // version kept them in localStorage in the clear: move them once.
+    const old = localStorage.getItem("kibiina.store");
+    if (old !== null) {
+      // If the move fails (a full phone) the old copy stays and is used, and it is tried again.
+      await keepSecret("ledger", "store", old).then(() => localStorage.removeItem("kibiina.store"), () => undefined);
+    }
+    let saved = JSON.parse(localStorage.getItem("kibiina.store") ?? (await readSecret("ledger", "store")) ?? "null") as { url: string; token?: string } | null;
     if (offered) {
       const next = { url: offered, token: hash.get("token") ?? undefined };
       const proto = new URL(next.url, location.origin).protocol;
@@ -39,11 +48,11 @@ function storeFromPage(): BlindStoreClient | undefined {
       // A link may set the shared place, but may not quietly move a device that already has one:
       // a swapped link would send its records, sealed, to someone else's store.
       if (!saved || same || confirm(`This link wants to move this device's shared place to ${new URL(next.url, location.origin).host}. Do that?`)) {
-        localStorage.setItem("kibiina.store", JSON.stringify(next));
+        // If it cannot be saved it still works now, and the link can be opened again.
+        await keepSecret("ledger", "store", JSON.stringify(next)).catch(() => undefined);
         saved = next;
       }
     }
-    if (wiped) history.replaceState(null, "", location.pathname);
     if (!saved) return undefined;
     const base = new URL(saved.url, location.origin);
     storeLabel = base.host;
@@ -103,7 +112,7 @@ function warnIfInsecure(): void {
   if (window.isSecureContext) return;
   const box = $("insecure");
   box.textContent =
-    "This address is not secure, so this app cannot work offline and two windows could write at once. Open it from an https address, or from localhost.";
+    "This address is not secure, so this app cannot work offline, two windows could write at once and the keys on this device are not locked. Open it from an https address, or from localhost.";
   box.hidden = false;
 }
 
@@ -129,7 +138,7 @@ async function main(): Promise<void> {
   addEventListener("online", paintNet);
   addEventListener("offline", paintNet);
   paintNet();
-  const store = storeFromPage();
+  const store = await storeFromPage();
   k = await Kibiina.open({
     name: "ledger",
     wasm: wasm as never,
@@ -202,9 +211,11 @@ function paintStart(): void {
   });
   $("join").onclick = () => run(async () => {
     await k.join(($("inv") as HTMLTextAreaElement).value);
-    notice("Joined. Getting the records.");
+    const getting = "Joined. Getting the records.";
+    notice(getting);
     await k.sync();
-    notice("");
+    // Take back only our own words: "Sync now" may have finished and said so meanwhile.
+    if ($("notice").textContent === getting) notice("");
   });
   $("restore").onclick = () => run(async () => {
     notice("Getting your records back. This can take a minute.");
