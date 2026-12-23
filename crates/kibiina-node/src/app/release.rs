@@ -22,6 +22,8 @@ use kibiina_core::error::Error;
 use kibiina_core::ids::DeviceId;
 use kibiina_crypto::{Ed25519Signer, Ed25519Verifier, Suite, pq_sign};
 
+use super::page::{START_PATH, WORKER_PATH};
+use super::secrets::find_secrets;
 use crate::blob::{MAX_BLOB_BYTES, content_hash};
 use crate::keep::check_path;
 
@@ -436,6 +438,8 @@ pub struct PackInput<'a> {
     pub created_ms: u64,
     pub prev: Option<[u8; 32]>,
     pub entry: &'a str,
+    /// Paths that look like a secret and were looked at anyway (G-240).
+    pub allow_secrets: &'a [String],
 }
 
 /// Build a signed, carried release from files already read: `(path, bytes)`.
@@ -446,12 +450,22 @@ pub fn pack(
     entropy: &dyn Entropy,
 ) -> Result<Carried, Error> {
     check_app_name(input.app).map_err(bad)?;
+    if !find_secrets(&files, input.allow_secrets).is_empty() {
+        return Err(bad(
+            "a file looks like a key or a password, and a release is public",
+        ));
+    }
     files.sort_by(|a, b| a.0.cmp(&b.0));
     let hasher = Suite::default().hasher;
     let mut seen = BTreeSet::new();
     let mut entries = Vec::with_capacity(files.len());
     for (path, bytes) in &files {
         check_path(path).map_err(bad)?;
+        if path == START_PATH || path == WORKER_PATH {
+            return Err(bad(
+                "kibiina-start.js and kibiina-sw.js are added by app serve",
+            ));
+        }
         if !seen.insert(path.clone()) {
             return Err(bad("two files have one path"));
         }

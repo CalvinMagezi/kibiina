@@ -399,3 +399,84 @@ fn sealed_copies_go_only_when_every_shared_place_holds_them() {
         big(250_000)
     );
 }
+
+/// Every piece file under a store's `blobs/` folder, biggest first.
+fn pieces_in(folder: &Path) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = walk(&folder.join("blobs"));
+    all.sort_by_key(|p| std::cmp::Reverse(std::fs::metadata(p).unwrap().len()));
+    all
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    for f in walk(from) {
+        let at = to.join(f.strip_prefix(from).unwrap());
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::copy(&f, at).unwrap();
+    }
+}
+
+/// G-312 and G-310: the folder is read before the store that costs money, that
+/// store gives only what the folder lacks, the size it would have to give is
+/// told first, and saying no leaves the disk as it was.
+#[test]
+fn fetch_reads_the_free_store_first_and_tells_the_size_before_paying() {
+    use kibiina_sync::{DirBlindStore, MeteredStore};
+    let t = Tmp::new("free-first");
+    let (mut a, mut b, folder) = pair(&t);
+    let src = t.path("src-a");
+    let data = big(200_000);
+    put(&src, "docs/plan.bin", &data);
+    put(&src, "note.txt", b"hello");
+    a.keep_folder(&src, false).unwrap();
+    sync_both(&mut a, &mut b, &folder);
+    let elsewhere = t.path("hub-like");
+    copy_tree(&folder, &elsewhere);
+    let paid = MeteredStore::new(DirBlindStore::new(elsewhere));
+    let free = DirBlindStore::new(folder.clone());
+
+    // With no free store all of it would be paid for, and "no" changes nothing.
+    let dst = t.path("dst");
+    let mut told = None;
+    let r = b
+        .keep_fetch_asking(&dst, &[], Some(&paid), &mut |n| {
+            told = Some(*n);
+            false
+        })
+        .unwrap();
+    assert!(r.is_none());
+    let n = told.unwrap();
+    assert_eq!((n.files, n.bytes), (2, data.len() as u64 + 5));
+    assert_eq!(paid.meter().gets, 0, "asking reads nothing");
+    assert!(walk(&dst).is_empty(), "no was not the end of it");
+
+    // One piece of the big file is missing from the folder, another is damaged.
+    let pieces = pieces_in(&folder);
+    let gone = std::fs::metadata(&pieces[0]).unwrap().len();
+    std::fs::remove_file(&pieces[0]).unwrap();
+    std::fs::write(&pieces[1], b"damaged on the card").unwrap();
+    let mut told = None;
+    let r = b
+        .keep_fetch_asking(&dst, &[&free], Some(&paid), &mut |n| {
+            told = Some(*n);
+            true
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!((r.written, r.waiting.len()), (2, 0));
+    assert_eq!(std::fs::read(dst.join("docs/plan.bin")).unwrap(), data);
+    let n = told.unwrap();
+    assert_eq!(n.files, 1);
+    assert!(n.bytes > 0 && n.bytes <= gone, "{n:?} {gone}");
+    // Only the two pieces the folder could not give.
+    assert_eq!(paid.meter().gets, 2, "{:?}", paid.meter());
+
+    // Everything is here now: nothing to pay, and nothing read.
+    let mut told = None;
+    b.keep_fetch_asking(&t.path("dst2"), &[&free], Some(&paid), &mut |n| {
+        told = Some(*n);
+        true
+    })
+    .unwrap();
+    assert_eq!(told.unwrap().bytes, 0);
+    assert_eq!(paid.meter().gets, 2);
+}

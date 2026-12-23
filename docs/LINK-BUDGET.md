@@ -39,7 +39,8 @@ Real devices (SQLite, real keys, real sealing) sync through one shared blind
 store. Two small wrappers sit between them (`crates/kibiina-sync`):
 
 - `MeteredStore` counts store calls and payload bytes. It costs nothing when
-  unused, and an app can read it to show "data used" (G-157).
+  unused, and an app can read it to show "data used" (G-157). The `kibiina`
+  command keeps its own running total and shows it in `status`.
 - `SimLink` pretends to be a bad link on a virtual clock: rate, round trip,
   packet loss, a cut part way through a transfer, a link that is up for 20 seconds
   and down for 40. Same seed, same numbers, on any machine, with no root and no
@@ -311,7 +312,9 @@ work (PRs 19, 21 and 24).
 7. **Show the data used (G-157).** Apps can read `MeteredStore` and show "this
    sync used 12 KB". People on prepaid bundles budget by the kilobyte, and a
    number they can see is a number they trust. Also offer "sync only on wifi" and a
-   sync that stays quiet when the balance is zero.
+   sync that stays quiet when the balance is zero. The command line now shows the
+   total in `kibiina status` and says the size before a large fetch; wifi-only and
+   the quiet mode are for an app, which can see the network.
 
 ## Still to measure
 
