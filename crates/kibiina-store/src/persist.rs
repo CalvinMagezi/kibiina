@@ -11,6 +11,14 @@ use crate::{Appended, MemoryStore, Store};
 
 /// The log of record plus small named values and the names of segments dealt with.
 pub trait Persist: Store {
+    /// Append entries in order. A store that can keep them all or none does:
+    /// the SQLite one, where it also saves a wait on the disk for each.
+    fn append_all(&mut self, entries: Vec<Entry>) -> Result<(), Error> {
+        for e in entries {
+            self.append(e)?;
+        }
+        Ok(())
+    }
     fn kv_get(&self, key: &str) -> Result<Option<Vec<u8>>, Error>;
     fn kv_set(&self, key: &str, value: &[u8]) -> Result<(), Error>;
     /// Every key that starts with `prefix`, sorted.

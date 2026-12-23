@@ -325,6 +325,16 @@ impl Profile {
         if let Some(f) = self.store.kv_get("folder")? {
             self.folder = Some(PathBuf::from(String::from_utf8_lossy(&f).into_owned()));
         }
+        self.load_keys()?;
+        self.load_circle(true)?;
+        if self.circle.is_some() {
+            self.refresh_keys()?;
+        }
+        Ok(())
+    }
+
+    /// The circle keys kept in the database.
+    fn load_keys(&mut self) -> Result<(), Error> {
         for (k, v) in self.store.kv_prefix("key/")? {
             // "key/3" is the first key of epoch 3, "key/3.1" a second one (ADR-0030).
             let name = &k["key/".len()..];
@@ -338,10 +348,6 @@ impl Profile {
                 v.try_into()
                     .map_err(|_| Error::BadEncoding("stored key length"))?,
             );
-        }
-        self.load_circle(true)?;
-        if self.circle.is_some() {
-            self.refresh_keys()?;
         }
         Ok(())
     }
@@ -423,11 +429,64 @@ impl Profile {
     /// records are never sent, and its next entry takes a sequence number a
     /// command already used. Cheap when nothing changed: one query for each
     /// author's newest entry and a few settings.
+    ///
+    /// Records added since are read on their own, so the cost follows what is
+    /// new and not the length of the history (G-302). Anything else, such as
+    /// another circle, hub or folder, or a log that no longer agrees with
+    /// memory, reads it all again.
     pub fn catch_up(&mut self) -> Result<bool, Error> {
         if !self.disk_differs()? {
             return Ok(false);
         }
-        self.load()?;
+        if !self.read_what_is_new()? {
+            self.load()?;
+        }
+        Ok(true)
+    }
+
+    /// Take in the entries added to the database since memory last agreed with
+    /// it, each through all seven checks. False means memory could not be
+    /// brought up to date this way and everything must be read again.
+    fn read_what_is_new(&mut self) -> Result<bool, Error> {
+        if !self.settings_match()? {
+            return Ok(false);
+        }
+        let Some(c) = self.circle.as_ref() else {
+            return Ok(false);
+        };
+        let mut new = Vec::new();
+        for (author, (seq, _)) in self.store.heads().iter() {
+            let chain = c.log().chain(author);
+            let held = chain.len() as u64;
+            if *seq <= held {
+                continue;
+            }
+            // The entry both sides hold last must be the same one.
+            if let Some(last) = chain.last()
+                && self.store.range(author, held, held).first().map(|e| e.id) != Some(last.id)
+            {
+                return Ok(false);
+            }
+            new.extend(self.store.range(author, held + 1, *seq));
+        }
+        self.load_keys()?;
+        let suite = Suite::default();
+        let keys = self.keys.clone();
+        let c = self.circle_mut()?;
+        for (e, k) in &keys {
+            c.add_epoch_key(&suite.aead, *e, *k);
+        }
+        let report = kibiina_sync::ingest_batch(c, &suite.crypto(), now_ms(), new);
+        if report.held > 0 || report.rejected_total() > 0 {
+            return Ok(false);
+        }
+        self.refresh_keys()?;
+        // Whatever is still different (an entry that would not decode, an
+        // author gone) is for the full read to find and say.
+        if self.disk_differs()? {
+            return Ok(false);
+        }
+        self.refresh_note()?;
         Ok(true)
     }
 
@@ -435,21 +494,7 @@ impl Profile {
     /// other way round? Either way the database wins: it is what a restart
     /// would read, and what every other command has already acted on.
     fn disk_differs(&self) -> Result<bool, Error> {
-        let text = |k: &str| -> Result<Option<String>, Error> {
-            Ok(self
-                .store
-                .kv_get(k)?
-                .map(|v| String::from_utf8_lossy(&v).into_owned()))
-        };
-        if text("hub")? != self.hub {
-            return Ok(true);
-        }
-        if text("folder")?.map(PathBuf::from) != self.folder {
-            return Ok(true);
-        }
-        let stored_circle = self.store.kv_get("circle")?;
-        let held_circle = self.circle.as_ref().map(|c| c.id().0);
-        if stored_circle.as_deref() != held_circle.as_ref().map(|id| id.as_slice()) {
+        if !self.settings_match()? {
             return Ok(true);
         }
         let Some(c) = self.circle.as_ref() else {
@@ -472,6 +517,22 @@ impl Profile {
             .filter(|a| c.log().head_seq(a) > 0)
             .count();
         Ok(held != authors)
+    }
+
+    /// Are the hub, the folder and the circle in the database the ones held?
+    fn settings_match(&self) -> Result<bool, Error> {
+        let text = |k: &str| -> Result<Option<String>, Error> {
+            Ok(self
+                .store
+                .kv_get(k)?
+                .map(|v| String::from_utf8_lossy(&v).into_owned()))
+        };
+        if text("hub")? != self.hub || text("folder")?.map(PathBuf::from) != self.folder {
+            return Ok(false);
+        }
+        let stored = self.store.kv_get("circle")?;
+        let held = self.circle.as_ref().map(|c| c.id().0);
+        Ok(stored.as_deref() == held.as_ref().map(|id| id.as_slice()))
     }
 
     /// What the last open did: how many signatures it checked, how many it took
@@ -659,7 +720,7 @@ impl Profile {
             return Ok(());
         };
         let heads = self.store.heads();
-        let mut wrote = false;
+        let mut new = Vec::new();
         for author in c.log().authors() {
             let (held, stored_head) = heads
                 .get(author)
@@ -677,12 +738,10 @@ impl Profile {
                     });
                 }
             }
-            for e in c.log().chain(author).iter().skip(held) {
-                self.store.append(e.clone())?;
-                wrote = true;
-            }
+            new.extend(c.log().chain(author).iter().skip(held).cloned());
         }
-        if wrote {
+        if !new.is_empty() {
+            self.store.append_all(new)?;
             self.refresh_note()?;
         }
         Ok(())
@@ -727,6 +786,22 @@ impl Profile {
         payload: &[u8],
         sealed_at: Option<Epoch>,
     ) -> Result<Entry, Error> {
+        let mut written = self.write_entries(signer, class, kind, &[payload], sealed_at)?;
+        written
+            .pop()
+            .ok_or(Error::Storage("nothing was written".into()))
+    }
+
+    /// Write one entry for each payload and keep them together: the history is
+    /// looked at once however many there are (G-190).
+    fn write_entries(
+        &mut self,
+        signer: &Ed25519Signer,
+        class: EntryClass,
+        kind: &str,
+        payloads: &[&[u8]],
+        sealed_at: Option<Epoch>,
+    ) -> Result<Vec<Entry>, Error> {
         let suite = Suite::default();
         let me = signer.device_id();
         // The next sequence number comes from the saved log, not from a copy
@@ -734,7 +809,7 @@ impl Profile {
         self.catch_up()?;
         let c = self.need_circle()?;
         let chain = c.log().chain(&me);
-        let (seq, prev, last_hlc) = chain.last().map_or((1, None, None), |l| {
+        let (mut seq, mut prev, last_hlc) = chain.last().map_or((1, None, None), |l| {
             (l.header.seq + 1, Some(l.id), Some(l.header.hlc))
         });
         let epoch = sealed_at.unwrap_or(c.state().epoch);
@@ -751,41 +826,67 @@ impl Profile {
                 clock.observe(wall, last.header.hlc);
             }
         }
-        let header = Header {
-            circle: c.id(),
-            author: me,
-            seq,
-            prev,
-            epoch,
-            class,
-            hlc: clock.tick(wall),
-            control_head: head,
-            kind: kind.to_string(),
-            schema: 1,
-        };
-        let entry = seal_entry(
-            &suite.hasher,
-            signer,
-            &suite.aead,
-            &OsEntropy,
-            &key,
-            header,
-            payload,
-        )?;
-        self.circle_mut()?
-            .ingest(&suite.crypto(), now_ms(), entry.clone())?;
-        if let Err(e) = self.persist_new() {
-            // Lost a race with another command on this home: forget the entry
-            // that was not saved, so memory matches what is stored.
+        let circle = c.id();
+        let mut entries = Vec::with_capacity(payloads.len());
+        for payload in payloads {
+            let header = Header {
+                circle,
+                author: me,
+                seq,
+                prev,
+                epoch,
+                class,
+                hlc: clock.tick(wall),
+                control_head: head,
+                kind: kind.to_string(),
+                schema: 1,
+            };
+            let entry = seal_entry(
+                &suite.hasher,
+                signer,
+                &suite.aead,
+                &OsEntropy,
+                &key,
+                header,
+                payload,
+            )?;
+            seq += 1;
+            prev = Some(entry.id);
+            entries.push(entry);
+        }
+        let saved = entries
+            .iter()
+            .try_for_each(|e| {
+                self.circle_mut()?
+                    .ingest(&suite.crypto(), now_ms(), e.clone())
+                    .map(drop)
+            })
+            .and_then(|()| self.persist_new());
+        if let Err(e) = saved {
+            // Lost a race with another command on this home: forget what was
+            // not saved, so memory matches what is stored.
             let _ = self.load();
             return Err(e);
         }
-        Ok(entry)
+        Ok(entries)
     }
 
     /// Add a record of an app-defined kind. The text is the payload.
     pub fn add(&mut self, kind: &str, text: &str) -> Result<Entry, Error> {
         self.write_entry(EntryClass::Data, kind, text.as_bytes())
+    }
+
+    /// Add many records of one kind at once, for bringing in old records. The
+    /// history is opened once, not once for each (G-190), and they are saved
+    /// together: all of them or none.
+    pub fn add_many(&mut self, kind: &str, texts: &[&str]) -> Result<usize, Error> {
+        if texts.is_empty() {
+            return Ok(0);
+        }
+        let signer = Ed25519Signer::from_seed(self.device.seed);
+        let payloads: Vec<&[u8]> = texts.iter().map(|t| t.as_bytes()).collect();
+        let written = self.write_entries(&signer, EntryClass::Data, kind, &payloads, None)?;
+        Ok(written.len())
     }
 
     /// What a new device shows an admin, before it is in any circle.
@@ -1159,12 +1260,18 @@ impl Profile {
 
     /// The history that counts, oldest first, with text payloads shown as text.
     pub fn list(&self) -> Result<Vec<Row>, Error> {
+        Ok(self.list_newest(usize::MAX)?.1)
+    }
+
+    /// The newest `n` rows of [`Profile::list`], oldest first, and how many
+    /// there are in all.
+    pub fn list_newest(&self, n: usize) -> Result<(usize, Vec<Row>), Error> {
         let c = self.need_circle()?;
-        Ok(c.valid_replay()
+        let (total, entries) = c.newest_valid(n, |e| {
+            e.header.class == EntryClass::Data && !e.header.kind.starts_with("kibiina.")
+        });
+        let rows = entries
             .into_iter()
-            .filter(|e| {
-                e.header.class == EntryClass::Data && !e.header.kind.starts_with("kibiina.")
-            })
             .map(|e| Row {
                 author: e.header.author,
                 seq: e.header.seq,
@@ -1174,7 +1281,8 @@ impl Profile {
                     |p| String::from_utf8_lossy(p).into_owned(),
                 ),
             })
-            .collect())
+            .collect();
+        Ok((total, rows))
     }
 
     /// This device's key on the hub road: the X25519 secret inside its
@@ -1243,10 +1351,12 @@ impl Profile {
 
 /// The newest control entry we hold, in replay order.
 pub(crate) fn newest_control(c: &Circle) -> Option<EntryId> {
-    c.log()
-        .replay()
-        .into_iter()
-        .rev()
-        .find(|e| e.header.class == EntryClass::Control)
+    // The last control entry in replay order. The state has judged every one of
+    // them, so only they are looked at: this runs on every write (G-190).
+    c.state()
+        .status
+        .keys()
+        .filter_map(|id| c.log().get(id))
+        .max_by_key(|e| e.order_key())
         .map(|e| e.id)
 }

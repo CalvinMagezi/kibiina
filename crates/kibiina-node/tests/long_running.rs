@@ -201,3 +201,48 @@ fn a_hub_or_folder_set_by_another_command_is_noticed() {
     assert!(w.looping.catch_up().unwrap());
     assert_eq!(w.looping.hub(), Some("http://127.0.0.1:9"));
 }
+
+/// G-302: the loop takes in what was added and does not read the whole history
+/// again. A full read would replace the report of the last open.
+#[test]
+fn catching_up_on_new_records_does_not_read_the_history_again() {
+    let _g = start_clock();
+    let mut w = world("only-the-new");
+    let opened = w.looping.opened();
+    w.second_command_adds("one");
+    w.second_command_adds("two");
+    assert!(w.looping.catch_up().unwrap());
+    assert_eq!(w.looping.opened(), opened, "read from the start again");
+    assert!(!w.looping.catch_up().unwrap());
+    let fresh = Profile::open(&w.home, "farm laptop").unwrap();
+    assert_eq!(texts(&w.looping), texts(&fresh));
+    assert_eq!(w.looping.state_hash().unwrap(), fresh.state_hash().unwrap());
+    // And it can carry on writing from there.
+    w.looping.add("farm.note", "three").unwrap();
+    w.looping.sync().unwrap();
+    w.other.sync().unwrap();
+    assert_eq!(texts(&w.other), ["one", "two", "three"]);
+}
+
+/// G-190: old records brought in together are one write, and count like records
+/// added one by one.
+#[test]
+fn many_records_added_together_are_all_saved_and_reach_the_other_device() {
+    let _g = start_clock();
+    let mut w = world("many");
+    let lines: Vec<String> = (0..500).map(|i| format!("old record {i}")).collect();
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    assert_eq!(w.looping.add_many("farm.note", &lines).unwrap(), 500);
+    assert_eq!(w.looping.add_many("farm.note", &[]).unwrap(), 0);
+    let fresh = Profile::open(&w.home, "farm laptop").unwrap();
+    assert_eq!(texts(&fresh), lines);
+    assert_eq!(fresh.state_hash().unwrap(), w.looping.state_hash().unwrap());
+    let (total, newest) = fresh.list_newest(3).unwrap();
+    assert_eq!(total, 500);
+    let newest: Vec<&str> = newest.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(newest, &lines[497..]);
+    assert_eq!(fresh.list_newest(0).unwrap().0, 500);
+    w.looping.sync().unwrap();
+    w.other.sync().unwrap();
+    assert_eq!(texts(&w.other), lines);
+}

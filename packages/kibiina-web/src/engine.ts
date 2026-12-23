@@ -21,6 +21,7 @@ export interface RawEngine {
   join(invite: string): string;
   add(kind: string, text: string): void;
   list(): string;
+  listNewest(n: number): string;
   members(): string;
   status(): string;
   setWaiting(pieces: number, bytes: number, oldestMs: number): void;

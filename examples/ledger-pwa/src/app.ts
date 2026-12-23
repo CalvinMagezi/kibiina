@@ -268,7 +268,8 @@ function mountLedger(): void {
       <button id="addphoto" type="button">Save the photo</button></section>
     <section><h2>Records <span class="pill" id="count">0</span></h2>
       <button id="sync" type="button" class="quiet">Sync now</button>
-      <table><thead><tr><th>When</th><th>Who</th><th>Kind</th><th>Record</th></tr></thead><tbody id="rows"></tbody></table></section>
+      <table><thead><tr><th>When</th><th>Who</th><th>Kind</th><th>Record</th></tr></thead><tbody id="rows"></tbody></table>
+      <button id="older" type="button" class="quiet" hidden>Show older records</button></section>
     <details><summary>Carry the records in a file</summary>
       <p>For a place with no signal, or no shared place at all. Save the records to a file, send the file in a chat, and open it on the other device. It holds the same sealed records as everywhere else, so keep it among the people of the circle.</p>
       <button id="savefile" type="button" class="quiet">Save the records to a file</button>
@@ -311,6 +312,10 @@ function mountLedger(): void {
     const img = (ev.target as HTMLElement).closest("img.thumb") as HTMLImageElement | null;
     if (img) void showFull(img);
   });
+  $("older").onclick = () => {
+    shown += PAGE;
+    render();
+  };
   $("sync").onclick = () => run(async () => {
     const r = await k.sync();
     notice(`Done: ${r.stored} new, ${r.uploaded} sent.`);
@@ -395,16 +400,23 @@ async function showFull(img: HTMLImageElement): Promise<void> {
   }
 }
 
+const PAGE = 100;
+/** How many of the newest records are on the screen. */
+let shown = PAGE;
+
 function updateLedger(): void {
   const members = k.members();
-  const entries: EntryView[] = k.entries();
+  // Only a page of records is drawn: drawing a year of them takes many seconds
+  // on a cheap phone, on every change (G-090).
+  const { total, entries } = k.newest(shown);
   const h = k.health();
   const pill = $("health");
   pill.hidden = false;
   pill.className = `pill ${h.level}`;
   pill.textContent = { green: "Safe", amber: "Not yet proven", red: "At risk" }[h.level];
   pill.title = h.reasons.join("\n");
-  $("count").textContent = String(entries.length);
+  $("count").textContent = String(total);
+  $("older").hidden = total <= entries.length;
   $("rows").innerHTML = entries
     .slice()
     .reverse()

@@ -33,3 +33,11 @@ laptop compiles C code that does not build for the browser.
 If WebAssembly memory on the cheapest phone is too small for Argon2id at 64 MiB,
 lower the setting (ADR-0014). If IndexedDB proves unreliable on iOS, try OPFS
 with the same journal.
+
+## Added 2026-12-23: parts built for speed
+
+The profile is still size first, with exceptions for what every open spends its
+time in: the hash, cipher and signature crates, and `kibiina-core` and
+`kibiina-crypto`. Cost 60 KB gzipped, once per release. Gain about 2 s of every
+open of 20,000 records at a cheap phone's speed (docs/measurements.md).
+

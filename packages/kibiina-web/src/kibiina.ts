@@ -71,6 +71,7 @@ export class Kibiina {
     const k = new Kibiina(opts, db, opts.wasm, secrets);
     await k.reload();
     await k.takeWriterLock();
+    k.keepNote();
     if (typeof BroadcastChannel !== "undefined") {
       k.channel = new BroadcastChannel(`kibiina-${opts.name}`);
       k.channel.onmessage = () => {
@@ -160,6 +161,20 @@ export class Kibiina {
     this.releaseLock?.();
     this.channel?.close();
     this.db.close();
+  }
+
+  /**
+   * Opening moves on the engine's note of what it has checked, so that the next
+   * open checks a different slice of the signatures (ADR-0022). Keep it, or a
+   * device that is only ever read on checks the same slice for ever. Nothing
+   * depends on it succeeding, and the app does not wait for it. A device in no
+   * circle has no note, and must not have its first, default name written down
+   * before the person has typed one.
+   */
+  private keepNote(): void {
+    if (!this.writer || !this.engine.hasCircle()) return;
+    const journal = this.engine.takeJournal();
+    this.chain = this.chain.then(() => this.db.apply(journal)).catch(() => undefined);
   }
 
   private needWriter(): void {
@@ -256,9 +271,17 @@ export class Kibiina {
     this.engine.setWaiting(w.pendingCount, w.pending, w.oldestPending);
   }
 
-  /** The records that count, oldest first. */
+  /**
+   * The records that count, oldest first: all of them. With a long history this
+   * takes seconds on a cheap phone, so a screen should ask for `newest`.
+   */
   entries(): EntryView[] {
     return JSON.parse(this.engine.list()) as EntryView[];
+  }
+
+  /** The newest `n` records, oldest first, and how many there are in all. */
+  newest(n: number): { total: number; entries: EntryView[] } {
+    return JSON.parse(this.engine.listNewest(n)) as { total: number; entries: EntryView[] };
   }
 
   members(): Member[] {

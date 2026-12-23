@@ -90,7 +90,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "free the space of old versions of kept files in a store you own: sweep [--dir <folder>] [--keep N] [--days D] [--yes]",
         "",
     ),
-    ("add", "write a record: add <kind> <text>", ""),
+    (
+        "add",
+        "write a record: add <kind> <text>, or one for each line of a file: add <kind> --from <file>",
+        "",
+    ),
     ("list", "show the records that count", ""),
     ("members", "show who is in the circle", ""),
     (
@@ -200,6 +204,8 @@ struct Args {
     show: bool,
     take_over: bool,
     every: Option<u64>,
+    /// `add --from`: a file with one record on each line.
+    from: Option<PathBuf>,
     hub: Option<String>,
     /// `--hub` with no address after it, which only `doctor` takes.
     hub_check: bool,
@@ -227,6 +233,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         show: false,
         take_over: false,
         every: None,
+        from: None,
         hub: None,
         hub_check: false,
         hub_opts: hub::HubOpts::default(),
@@ -249,6 +256,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--label" => a.label = value()?,
             "--store-hint" => a.store_hint = value()?,
             "--card" => a.card = Some(value()?.into()),
+            "--from" => a.from = Some(value()?.into()),
             "--out" => a.out = Some(value()?.into()),
             "--pin" => a.pin = Some(value()?),
             "--allow-secret" => a.allow_secrets.push(value()?),
@@ -1230,11 +1238,30 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         "add" => {
             let kind = need(0, "a kind, for example farm.note")?;
             let text = a.positional.get(1..).unwrap_or(&[]).join(" ");
-            if text.trim().is_empty() {
+            if let Some(file) = &a.from {
+                if !text.is_empty() {
+                    return Err("give the text or --from <file>, not both".into());
+                }
+                let all = std::fs::read_to_string(file)
+                    .map_err(|e| format!("could not read {}: {e}", file.display()))?;
+                // Spreadsheets on Windows start a text file with an invisible mark.
+                let lines: Vec<&str> = all
+                    .trim_start_matches('\u{feff}')
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                if lines.is_empty() {
+                    return Err(format!("nothing to save: {} is empty", file.display()));
+                }
+                let n = p.add_many(&kind, &lines).map_err(e)?;
+                println!("Saved {n} records.");
+            } else if text.trim().is_empty() {
                 return Err("nothing to save: write the text after the kind, for example: kibiina add farm.note \"milk was high\"".into());
+            } else {
+                p.add(&kind, &text).map_err(e)?;
+                println!("Saved.");
             }
-            p.add(&kind, &text).map_err(e)?;
-            println!("Saved.");
         }
         "list" => {
             let rows = p.list().map_err(e)?;
