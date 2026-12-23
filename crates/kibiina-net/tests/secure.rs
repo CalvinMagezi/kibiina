@@ -4,8 +4,9 @@
 mod common;
 
 use common::*;
-use kibiina_net::{Hub, HubConfig, Level, Retry};
+use kibiina_net::{Hub, HubConfig, HubUrl, Level, Link, Retry};
 use kibiina_sync::BlindStore;
+use std::time::Duration;
 
 /// A hub on the secure road only, with a roster that already has `admin`.
 fn secure_hub(t: &Tmp, s: &Secure, admin: [u8; 32]) -> kibiina_net::HubHandle {
@@ -373,4 +374,28 @@ fn a_wrong_secret_waits_and_a_right_one_does_not() {
     let start = std::time::Instant::now();
     assert!(guesser.list("x/").is_err());
     assert!(start.elapsed() >= wait, "{:?}", start.elapsed());
+}
+
+/// G-309: a hub that takes the connection and never answers the hello is given
+/// up on in the time allowed to connect, not the much longer time allowed for a
+/// file. Before this each try cost 30 seconds.
+#[test]
+fn a_silent_hub_does_not_hold_the_hello_for_the_read_timeout() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = HubUrl::parse(&format!("http://{}", l.local_addr().unwrap())).unwrap();
+    let mut retry = Retry::instant();
+    retry.attempts = 1;
+    retry.connect_timeout = Duration::from_millis(200);
+    retry.io_timeout = Duration::from_secs(30);
+    let link = Link {
+        device_secret: [1; 32],
+        hub_public: kibiina_crypto::channel::public_of(&[2; 32]),
+        psk: [3; 32],
+    };
+    let c = kibiina_net::HttpStore::secure_with_retry(url, link, retry);
+    let t = std::time::Instant::now();
+    let e = c.list("aa/").unwrap_err().to_string();
+    assert!(e.contains("secure hello"), "{e}");
+    assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+    drop(l);
 }

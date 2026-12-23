@@ -8,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use kibiina_core::crypto::Entropy;
-use kibiina_net::client::Stats;
-use kibiina_net::{HttpStore, Hub, HubConfig, HubUrl, Level, Link, Roster, SecureConfig};
+use kibiina_net::client::{Stats, StatsSnapshot};
+use kibiina_net::{HttpStore, Hub, HubConfig, HubUrl, Level, Link, Retry, Roster, SecureConfig};
 use kibiina_node::Profile;
 use kibiina_sync::{BlindStore, DirBlindStore};
 
@@ -191,9 +191,10 @@ pub fn check(r: &Road) -> Result<String, String> {
     })
 }
 
-/// Says "still working" while a slow hub call goes on (G-283). Silent when
-/// the call is quick: the first word comes after `first`, then one every
-/// `every`. It stops when dropped.
+/// Speaks while a slow hub call goes on (G-283). Silent when the call is quick:
+/// the first word comes after `first`, then one every `every`. It stops when
+/// dropped. It never claims work while the hub is out of reach, because the
+/// client's own notices speak then (G-321).
 pub struct Ticker {
     stop: Option<std::sync::mpsc::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
@@ -216,14 +217,14 @@ impl Ticker {
         let before = stats.snapshot();
         let thread = std::thread::spawn(move || {
             let mut wait = first;
+            let mut last = before;
             // A message or a closed channel both mean "finished".
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = rx.recv_timeout(wait) {
                 let now = stats.snapshot();
-                let used = (now.sent - before.sent) + (now.received - before.received);
-                say(&format!(
-                    "still working with the hub, about {} of data so far. Ctrl-C stops it; nothing is lost.",
-                    human_bytes(used)
-                ));
+                if let Some(line) = waiting_line(before, last, now) {
+                    say(&line);
+                }
+                last = now;
                 wait = every;
             }
         });
@@ -253,6 +254,27 @@ impl Drop for Ticker {
     }
 }
 
+/// Fewer bytes than this between two ticks is a hello or a question, not work
+/// worth calling work (a hello to a silent hub is about 100 bytes).
+const WORKING: u64 = 1_000;
+
+/// What to say at a tick, given the counts when the call began, at the last
+/// tick and now. `None` when a retry notice spoke and nothing moved since.
+fn waiting_line(before: StatsSnapshot, last: StatsSnapshot, now: StatsSnapshot) -> Option<String> {
+    let used = |s: StatsSnapshot| (s.sent - before.sent) + (s.received - before.received);
+    let tail = "Ctrl-C stops it; nothing is lost.";
+    if now.retries > last.retries {
+        None
+    } else if used(now) >= used(last) + WORKING {
+        Some(format!(
+            "still working with the hub, about {} of data so far. {tail}",
+            human_bytes(used(now))
+        ))
+    } else {
+        Some(format!("still waiting for the hub. {tail}"))
+    }
+}
+
 pub fn human_bytes(n: u64) -> String {
     match n {
         0..=999 => format!("{n} bytes"),
@@ -261,14 +283,24 @@ pub fn human_bytes(n: u64) -> String {
     }
 }
 
-/// Start the hub and keep it going. `tick` runs every `every` seconds on this
-/// thread (the member's own sync against the same folder), and the hub itself
-/// serves on its own threads.
+/// When `serve` calls its tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Before the hub takes its first caller. Fill the roster from what is
+    /// already on this device; do nothing that waits.
+    BeforeListening,
+    /// Each round, every `every` seconds.
+    Round,
+}
+
+/// Start the hub and keep it going. `tick` runs once before listening and then
+/// every `every` seconds on this thread (the member's own sync against the same
+/// folder), and the hub itself serves on its own threads.
 pub fn serve(
     home: &Path,
     o: &HubOpts,
     every: Option<u64>,
-    mut tick: impl FnMut(&Roster),
+    mut tick: impl FnMut(&Roster, Step),
 ) -> Result<(), String> {
     let token = hub_token(home)?;
     let (hub_secret, psk) = hub_channel(home)?;
@@ -322,6 +354,11 @@ pub fn serve(
         _ => format!("cannot start the hub on {listen}: {e}"),
     })?;
     let bound = hub.local_addr();
+    // A device the circle lists must not be turned away while the first round
+    // runs (G-322). Callers that arrive now wait in the queue.
+    if every.is_some() {
+        tick(&roster, Step::BeforeListening);
+    }
     let handle = hub.spawn();
     println!(
         "The hub is running. It keeps sealed files in {} and cannot read them.",
@@ -382,7 +419,7 @@ pub fn serve(
     let _ = std::io::stdout().flush();
     match every {
         Some(secs) => loop {
-            tick(&roster);
+            tick(&roster, Step::Round);
             std::thread::sleep(std::time::Duration::from_secs(secs));
         },
         None => loop {
@@ -410,6 +447,39 @@ pub fn link(p: &mut Profile, home: &Path, address: &str) -> Result<HubUrl, Strin
 /// The road to a hub. On the secure road `device_secret` is this device's key,
 /// or on a restore the recovery member's.
 pub fn hub_road(addr: &str, home: &Path, device_secret: &[u8; 32]) -> Result<Road, String> {
+    let c = client(addr, home, device_secret, Retry::default())?
+        // A person on a slow link must not face a blank screen (G-283).
+        .with_notice(Arc::new(|m| eprintln!("kibiina: {m}")));
+    crate::usage::track(c.stats());
+    Ok(Road {
+        name: format!("the hub at {addr}"),
+        stats: Some(c.stats()),
+        store: Box::new(c),
+    })
+}
+
+/// One short question to the hub, for `doctor --hub` (G-305): does it answer and
+/// let this device in? One try, so it ends soon when it does not.
+pub fn ask(addr: &str, home: &Path, device_secret: &[u8; 32]) -> Result<(), String> {
+    let retry = Retry {
+        attempts: 1,
+        connect_timeout: std::time::Duration::from_secs(10),
+        io_timeout: std::time::Duration::from_secs(10),
+        ..Retry::default()
+    };
+    let c = client(addr, home, device_secret, retry)?;
+    // The listing of nothing is the cheapest call every hub answers.
+    c.list("0000000000000000/")
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+fn client(
+    addr: &str,
+    home: &Path,
+    device_secret: &[u8; 32],
+    retry: Retry,
+) -> Result<HttpStore, String> {
     let url = HubUrl::parse(addr)?;
     let token = link_token(home)
         .ok_or("this device has a hub but no secret for it. Run `kibiina link` again with the whole line the hub printed")?;
@@ -417,24 +487,19 @@ pub fn hub_road(addr: &str, home: &Path, device_secret: &[u8; 32]) -> Result<Roa
         Some(hub_public) => {
             let psk = kibiina_core::hex::decode_array::<32>(&token)
                 .map_err(|_| "the saved hub secret is not a secure-road secret. Run `kibiina link` again with the khub:// line")?;
-            HttpStore::secure(
+            HttpStore::secure_with_retry(
                 url,
                 Link {
                     device_secret: *device_secret,
                     hub_public,
                     psk,
                 },
+                retry,
             )
         }
-        None => HttpStore::new(url, &token),
-    }
-    // A person on a slow link must not face a blank screen (G-283).
-    .with_notice(Arc::new(|m| eprintln!("kibiina: {m}")));
-    Ok(Road {
-        name: format!("the hub at {addr}"),
-        stats: Some(c.stats()),
-        store: Box::new(c),
-    })
+        None => HttpStore::with_retry(url, &token, retry),
+    };
+    Ok(c)
 }
 
 /// Restore a blank device from the words. A hub on the secure road does not
@@ -545,6 +610,7 @@ fn send_roster(p: &Profile, home: &Path, secret: &[u8; 32], restoring: bool) -> 
             psk,
         },
     );
+    crate::usage::track(client.stats());
     match client.send_roster(r.version, &devices) {
         Ok(true) => {
             let _ = write_secret(&mark, &tag);
@@ -628,7 +694,7 @@ mod tests {
         })
     }
 
-    /// G-283: a quick call says nothing, a slow one says it is still working.
+    /// G-283: a quick call says nothing, a slow one says it is still there.
     #[test]
     fn the_ticker_is_silent_when_quick_and_speaks_when_slow() {
         let (said, say) = collect();
@@ -652,12 +718,67 @@ mod tests {
         drop(t);
         let said = said.lock().unwrap();
         assert!(said.len() >= 2, "{said:?}");
+        assert!(said[0].contains("still waiting for the hub"), "{}", said[0]);
+    }
+
+    /// G-321: while the hub cannot be reached nothing says work is going on.
+    #[test]
+    fn a_hub_that_is_down_is_never_called_working() {
+        let at = |sent, received, retries| StatsSnapshot {
+            sent,
+            received,
+            retries,
+            requests: 0,
+        };
+        let start = at(100, 100, 0);
+        // Nothing has moved: waiting, not working.
+        let l = waiting_line(start, start, start).unwrap();
+        assert!(l.contains("waiting") && !l.contains("working"), "{l}");
+        // A retry since the last tick: the client's notice already spoke.
+        assert_eq!(waiting_line(start, start, at(100, 100, 1)), None);
+        // A hello went out and failed: still a retry, still silent.
+        assert_eq!(waiting_line(start, start, at(300, 100, 1)), None);
+        // Bytes moving: working, with what this call used.
+        let l = waiting_line(start, start, at(600, 1_600, 0)).unwrap();
         assert!(
-            said[0].contains("still working with the hub"),
-            "{}",
-            said[0]
+            l.contains("still working with the hub") && l.contains("2.0 KB"),
+            "{l}"
         );
-        assert!(said[0].contains("0 bytes of data so far"), "{}", said[0]);
+        // A hello that nothing answered is not work.
+        let l = waiting_line(start, start, at(202, 100, 0)).unwrap();
+        assert!(l.contains("waiting"), "{l}");
+        // Then the link goes quiet: waiting again.
+        let now = at(600, 1_600, 0);
+        assert!(waiting_line(start, now, now).unwrap().contains("waiting"));
+    }
+
+    /// G-322: the roster is filled, and the hub is not yet answering, when the
+    /// first step runs. A listed device is never refused for being early.
+    #[test]
+    fn the_roster_is_in_place_before_the_hub_takes_a_caller() {
+        let dir = std::env::temp_dir().join(format!("kibiina-hub-first-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let home = dir.clone();
+        // `serve` never returns, so it runs on a thread the test leaves behind.
+        std::thread::spawn(move || {
+            let o = HubOpts {
+                listen: Some("127.0.0.1:0".into()),
+                ..HubOpts::default()
+            };
+            let _ = serve(&home, &o, Some(3600), |_, step| {
+                let _ = tx.send(step);
+                if step == Step::Round {
+                    // A first round that never ends.
+                    std::thread::sleep(Duration::from_secs(3600));
+                }
+            });
+        });
+        let wait = Duration::from_secs(20);
+        assert_eq!(rx.recv_timeout(wait).unwrap(), Step::BeforeListening);
+        assert_eq!(rx.recv_timeout(wait).unwrap(), Step::Round);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A folder road has no counter, so there is nothing to say about data.

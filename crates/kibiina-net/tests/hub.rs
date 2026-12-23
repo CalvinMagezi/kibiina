@@ -602,11 +602,11 @@ fn a_hub_that_does_not_answer_is_said_on_every_wait() {
     assert!(
         said[0].contains("slow or out of reach")
             && said[0].contains("cannot reach the hub")
-            && said[0].contains("try 2 of 4"),
+            && said[0].contains("try 2 of up to 4"),
         "{}",
         said[0]
     );
-    assert!(said[2].contains("try 4 of 4"), "{}", said[2]);
+    assert!(said[2].contains("try 4 of up to 4"), "{}", said[2]);
     // The long advice stays in the final error, not in each wait.
     assert!(!said[0].contains("Nothing is lost"), "{}", said[0]);
 }
@@ -701,4 +701,45 @@ fn a_wrong_token_is_answered_only_after_the_wait() {
     );
     assert_eq!(r.code, 401);
     assert!(start.elapsed() >= wait, "{:?}", start.elapsed());
+}
+
+/// G-309: a link that is down ends in an error when the time is up, even with
+/// tries left. Before this only the number of tries counted, so a connect or a
+/// read that timed out every time kept a phone waiting for minutes.
+#[test]
+fn a_silent_hub_is_given_up_on_when_the_time_is_up() {
+    // Accepts (in the listen queue) and never answers.
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let mut retry = Retry::instant();
+    retry.attempts = 100;
+    retry.io_timeout = Duration::from_millis(100);
+    retry.give_up_after = Duration::from_millis(350);
+    let c = HttpStore::with_retry(url(addr), TOKEN, retry);
+    let e = c.list("aa/").unwrap_err().to_string();
+    assert!(e.contains("Gave up after"), "{e}");
+    let tries = c.stats().snapshot().requests;
+    assert!((2..10).contains(&tries), "{tries}");
+    drop(l);
+}
+
+/// G-309: the limit counts time with nothing getting through, not the length of
+/// the call. A download that keeps moving through many cuts is finished, however
+/// long it has been going.
+#[test]
+fn a_download_that_keeps_moving_is_not_cut_off_by_the_time_limit() {
+    let t = Tmp::new("slow-but-moving");
+    let h = hub(t.path("store"));
+    let data = bytes(400_000, 13);
+    assert!(client(h.addr()).put_if_absent(&name(8), &data).unwrap());
+    let flaky = Flaky::start(h.addr(), vec![], vec![50_000; 7]);
+    let mut retry = Retry::instant();
+    // Each wait is longer than half the limit, so seven of them together are far
+    // over it. Only a stall that does not move may count against it.
+    retry.base = Duration::from_millis(60);
+    retry.max = Duration::from_millis(60);
+    retry.give_up_after = Duration::from_millis(100);
+    let c = HttpStore::with_retry(url(flaky.addr), TOKEN, retry);
+    assert_eq!(c.get(&name(8)).unwrap().unwrap(), data);
+    assert!(c.stats().snapshot().retries >= 6);
 }

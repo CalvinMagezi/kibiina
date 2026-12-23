@@ -120,9 +120,11 @@ The client assumes the link will drop.
 - A download that breaks carries on from the byte it reached (`Range`).
 - An upload larger than 256 KiB goes in pieces. After a break the client asks how much arrived and sends the rest. A cut costs at most the piece in flight.
 - Every object has its SHA-256 on the way in and on the way out.
-- Waits double (1 s up to 20 s) and the client gives up only after six tries in a row that moved nothing. A failed round loses nothing: the device keeps its records and tries again.
-- `kibiina sync` and `kibiina fetch` print how many bytes they used, for a person on paid data (`fetch` also says when it used none).
-- Nothing waits in silence: each wait before a new try says what failed and which try is next, and a call that runs past four seconds says `still working` with the data used so far, every ten seconds (G-283).
+- Waits double (1 s up to 20 s). The client gives up after six tries in a row that moved nothing, or when about 45 seconds pass with nothing getting through (always at least two tries). A transfer that keeps moving is never cut off. A failed round loses nothing: the device keeps its records, and a `--every` loop tries again next round (G-309).
+- `kibiina sync` and `kibiina fetch` print how many bytes they used, for a person on paid data (`fetch` also says when it used none), and `kibiina status` shows the running total with a hub (G-157).
+- `kibiina fetch` reads each piece from this device, then the shared folder, then the hub (G-312). Before it reads the hub it says about how much that is. At a screen, above 5 MB, it asks first; `--yes` skips the question, and a script is never asked (G-310).
+- Nothing waits in silence: each wait before a new try says what failed and which try is next, and a call that runs past four seconds says what it is doing every ten seconds, `still working` with the data used while bytes move and `still waiting` while they do not (G-283, G-321).
+- `kibiina doctor --hub` asks the hub once whether it answers and lets this device in. Plain `doctor` uses no network (G-305).
 
 ## The wire, for anyone writing another client
 
