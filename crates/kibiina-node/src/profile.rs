@@ -880,6 +880,14 @@ impl Profile {
             let _ = self.load();
             return Err(e);
         }
+        if me == self.device_id() {
+            // This device's own clock, not the entry's stamp, which a wrong
+            // date can leave far ahead for good (G-393). Only the heartbeat
+            // reads it, so a failure here does not fail the write.
+            let _ = self
+                .store
+                .kv_set(crate::health::LAST_WRITE, &wall.to_be_bytes());
+        }
         Ok(entries)
     }
 

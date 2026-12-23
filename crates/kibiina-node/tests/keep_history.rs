@@ -110,7 +110,7 @@ fn taking_turns_is_never_called_a_clash() {
         assert!(fetch(&w.b, &db, &store).rivals.is_empty(), "{turn}");
         write(&db, &format!("phone {turn}"));
         let r = keep(&mut w.b, &db);
-        assert!(r.rivals.is_empty() && r.outranked.is_empty(), "{r:?}");
+        assert!(r.rivals.is_empty() && r.misdated.is_empty(), "{r:?}");
         w.sync();
         assert!(fetch(&w.a, &da, &store).rivals.is_empty(), "{turn}");
         write(&da, &format!("laptop {turn}"));
@@ -183,7 +183,7 @@ fn keeping_over_a_change_not_yet_fetched_says_so() {
     let r = keep(&mut w.b, &db);
     assert_eq!(r.rivals.len(), 1, "{r:?}");
     assert_eq!(r.rivals[0].author, w.a.device_id());
-    assert!(r.outranked.is_empty());
+    assert!(r.misdated.is_empty());
 
     // A folder that makes its own file of a name the circle already has.
     w.sync();

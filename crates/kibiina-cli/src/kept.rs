@@ -74,17 +74,16 @@ pub fn keep(p: &mut Profile, root: &Path, prune: bool) -> Result<(), String> {
     }
     let names = names(p);
     for other in &r.rivals {
-        if !r.outranked.iter().any(|o| o.path == other.path) {
-            println!(
-                "  also changed elsewhere since this folder last had it, and yours is now the newest: {}",
-                apart(other, &names)
-            );
-        }
-    }
-    for other in &r.outranked {
         println!(
-            "  saved, but not as the newest: another version is dated later. Check the date on that device: {}",
+            "  also changed elsewhere since this folder last had it, and yours is now the one in use: {}",
             apart(other, &names)
+        );
+    }
+    for other in &r.misdated {
+        println!(
+            "  replaced a version of {} that is dated in the future. Check the date on: {}",
+            clean(&other.path),
+            who(&other.author, &names)
         );
     }
     println!("Run `kibiina sync` to send them.");
@@ -200,7 +199,7 @@ pub fn versions(p: &Profile, path: Option<&str>) -> Result<(), String> {
         };
         let mut note = String::new();
         if v.current {
-            note.push_str("  (the newest)");
+            note.push_str("  (in use)");
         }
         if let Some(ms) = v.retired_ms {
             note.push_str(&format!("  (retired on {})", date(ms)));

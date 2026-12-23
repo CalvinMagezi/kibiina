@@ -155,3 +155,14 @@ before M7.
 7. Make a checkpoint and a proof.
 
 Seven calls. If a consumer needs an eighth in the first month, the API is wrong.
+
+## The latest value: do not trust a date
+
+Phones often have the wrong date, and replay order follows the date. An app must
+not take "the last one in replay order" to mean "the newest". Instead, a record
+that corrects or replaces another names it, by entry id, in the app's own
+payload. A record nothing names is current. If two are current, show both, or
+pick the last in replay order and say so. Saving a correction names every
+current one, so "save it again" always works. `kibiina keep` does this
+(ADR-0042). The protocol never reads payloads (ADR-0004), so this is the app's
+job.

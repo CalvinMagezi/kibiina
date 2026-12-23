@@ -5,9 +5,12 @@
 //! app layer, and the text format below belongs to it.
 //!
 //! ```text
-//! keep.file   keep/1 / path <p> / size <n> / epoch <n> / content <hex> / chunk <hex> ...
-//! keep.gone   keep/1 / path <p>
+//! keep.file   keep/2 / path <p> / links / size <n> / epoch <n> / content <hex> / chunk <hex> ...
+//! keep.gone   keep/2 / path <p> / links
+//! links       (from <entry id>)* (over <entry id>)*
 //! ```
+//!
+//! `keep/1` records, which have no links, are still read (`keep_links`).
 //!
 //! Rules that keep a hostile writer from doing harm. Entries are untrusted
 //! input, since any writer may add one:
@@ -21,10 +24,12 @@
 //! - Fetch never overwrites a local file whose bytes were not kept first.
 //!   Nothing a person typed is lost by running it.
 //!
-//! The newest entry for a path, in replay order, is the file as the circle
-//! sees it. Two devices that change one file apart both stay in the history,
-//! one wins, and each device is told once, with the way to get the other back
-//! (`keep_history`, ADR-0049).
+//! A phone's date does not decide which version is in use. Each record names
+//! the versions it replaces, and a version nothing has replaced is a tip
+//! (ADR-0042). With one tip, that is the file. With several, devices changed it
+//! apart: replay order picks one, the others stay in the history, and each
+//! device is told once, with the way to get them back (`keep_history`,
+//! ADR-0049).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -32,9 +37,11 @@ use std::path::{Path, PathBuf};
 
 use kibiina_backup::Waiting;
 use kibiina_core::entry::EntryClass;
+use kibiina_core::entry::Hlc;
 use kibiina_core::error::Error;
 use kibiina_core::hex;
-use kibiina_core::ids::{DeviceId, Epoch};
+use kibiina_core::hlc::is_clock_suspect;
+use kibiina_core::ids::{DeviceId, EntryId, Epoch};
 use kibiina_crypto::Suite;
 use kibiina_sync::BlindStore;
 
@@ -45,12 +52,12 @@ use crate::keep_big::{self, BigRef, KIND_BIG, MAX_BIG_BYTES};
 use crate::keep_history::{
     self, Brought, KIND_OVER, KIND_RETIRED, Parents, Rival, Seen, VersionId,
 };
+use crate::keep_links::{self, Links, Pending};
 use crate::keep_space::{self, FreeSpace, NoRoom, Wants};
-use crate::profile::{Profile, io};
+use crate::profile::{Profile, io, now_ms};
 
 pub const KIND_FILE: &str = "keep.file";
 pub const KIND_GONE: &str = "keep.gone";
-const MAGIC: &str = "keep/1";
 const MAX_PATH_BYTES: usize = 240;
 const MAX_PART_BYTES: usize = 120;
 /// What sealing adds to a piece.
@@ -62,6 +69,8 @@ pub struct Kept {
     pub path: String,
     pub author: DeviceId,
     pub seq: u64,
+    /// The entry that says so: what a later version names to replace it.
+    pub id: EntryId,
     /// A file that fits one blob. `None` when the newest entry says the file
     /// was removed, or holds a big file (see `big`).
     pub file: Option<BlobRef>,
@@ -104,14 +113,21 @@ pub struct KeepView {
 /// The kept-file entries of the log, as read by [`Profile::keep_log`].
 #[derive(Debug, Default)]
 pub(crate) struct KeepLog {
-    /// Each entry with the wall time it was written (milliseconds).
+    /// Each entry with the wall time it was written (milliseconds), in replay
+    /// order.
     pub entries: Vec<(Kept, u64)>,
     /// Entries with a payload we refused to read.
     pub unreadable: usize,
     /// Entries whose key this device does not hold.
     pub unseen: usize,
-    /// What each version was made from, where its writer said.
+    /// What each version was made from, where its writer said. This is what
+    /// finds changes made apart.
     pub parents: Parents,
+    /// What each version replaces: what it was made from, and the other tips
+    /// its writer could see.
+    pub past: Parents,
+    /// Versions something replaces. The others are tips.
+    pub replaced: BTreeSet<VersionId>,
     /// Versions a sweep noted as removed: when, and which device said so.
     pub retired: BTreeMap<VersionId, (u64, DeviceId)>,
 }
@@ -132,9 +148,9 @@ pub struct KeepReport {
     /// Not touched here since this folder last had them, but changed elsewhere.
     /// Nothing was saved over the newer version: `fetch` brings it here.
     pub behind: Vec<String>,
-    /// Saved, but this other version still counts as the newest: it is dated
-    /// later, which on a phone usually means a wrong date.
-    pub outranked: Vec<Rival>,
+    /// Replaced a version dated more than a day ahead: some device's date is
+    /// wrong.
+    pub misdated: Vec<Rival>,
 }
 
 /// What `keep_free_sent` did.
@@ -255,9 +271,10 @@ pub fn check_path(p: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn encode_file(path: &str, r: &BlobRef) -> Vec<u8> {
-    let mut s = format!(
-        "{MAGIC}\npath {path}\nsize {}\nepoch {}\ncontent {}\n",
+fn encode_file(path: &str, links: &Links, r: &BlobRef) -> Vec<u8> {
+    let mut s = keep_links::head(path, links);
+    s += &format!(
+        "size {}\nepoch {}\ncontent {}\n",
         r.size,
         r.epoch.0,
         hex::encode(&r.content)
@@ -268,8 +285,8 @@ fn encode_file(path: &str, r: &BlobRef) -> Vec<u8> {
     s.into_bytes()
 }
 
-fn encode_gone(path: &str) -> Vec<u8> {
-    format!("{MAGIC}\npath {path}\n").into_bytes()
+fn encode_gone(path: &str, links: &Links) -> Vec<u8> {
+    keep_links::head(path, links).into_bytes()
 }
 
 fn field<'a>(line: Option<&'a str>, name: &str) -> Result<&'a str, Error> {
@@ -302,19 +319,31 @@ pub(crate) fn read_chunks<'a>(
     Ok(chunks)
 }
 
+/// A `keep.file` or `keep.gone` record. `links` is `None` for `keep/1`.
+#[derive(Debug)]
+pub(crate) struct Decoded {
+    pub path: String,
+    pub links: Option<Links>,
+    pub file: Option<BlobRef>,
+}
+
 /// Read a payload. Strict: anything unexpected is refused.
-pub(crate) fn decode(kind: &str, payload: &[u8]) -> Result<(String, Option<BlobRef>), Error> {
+pub(crate) fn decode(kind: &str, payload: &[u8]) -> Result<Decoded, Error> {
     let bad = || Error::BadEncoding("a kept file's record is not valid");
     let text = std::str::from_utf8(payload).map_err(|_| bad())?;
-    let mut lines = text.strip_suffix('\n').ok_or_else(bad)?.split('\n');
-    if lines.next() != Some(MAGIC) {
-        return Err(bad());
-    }
-    let path = field(lines.next(), "path")?.to_string();
-    check_path(&path).map_err(|_| bad())?;
+    let mut lines = text
+        .strip_suffix('\n')
+        .ok_or_else(bad)?
+        .split('\n')
+        .peekable();
+    let (path, links) = keep_links::read_head(&mut lines)?;
     if kind == KIND_GONE {
         return if lines.next().is_none() {
-            Ok((path, None))
+            Ok(Decoded {
+                path,
+                links,
+                file: None,
+            })
         } else {
             Err(bad())
         };
@@ -326,15 +355,16 @@ pub(crate) fn decode(kind: &str, payload: &[u8]) -> Result<(String, Option<BlobR
         return Err(bad());
     }
     let chunks = read_chunks(lines, size, bad)?;
-    Ok((
+    Ok(Decoded {
         path,
-        Some(BlobRef {
+        links,
+        file: Some(BlobRef {
             epoch: Epoch(epoch),
             size,
             content,
             chunks,
         }),
-    ))
+    })
 }
 
 /// Files found as `(path, full path)`, and `(path, why)` for those left out.
@@ -458,6 +488,7 @@ impl Profile {
     pub(crate) fn keep_log(&self) -> Result<KeepLog, Error> {
         let c = self.need_circle()?;
         let mut log = KeepLog::default();
+        let mut pending = Pending::default();
         for e in c.valid_replay() {
             let kind = e.header.kind.as_str();
             if e.header.class != EntryClass::Data {
@@ -471,10 +502,7 @@ impl Profile {
                 };
                 if kind == KIND_OVER {
                     for (seq, from) in keep_history::decode_over(payload).unwrap_or_default() {
-                        log.parents
-                            .entry((e.header.author, seq))
-                            .or_default()
-                            .extend(from);
+                        pending.note((e.header.author, seq), from);
                     }
                 } else {
                     for id in keep_history::decode_retired(payload).unwrap_or_default() {
@@ -493,24 +521,29 @@ impl Profile {
                 continue;
             };
             let read = if kind == KIND_BIG {
-                keep_big::decode(payload).map(|(path, big)| (path, None, Some(big)))
+                keep_big::decode(payload).map(|d| (d.path, d.links, None, Some(d.big)))
             } else {
-                decode(kind, payload).map(|(path, file)| (path, file, None))
+                decode(kind, payload).map(|d| (d.path, d.links, d.file, None))
             };
             match read {
-                Ok((path, file, big)) => log.entries.push((
-                    Kept {
-                        path,
-                        author: e.header.author,
-                        seq: e.header.seq,
-                        file,
-                        big,
-                    },
-                    e.header.hlc.wall_ms,
-                )),
+                Ok((path, links, file, big)) => {
+                    pending.links.push(links);
+                    log.entries.push((
+                        Kept {
+                            path,
+                            author: e.header.author,
+                            seq: e.header.seq,
+                            id: e.id,
+                            file,
+                            big,
+                        },
+                        e.header.hlc.wall_ms,
+                    ));
+                }
                 Err(_) => log.unreadable += 1,
             }
         }
+        pending.resolve(&mut log);
         Ok(log)
     }
 
@@ -529,8 +562,6 @@ impl Profile {
         let mut seen = self.keep_seen(root)?;
         let mine = self.device_id();
         let wrote_before = log.entries.iter().any(|(k, _)| k.author == mine);
-        // `(new seq, made from)` and the path of each version written now.
-        let mut made: Vec<(u64, Vec<VersionId>, String)> = Vec::new();
         let (files, skipped) = walk(root)?;
         let mut r = KeepReport {
             skipped,
@@ -554,8 +585,11 @@ impl Profile {
                 continue;
             }
             if meta.len() > MAX_BLOB_BYTES as u64 {
-                let before = view.latest.get(&path).and_then(|k| k.identity());
-                match self.keep_big_file(&path, &full, before)? {
+                let latest = view.latest.get(&path);
+                let before = latest.and_then(|k| k.identity());
+                let from = made_from(&seen, &log, &path, latest, mine, wrote_before);
+                let links = links_for(&log, &seen, &path, latest, from);
+                match self.keep_big_file(&path, &full, before, &links)? {
                     keep_big::Kept::Unchanged => {
                         r.unchanged += 1;
                         if let Some(k) = view.latest.get(&path) {
@@ -565,14 +599,11 @@ impl Profile {
                     keep_big::Kept::Skipped(why) => r.skipped.push((path, why)),
                     keep_big::Kept::Written(bytes, seq, identity) => {
                         r.bytes_sealed += bytes;
-                        let latest = view.latest.get(&path);
-                        let from = made_from(&seen, &log, &path, latest, mine, wrote_before);
-                        let parents = noted(&log, &seen, latest, from);
+                        note_misdated(&log, latest, &mut r.misdated);
                         if let Some(k) = changed_apart(latest, from, mine, Some(identity)) {
                             r.rivals.push(Rival::of(k));
                             seen.tell((k.author, k.seq));
                         }
-                        made.push((seq, parents, path.clone()));
                         seen.hold(&path, (mine, seq));
                         if view.latest.get(&path).is_some_and(Kept::is_there) {
                             r.changed += 1;
@@ -611,17 +642,17 @@ impl Profile {
                 blob
             };
             // The pieces are on this device before the entry that needs them.
-            let written =
-                self.write_entry(EntryClass::Data, KIND_FILE, &encode_file(&path, &blob))?;
-            let seq = written.header.seq;
             let latest = view.latest.get(&path);
             let from = made_from(&seen, &log, &path, latest, mine, wrote_before);
-            let parents = noted(&log, &seen, latest, from);
+            let links = links_for(&log, &seen, &path, latest, from);
+            let record = encode_file(&path, &links, &blob);
+            let written = self.write_entry(EntryClass::Data, KIND_FILE, &record)?;
+            let seq = written.header.seq;
+            note_misdated(&log, latest, &mut r.misdated);
             if let Some(k) = changed_apart(latest, from, mine, Some(content)) {
                 r.rivals.push(Rival::of(k));
                 seen.tell((k.author, k.seq));
             }
-            made.push((seq, parents, path.clone()));
             seen.hold(&path, (mine, seq));
             r.bytes_sealed += bytes.len() as u64;
             if before.is_some() {
@@ -633,37 +664,18 @@ impl Profile {
         if prune {
             for (path, k) in &view.latest {
                 if k.is_there() && !on_disk.contains(path) {
-                    let written =
-                        self.write_entry(EntryClass::Data, KIND_GONE, &encode_gone(path))?;
-                    let seq = written.header.seq;
                     let from = made_from(&seen, &log, path, Some(k), mine, wrote_before);
-                    let parents = noted(&log, &seen, Some(k), from);
+                    let links = links_for(&log, &seen, path, Some(k), from);
+                    let record = encode_gone(path, &links);
+                    let written = self.write_entry(EntryClass::Data, KIND_GONE, &record)?;
+                    let seq = written.header.seq;
+                    note_misdated(&log, Some(k), &mut r.misdated);
                     if let Some(other) = changed_apart(Some(k), from, mine, None) {
                         r.rivals.push(Rival::of(other));
                         seen.tell((other.author, other.seq));
                     }
-                    made.push((seq, parents, path.clone()));
                     seen.hold(path, (mine, seq));
                     r.removed += 1;
-                }
-            }
-        }
-        if !made.is_empty() {
-            let notes: Vec<_> = made
-                .iter()
-                .map(|(seq, from, _)| (*seq, from.clone()))
-                .collect();
-            for record in keep_history::over_records(&notes) {
-                // A note only explains. A role limited to other kinds still
-                // keeps files, without being warned about them later.
-                let _ = self.write_entry(EntryClass::Data, KIND_OVER, &record);
-            }
-            let now = view_of(&self.keep_log()?);
-            for (seq, _, path) in &made {
-                if let Some(k) = now.latest.get(path)
-                    && (k.author, k.seq) != (mine, *seq)
-                {
-                    r.outranked.push(Rival::of(k));
                 }
             }
         }
@@ -1171,7 +1183,7 @@ impl Profile {
     }
 }
 
-/// The newest version of each path, and every content each has held.
+/// The version in use of each path, and every content each has held.
 fn view_of(log: &KeepLog) -> KeepView {
     let mut v = KeepView {
         unreadable: log.unreadable,
@@ -1181,8 +1193,11 @@ fn view_of(log: &KeepLog) -> KeepView {
         if let Some(h) = kept.identity() {
             v.history.entry(kept.path.clone()).or_default().insert(h);
         }
-        v.latest.insert(kept.path.clone(), kept.clone());
     }
+    v.latest = keep_links::current(log)
+        .into_iter()
+        .map(|(path, k)| (path.to_string(), k.clone()))
+        .collect();
     v
 }
 
@@ -1224,9 +1239,41 @@ fn made_from(
         .then_some((latest.author, latest.seq))
 }
 
-/// What the note for a new version says it was made from: the version this
-/// folder held, and, when that was the newest, every other version the folder
-/// had been told of. Saving after being told is the person's answer.
+/// What a new version of `path` says of the ones before it.
+fn links_for(
+    log: &KeepLog,
+    seen: &Seen,
+    path: &str,
+    latest: Option<&Kept>,
+    from: Option<VersionId>,
+) -> Links {
+    Links::of(log, path, &noted(log, seen, latest, from))
+}
+
+/// Say so when what is being replaced was dated ahead: a date is wrong.
+fn note_misdated(log: &KeepLog, latest: Option<&Kept>, into: &mut Vec<Rival>) {
+    let Some(k) = latest else {
+        return;
+    };
+    let now = now_ms();
+    let ahead = log.entries.iter().any(|(e, ms)| {
+        e.id == k.id
+            && is_clock_suspect(
+                now,
+                Hlc {
+                    wall_ms: *ms,
+                    counter: 0,
+                },
+            )
+    });
+    if ahead {
+        into.push(Rival::of(k));
+    }
+}
+
+/// What a new version was made from: the version this folder held, and, when
+/// that was the one in use, every other version the folder had been told of.
+/// Saving after being told is the person's answer.
 fn noted(
     log: &KeepLog,
     seen: &Seen,
@@ -1321,6 +1368,7 @@ mod tests {
         assert!(decode(KIND_FILE, &extra).is_err());
         assert!(decode(KIND_FILE, &file(100, 1)[..file(100, 1).len() - 1]).is_err());
         assert!(decode(KIND_FILE, b"keep/2\npath a\n").is_err());
+        assert!(decode(KIND_FILE, b"keep/3\npath a\n").is_err());
         assert!(decode(KIND_GONE, b"keep/1\npath a.txt\nsize 1\n").is_err());
         assert!(decode(KIND_GONE, b"keep/1\npath a.txt\n").is_ok());
     }

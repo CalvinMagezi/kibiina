@@ -18,6 +18,8 @@ const DAY_MS: u64 = 86_400_000;
 pub const HEARTBEAT_EVERY_MS: u64 = DAY_MS;
 /// Entries of this kind are the heartbeat. The `kibiina.` prefix is reserved.
 pub const HEARTBEAT_KIND: &str = kibiina_core::role::KIND_HEARTBEAT;
+/// When this device last wrote, by its own clock.
+pub(crate) const LAST_WRITE: &str = "last_write";
 
 /// One line of `status`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,9 +144,13 @@ impl Profile {
         // Every member may send a heartbeat, a reader too: that is how a
         // read-only copy is seen to be alive (G-031).
         let may = m.role_at(next).is_some();
-        let quiet = chain
-            .last()
-            .is_none_or(|e| now.saturating_sub(e.header.hlc.wall_ms) >= HEARTBEAT_EVERY_MS);
+        // A time later than now means the date was wrong then: say hello.
+        let last = self
+            .store
+            .kv_get(LAST_WRITE)?
+            .and_then(|v| be(&v))
+            .or_else(|| chain.last().map(|e| e.header.hlc.wall_ms));
+        let quiet = last.is_none_or(|t| t > now || now - t >= HEARTBEAT_EVERY_MS);
         // A device admitted while a key change was in flight holds no key of the
         // current epoch until the next rotation reaches it (ADR-0030). It cannot
         // write yet, and that must not stop its sync.
