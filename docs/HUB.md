@@ -10,9 +10,10 @@ mounted share, a usb disk. Most phones have none of those. With a hub, the
 phone needs one line.
 
 Status: built and tested on one machine (G-058). Not yet run on a phone or over
-a real poor link (G-081). Other open gaps: G-083 to G-087 and G-140 to G-149.
+a real poor link (G-081). Other open gaps: G-083 to G-086, G-140 to G-149 and G-528 to G-532.
 Decision records: `docs/adr/0021-the-hub.md` (the hub),
-`docs/adr/0023-hub-secure-road.md` (the encrypted road and a key for each device) and
+`docs/adr/0023-hub-secure-road.md` (the encrypted road and a key for each device),
+`docs/adr/0052-finding-a-hub-that-moved.md` (a new address is found by itself) and
 `docs/adr/0043-hub-secret-after-removal-before-a-lattice-kem.md` (the secret changes after a removal).
 
 ## Use it
@@ -115,6 +116,28 @@ carries on with the other.
 only) also serves the shared-token road of ADR-0021, which a browser on the same
 machine can use. It is not encrypted. `--lan` without `--plain` never serves it.
 
+## When the address changes
+
+Nothing to do. A router gives the hub a new address, or everyone moves to a
+phone's hotspot, and the next `kibiina sync` on the same network asks for the
+hub, finds it and says `found the hub at a new address`. It remembers the
+place. A new device may even be given an old line.
+
+This works on one network. Some Wi-Fi (guest networks, some routers) keeps
+devices apart, and there you need the new line, which the hub prints when it
+starts. A device away from the hub's network still needs a public hub, a VPN or
+a carried file.
+
+A hub that can be reached in another way (a name, a VPN address) can put it in
+the line: `kibiina hub --lan --address hub.example`. The line then lists every
+way in, and a device tries each. A hub opened with `--lan` also answers IPv6
+neighbours.
+
+The hub never announces itself. A device asks with 32 random-looking bytes that
+only a holder of the line's secret can make, and only a hub that holds it
+answers. An answer only says where to try: the secure road still has to work
+there. `kibiina hub --hidden` answers nobody.
+
 ## A share for each device
 
 One disk serves everybody, so the hub keeps one device from taking all of it
@@ -175,6 +198,15 @@ What it does not do yet: answer a browser off this machine (G-083, G-146),
 spend bytes on a lattice key exchange (G-140, kept for later by ADR-0043), put the whole link in the invite
 code (G-144). Across the internet, put it behind a tunnel or a VPN you already
 trust.
+
+## Finding a hub, on the wire
+
+UDP, on the hub's port number. The question is 16 random bytes and the first 16
+bytes of `HMAC-SHA-256(k, "ask" || random)`. The answer is the first 16 bytes of
+`HMAC-SHA-256(k, "here" || random || port)` and the port as two bytes, big
+endian, sent back to the asker. `k = HMAC-SHA-256(secret, "kibiina-find/1" ||
+hub key)`, with the secret and the hub key of the link line. It goes to the
+broadcast address of each network and to `ff02::1` on each link.
 
 ## For a poor road
 

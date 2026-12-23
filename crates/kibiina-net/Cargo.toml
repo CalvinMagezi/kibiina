@@ -9,9 +9,17 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+# Which networks this machine is on, so a moved hub can be asked for on each
+# one (ADR-0052). `std` has no way to say. Without `link-local` it leaves out
+# the IPv6 addresses the search over IPv6 needs (G-533).
+if-addrs = { version = "0.16", features = ["link-local"] }
 kibiina-core = { path = "../kibiina-core" }
 kibiina-crypto = { path = "../kibiina-crypto", features = ["channel"] }
 kibiina-sync = { path = "../kibiina-sync" }
+
+# An IPv6 socket that leaves IPv4 to its neighbour, which `std` cannot make.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["net"] }
 
 [dev-dependencies]
 kibiina-node = { path = "../kibiina-node" }

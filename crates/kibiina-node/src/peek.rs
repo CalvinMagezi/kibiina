@@ -1,11 +1,11 @@
-//! Look inside a join request without acting on it, so an admin can check who
-//! is asking before letting them in. A request holds only public information.
+//! Look inside a join request or an invite without acting on it, so people can
+//! compare numbers first. Neither holds a secret anyone else can open.
 
 use kibiina_core::error::Error;
 use kibiina_core::ids::DeviceId;
 use kibiina_crypto::Suite;
 
-use crate::code::JoinRequest;
+use crate::code::{Invite, JoinRequest};
 
 /// What a request says about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +26,12 @@ pub fn request_summary(request_code: &str) -> Result<RequestSummary, Error> {
         device: req.device,
         label: req.label,
     })
+}
+
+/// The number of an invite, the same on the admin's screen and the new device's.
+pub fn invite_check_number(invite_code: &str) -> Result<String, Error> {
+    let hasher = Suite::default().hasher;
+    Ok(Invite::from_code(&hasher, invite_code)?.check_number(&hasher))
 }
 
 #[cfg(all(test, feature = "native"))]

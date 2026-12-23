@@ -975,6 +975,26 @@ impl Profile {
         self.sync_with(&store)
     }
 
+    /// Take in what `store` holds and do nothing else: no key work, no
+    /// heartbeat, nothing written to it. For a device that reads a long history
+    /// in parts, so that each part is saved before the next is fetched
+    /// (G-092, G-353). A [`Profile::sync_with`] must follow.
+    pub fn take_in(&mut self, store: &dyn BlindStore) -> Result<SyncReport, Error> {
+        let suite = Suite::default();
+        self.catch_up()?;
+        let mut seen: BTreeSet<String> = self.store.seen_all()?.into_iter().collect();
+        let before = seen.clone();
+        let keys = self.keys.clone();
+        let c = self.circle_mut()?;
+        let pulled = kibiina_sync::pull(c, store, &keys, &suite.crypto(), now_ms(), &mut seen);
+        let new_seen: Vec<String> = seen.difference(&before).cloned().collect();
+        // Entries first, then the names, as in `sync_with` (G-131).
+        self.persist_new()?;
+        self.store.seen_add(&new_seen)?;
+        self.refresh_keys()?;
+        pulled.map_err(|e| Error::Storage(e.to_string()))
+    }
+
     pub fn sync_with(&mut self, store: &dyn BlindStore) -> Result<SyncReport, Error> {
         let suite = Suite::default();
         let mut report = SyncReport::default();

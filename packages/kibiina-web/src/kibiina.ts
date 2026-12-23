@@ -1,4 +1,4 @@
-import { Db } from "./idb.js";
+import { Db, NotWriter } from "./idb.js";
 import { prepareImage, type PrepareOptions } from "./image.js";
 import type { RawEngine, WasmModule } from "./engine.js";
 import {
@@ -27,12 +27,30 @@ export interface OpenOptions {
   lock?: boolean;
   /** Most photograph bytes this device may add. Default 256 MB. */
   maxBlobBytes?: number;
+  /** Most files of the shared place held in memory at once while catching up. */
+  partFiles?: number;
 }
 
 type Listener = () => void;
 
 const MAX_ROUNDS = 6;
 const FETCH_AT_ONCE = 6;
+/** A long catch-up is read in parts of about this size, each saved before the next (G-092, G-353). */
+const PART_FILES = 48;
+const PART_BYTES = 512 * 1024;
+
+/** How far a long catch-up has got, in files of the shared place. */
+export type SyncProgress = (done: number, total: number) => void;
+
+/** A place in the chain of each author: the names end `<first seq>-<last seq>`, padded. */
+const bySeq = (a: string, b: string): number => {
+  const x = a.slice(a.lastIndexOf("/") + 1);
+  const y = b.slice(b.lastIndexOf("/") + 1);
+  return x < y ? -1 : x > y ? 1 : 0;
+};
+/** Without Web Locks: how often the writing window says it is there, and how long it may be quiet. */
+const BEAT_MS = 2000;
+const STALE_MS = 15000;
 
 const READ_ONLY =
   "This window only shows the records. Another window of this app is the one that writes. Use that one, or close it.";
@@ -52,6 +70,12 @@ export class Kibiina {
   private chain: Promise<unknown> = Promise.resolve();
   private timer?: ReturnType<typeof setInterval>;
   private releaseLock?: () => void;
+  /** Without Web Locks: the writer's place this window holds, if it holds one (G-120). */
+  private holding: string | null = null;
+  /** The place under which the state in memory was read. Null where Web Locks do the work. */
+  private fence: string | null = null;
+  private beat?: ReturnType<typeof setInterval>;
+  private syncing: Promise<unknown> = Promise.resolve();
 
   private constructor(
     private readonly opts: OpenOptions,
@@ -130,10 +154,11 @@ export class Kibiina {
   }
 
   private async takeWriterLock(): Promise<void> {
-    if (this.opts.lock === false || !("locks" in navigator)) {
+    if (this.opts.lock === false) {
       this.writer = true;
       return;
     }
+    if (!("locks" in navigator)) return this.takeWriterPlace();
     const name = `kibiina-writer-${this.opts.name}`;
     const first = await new Promise<boolean>((resolve) => {
       void navigator.locks.request(name, { ifAvailable: true }, async (lock) => {
@@ -155,9 +180,59 @@ export class Kibiina {
     });
   }
 
+  /**
+   * Web Locks are missing on a plain http address and in old browsers. There
+   * the writer's place is a record in the database: its holder renews it, and
+   * another window takes it when it is given up or goes quiet. Safety does not
+   * rest on the timing: every write checks the place in its own transaction.
+   */
+  private async takeWriterPlace(): Promise<void> {
+    this.fence = "";
+    let taking = false;
+    const take = async () => {
+      if (taking) return;
+      taking = true;
+      try {
+        const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16)).join("-");
+        // A window nobody is looking at only takes a place that was given up.
+        const quiet = document.visibilityState === "visible" ? STALE_MS : Infinity;
+        if (!(await this.db.claimWriter(token, quiet))) return;
+        this.holding = token;
+        // Read what another window wrote before this one took its place.
+        await this.reload();
+        if (this.holding !== token) return;
+        this.fence = token;
+        this.writer = true;
+        this.emit();
+      } finally {
+        taking = false;
+      }
+    };
+    await take();
+    const tick = async () => {
+      if (this.holding === null) await take();
+      else if (!(await this.db.renewWriter(this.holding))) await this.losePlace();
+    };
+    this.beat = setInterval(() => void tick().catch(() => undefined), BEAT_MS);
+    addEventListener("pagehide", () => {
+      if (this.holding !== null) void this.db.releaseWriter(this.holding).catch(() => undefined);
+    });
+  }
+
+  /** Another window writes now. Drop what is only in memory and show what it wrote. */
+  private async losePlace(): Promise<void> {
+    this.holding = null;
+    this.fence = "";
+    this.writer = false;
+    await this.reload();
+    this.emit();
+  }
+
   /** Give the writer lock up (a window closing politely). */
   close(): void {
     clearInterval(this.timer);
+    clearInterval(this.beat);
+    if (this.holding !== null) void this.db.releaseWriter(this.holding).catch(() => undefined);
     this.releaseLock?.();
     this.channel?.close();
     this.db.close();
@@ -174,7 +249,8 @@ export class Kibiina {
   private keepNote(): void {
     if (!this.writer || !this.engine.hasCircle()) return;
     const journal = this.engine.takeJournal();
-    this.chain = this.chain.then(() => this.db.apply(journal)).catch(() => undefined);
+    const fence = this.fence;
+    this.chain = this.chain.then(() => this.db.apply(journal, fence)).catch(() => undefined);
   }
 
   private needWriter(): void {
@@ -183,11 +259,21 @@ export class Kibiina {
 
   /** Make everything the engine changed durable, or undo it all. */
   private commit(): Promise<void> {
+    // Taken now: this call's changes, and the state they were made on. Call it
+    // right after the engine, with nothing awaited in between.
+    const engine = this.engine;
+    const fence = this.fence;
+    const journal = engine.takeJournal();
     const run = async () => {
-      const journal = this.engine.takeJournal();
       try {
-        await this.db.apply(journal);
+        // An earlier write failed and dropped the state these changes build on.
+        if (engine !== this.engine) throw new Error("not saved");
+        await this.db.apply(journal, fence);
       } catch (e) {
+        if (e instanceof NotWriter) {
+          await this.losePlace();
+          throw new KibiinaError(READ_ONLY, "read-only");
+        }
         // Nothing of this call was kept. Forget what the engine did in memory,
         // so memory and disk agree again, and say so (S42).
         await this.reload();
@@ -234,6 +320,15 @@ export class Kibiina {
    */
   checkNumberOf(requestCode: string): string {
     return this.engine.requestCheckNumber(requestCode.trim());
+  }
+
+  /**
+   * The number of an invite. Show it to the admin who made the invite and to
+   * the person about to join, and call `join` only once they match. An invite
+   * swapped on its way back gives another number (spec 02).
+   */
+  inviteCheckNumber(invite: string): string {
+    return this.engine.inviteCheckNumber(invite.trim());
   }
 
   /** As an admin: let a device in. Returns the invite to send back. */
@@ -372,18 +467,58 @@ export class Kibiina {
    * this device wrote. Safe to repeat and to cut off. A key change learned on
    * the way needs another round, which this runs.
    */
-  async sync(): Promise<SyncResult> {
+  sync(onProgress?: SyncProgress): Promise<SyncResult> {
+    // One at a time: two running together would fetch the same files twice.
+    const next = this.syncing.then(() => this.syncOnce(onProgress));
+    this.syncing = next.catch(() => undefined);
+    return next;
+  }
+
+  private async syncOnce(onProgress?: SyncProgress): Promise<SyncResult> {
     this.needWriter();
     const store = this.need();
     const total: SyncResult = {
       stored: 0, duplicates: 0, rejected: {}, unreadable: 0, held: 0, uploads: 0,
       forks: 0, newKeys: false, rounds: 0, uploaded: 0, chunksSent: 0, chunksPending: 0,
     };
+    const add = (r: SyncResult) => {
+      total.stored += r.stored;
+      total.duplicates += r.duplicates;
+      total.unreadable += r.unreadable;
+      total.forks += r.forks;
+      for (const [k, v] of Object.entries(r.rejected)) total.rejected[k] = (total.rejected[k] ?? 0) + v;
+    };
     for (let round = 0; round < MAX_ROUNDS; round++) {
       const names = await this.listAll(store, this.engine.syncPrefixes());
-      const wanted = this.engine.syncWanted(names);
-      const fetched = await this.fetchAll(store, wanted);
-      const r = JSON.parse(this.engine.syncRun(names, fetched.names, fetched.files)) as SyncResult;
+      const wanted = this.engine.syncWanted(names).sort(bySeq);
+      // Everything but the last part is taken in and saved as it comes, so a
+      // connection that drops keeps what arrived and the next try goes on.
+      let at = 0;
+      let newKeys = false;
+      let part: { names: string[]; files: Uint8Array[] };
+      for (;;) {
+        part = { names: [], files: [] };
+        let bytes = 0;
+        const most = this.opts.partFiles ?? PART_FILES;
+        while (at < wanted.length && part.names.length < most && bytes < PART_BYTES) {
+          const chunk = wanted.slice(at, at + Math.min(FETCH_AT_ONCE, most));
+          const got = await this.fetchAll(store, chunk);
+          at += chunk.length;
+          part.names.push(...got.names);
+          part.files.push(...got.files);
+          bytes += got.files.reduce((n, f) => n + f.length, 0);
+        }
+        if (at >= wanted.length) break;
+        const t = JSON.parse(this.engine.syncTake(names, part.names, part.files)) as SyncResult;
+        await this.commit();
+        add(t);
+        newKeys ||= t.newKeys;
+        onProgress?.(at, wanted.length);
+        this.emit();
+        // Let the screen draw between parts.
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      const r = JSON.parse(this.engine.syncRun(names, part.names, part.files)) as SyncResult;
       await this.commit();
       const uploads = this.engine.takeUploads();
       for (const [name, bytes] of uploads) {
@@ -391,13 +526,9 @@ export class Kibiina {
         total.uploaded++;
       }
       total.rounds++;
-      total.stored += r.stored;
-      total.duplicates += r.duplicates;
-      total.unreadable += r.unreadable;
+      add(r);
       total.held = r.held;
-      total.forks += r.forks;
-      for (const [k, v] of Object.entries(r.rejected)) total.rejected[k] = (total.rejected[k] ?? 0) + v;
-      if (!r.newKeys) break;
+      if (!r.newKeys && !newKeys) break;
     }
     const blobs = await this.sendPendingChunks(store);
     total.chunksSent = blobs.sent;
@@ -528,7 +659,7 @@ export class Kibiina {
    */
   async restore(
     words: string,
-    opts: { takeOver?: boolean } = {},
+    opts: { takeOver?: boolean; onProgress?: SyncProgress } = {},
   ): Promise<{ entries: number; newestMs: number | null }> {
     this.needWriter();
     const store = this.need();
@@ -542,7 +673,7 @@ export class Kibiina {
       // An earlier try signed and did not finish sending. Only send.
       await this.sync();
     } else {
-      await this.sync(); // read the whole log
+      await this.sync(opts.onProgress); // read the whole log
       this.engine.restoreCheck(); // refuses a card that was replaced
       // Take a turn at the recovery member's log. Two devices restoring at once
       // would fork it, so each puts a numbered claim that only one can win (G-030).
@@ -566,6 +697,27 @@ export class Kibiina {
     const r = JSON.parse(this.engine.restoreFinish()) as { entries: number; newestMs: number | null };
     await this.commit();
     await this.sync(); // send our own add
+    this.emit();
+    return r;
+  }
+
+  /**
+   * On a blank device with no shared place: get the circle back from the eight
+   * words and a saved `.circle` file (ADR-0065). Nothing is sent anywhere. Ask
+   * the person to save a new file afterwards and keep it in place of the old
+   * one: it is what stops a later restore from clashing with this one.
+   */
+  async restoreFromFile(words: string, file: Uint8Array): Promise<{ entries: number; newestMs: number | null }> {
+    this.needWriter();
+    let r: { entries: number; newestMs: number | null };
+    try {
+      r = JSON.parse(this.engine.restoreFromBundle(words, file));
+    } catch (e) {
+      // Nothing of a restore that failed part way is kept.
+      await this.reload();
+      throw e;
+    }
+    await this.commit();
     this.emit();
     return r;
   }
