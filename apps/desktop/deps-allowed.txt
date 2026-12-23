@@ -350,3 +350,11 @@ windows-registry
 chrono
 iana-time-zone
 iana-time-zone-haiku
+
+## The screens (T10)
+
+# rfd: the system's own file and folder windows on macOS and Windows (MIT).
+rfd
+# Drives the screens in tests by their labels, with no window. Never shipped.
+egui_kittest
+kittest
