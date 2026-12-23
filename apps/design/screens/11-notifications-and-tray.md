@@ -27,7 +27,9 @@ nothing extra is shown.
 
 ## Desktop tray
 
-Menu: a status line (the Home sentence), `screen.tray.{send_now,open,pause,resume,quit}`.
+Menu: a status line (the Home sentence), `screen.tray.{send_now,open,pause,resume,quit}`,
+and, when a newer build waits, `screen.tray.update` with its size; while it
+installs, `screen.updates.installing`.
 
 | State | Icon |
 |-------|------|

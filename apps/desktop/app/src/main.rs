@@ -12,7 +12,12 @@ mod icon;
 mod tray;
 mod window;
 
+/// Set when the app is built for people (`scripts/build-number.sh`). A build
+/// without one never updates itself.
+const BUILD_NUMBER: Option<&str> = option_env!("KIBIINA_BUILD_NUMBER");
+
 fn main() -> ExitCode {
+    let build = BUILD_NUMBER.and_then(|n| n.parse().ok()).unwrap_or(0);
     let mut args = std::env::args().skip(1);
     let mut window_ids = None;
     let mut background = false;
@@ -24,16 +29,31 @@ fn main() -> ExitCode {
             "--id-base" => window_ids = number().or(Some(0)),
             "--background" => background = true,
             "--after-crash" => crashes = number().unwrap_or(1),
+            "--self-check" => return self_check(build),
             // macOS adds its own arguments to apps opened from Finder.
             _ => {}
         }
     }
     let result = match window_ids {
         Some(id_base) => window::run(id_base),
-        None => tray::run(background, crashes),
+        None => tray::run(background, crashes, build),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("kibiina-app: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// What a new build is asked before it replaces the one in use.
+fn self_check(build: u64) -> ExitCode {
+    match kibiina_desktop_core::update::self_check(build) {
+        Ok(line) => {
+            println!("{line}");
+            ExitCode::SUCCESS
+        }
         Err(e) => {
             eprintln!("kibiina-app: {e}");
             ExitCode::FAILURE

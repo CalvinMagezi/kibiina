@@ -496,6 +496,7 @@
   "screen.service.paused": "Paused",
   "screen.service.pause": "Pause",
   "screen.service.resume": "Start again",
+  "screen.tray.update": "Update Kibiina ({size})",
   "screen.tray.send_now": "Send now",
   "screen.tray.open": "Open",
   "screen.tray.pause": "Pause",

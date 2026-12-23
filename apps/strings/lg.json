@@ -496,6 +496,7 @@
   "screen.service.paused": "Kiyimiriziddwa",
   "screen.service.pause": "Yimirizaamu",
   "screen.service.resume": "Ddamu",
+  "screen.tray.update": "Zza Kibiina obuggya ({size})",
   "screen.tray.send_now": "Weereza kati",
   "screen.tray.open": "Ggulawo",
   "screen.tray.pause": "Yimirizaamu",
