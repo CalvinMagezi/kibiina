@@ -8,8 +8,10 @@
 //!   much arrived. Nothing already sent is sent twice.
 //! * Every write and read carries its SHA-256, so a flipped bit is caught
 //!   before it becomes a name that can never be written again.
-//! * Retries wait longer each time and give up only after several tries in a
-//!   row that moved nothing. A failed round costs nothing but time.
+//! * Retries wait longer each time and give up after several tries in a row
+//!   that moved nothing, or when about 45 seconds pass with nothing getting
+//!   through (G-309). A transfer that keeps moving is never cut off. A failed
+//!   round costs nothing but time.
 //! * It counts the bytes it used, so a person on paid data can be told.
 
 use std::collections::HashMap;
@@ -18,7 +20,7 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use kibiina_crypto::mac::sha256;
 use kibiina_sync::{BlindStore, StoreError, validate_name};
@@ -34,6 +36,9 @@ use crate::wire::{self, Link, Tap, Wire};
 pub struct Retry {
     /// Tries in a row that move nothing before giving up.
     pub attempts: u32,
+    /// The longest a call goes on with nothing getting through, however many
+    /// tries are left. Time spent moving bytes does not count (G-309).
+    pub give_up_after: Duration,
     /// First wait; doubles each time.
     pub base: Duration,
     pub max: Duration,
@@ -48,6 +53,7 @@ impl Default for Retry {
     fn default() -> Self {
         Self {
             attempts: 6,
+            give_up_after: Duration::from_secs(45),
             base: Duration::from_secs(1),
             max: Duration::from_secs(20),
             connect_timeout: Duration::from_secs(10),
@@ -124,6 +130,20 @@ impl Fail {
             transient: false,
             ..Fail::transient(msg)
         }
+    }
+}
+
+/// The tries in a row that moved nothing, and since when.
+#[derive(Default)]
+struct Stall {
+    tries: u32,
+    since: Option<Instant>,
+}
+
+impl Stall {
+    /// Something got through, so the count and the clock start again.
+    fn moved(&mut self) {
+        *self = Stall::default();
     }
 }
 
@@ -280,7 +300,11 @@ impl HttpStore {
                 Ok(s) => {
                     let _ = s.set_nodelay(true);
                     let _ = s.set_write_timeout(Some(self.retry.io_timeout));
-                    let _ = s.set_read_timeout(Some(self.retry.io_timeout));
+                    // The hello is a few hundred bytes. A hub that has not
+                    // answered it in the time allowed to connect is not going
+                    // to, so do not wait as long as for a file (G-309).
+                    let hello = self.retry.connect_timeout.min(self.retry.io_timeout);
+                    let _ = s.set_read_timeout(Some(hello));
                     let wire = match &self.link {
                         None => Wire::plain(s, Some(self.stats.clone())),
                         Some(l) => wire::connect(Tap::new(s, Some(self.stats.clone())), l)
@@ -293,6 +317,7 @@ impl HttpStore {
                                 ))
                             })?,
                     };
+                    let _ = wire.set_read_timeout(Some(self.retry.io_timeout));
                     return Ok(BufReader::with_capacity(32 * 1024, wire));
                 }
                 Err(e) => last = e.to_string(),
@@ -453,40 +478,46 @@ impl HttpStore {
 
     /// Like [`Self::run`], but the refusals come back as replies.
     fn run_raw(&self, mut build: impl FnMut(u32) -> Req) -> Result<Reply, StoreError> {
-        let mut stuck = 0u32;
+        let mut stall = Stall::default();
         let mut n = 0u32;
         loop {
             let req = build(n);
+            let started = Instant::now();
             match self.exchange(&req) {
                 Ok(r) => return Ok(r),
-                Err(f) if f.transient => {
-                    stuck += 1;
-                    self.pause(stuck, &f)?;
-                }
+                Err(f) if f.transient => self.pause(&mut stall, started, &f)?,
                 Err(f) => return Err(io_err(&f.msg)),
             }
             n += 1;
         }
     }
 
-    /// Sleep before the next try, or give up when too many tries moved nothing.
-    fn pause(&self, stuck: u32, f: &Fail) -> Result<(), StoreError> {
-        if stuck >= self.retry.attempts {
-            return Err(io_err(&format!(
-                "{}. Gave up after {stuck} tries. Nothing is lost: this device keeps its records and tries again next time",
-                f.msg
-            )));
-        }
-        self.stats.retries.fetch_add(1, Ordering::Relaxed);
+    /// Count a try that moved nothing, then sleep before the next one. Gives up
+    /// when too many tries moved nothing, or too long passed. `started` is when
+    /// the try began, so a connect that times out counts against the limit.
+    fn pause(&self, stall: &mut Stall, started: Instant, f: &Fail) -> Result<(), StoreError> {
+        stall.tries += 1;
+        let stuck = stall.tries;
+        let since = *stall.since.get_or_insert(started);
         let backoff = self
             .retry
             .base
             .saturating_mul(1u32 << (stuck - 1).min(10))
             .min(self.retry.max);
         let wait = f.wait.unwrap_or(backoff);
+        // Always one more try: a single long send may break after the limit
+        // with most of it already on the hub.
+        let too_long = stuck >= 2 && since.elapsed() + wait >= self.retry.give_up_after;
+        if stuck >= self.retry.attempts || too_long {
+            return Err(io_err(&format!(
+                "{}. Gave up after {stuck} tries. Nothing is lost: this device keeps its records and tries again next time",
+                f.msg
+            )));
+        }
+        self.stats.retries.fetch_add(1, Ordering::Relaxed);
         if let Some(say) = &self.notice {
             say(&format!(
-                "The hub is slow or out of reach ({}). Trying again in {} seconds (try {} of {}).",
+                "The hub is slow or out of reach ({}). Trying again in {} seconds (try {} of up to {}).",
                 short_reason(&f.msg),
                 wait.as_secs().max(1),
                 stuck + 1,
@@ -599,7 +630,7 @@ impl BlindStore for HttpStore {
         let target = format!("/{name}");
         let mut have: Vec<u8> = Vec::new();
         let mut want_sha: Option<String> = None;
-        let mut stuck = 0u32;
+        let mut stall = Stall::default();
         let mut total_tries = 0u32;
         loop {
             total_tries += 1;
@@ -608,6 +639,7 @@ impl BlindStore for HttpStore {
             }
             let mut req = Req::get(target.clone());
             req.range_from = (!have.is_empty()).then_some(have.len() as u64);
+            let started = Instant::now();
             let outcome = self.exchange(&req);
             match outcome {
                 Ok(r) => {
@@ -644,8 +676,11 @@ impl BlindStore for HttpStore {
                     {
                         have.clear();
                         want_sha = None;
-                        stuck += 1;
-                        self.pause(stuck, &Fail::transient("a download arrived damaged"))?;
+                        self.pause(
+                            &mut stall,
+                            started,
+                            &Fail::transient("a download arrived damaged"),
+                        )?;
                         continue;
                     }
                     return Ok(Some(have));
@@ -657,11 +692,12 @@ impl BlindStore for HttpStore {
                         Some(206) => have.extend_from_slice(&f.partial),
                         _ => {}
                     }
+                    let mut from = started;
                     if have.len() > before {
-                        stuck = 0; // it moved: keep going
+                        stall.moved(); // keep going, and time the next stall from now
+                        from = Instant::now();
                     }
-                    stuck += 1;
-                    self.pause(stuck, &f)?;
+                    self.pause(&mut stall, from, &f)?;
                 }
                 Err(f) => return Err(io_err(&f.msg)),
             }
@@ -674,7 +710,7 @@ impl BlindStore for HttpStore {
         let sha = hex(&sha256(bytes));
         let target = format!("/{name}");
         let mut offset = 0u64;
-        let mut stuck = 0u32;
+        let mut stall = Stall::default();
         let mut tries = 0u32;
         // After a break in a large upload, ask how much arrived before sending
         // more: a question of a few hundred bytes, not a piece sent twice.
@@ -705,6 +741,7 @@ impl BlindStore for HttpStore {
                     .header("x-kibiina-have")
                     .and_then(|v| v.parse::<u64>().ok())
             };
+            let started = Instant::now();
             match self.exchange(&req) {
                 Ok(r) => {
                     let r = self.definite(r)?;
@@ -719,25 +756,24 @@ impl BlindStore for HttpStore {
                                 ));
                             };
                             if have > offset {
-                                stuck = 0;
+                                stall.moved();
                             } else {
-                                stuck += 1;
-                                self.pause(stuck, &Fail::transient("the upload did not move"))?;
+                                let f = Fail::transient("the upload did not move");
+                                self.pause(&mut stall, started, &f)?;
                             }
                             offset = have;
                         }
                         422 => {
                             // Damaged on the way. The hub dropped what it held.
                             offset = 0;
-                            stuck += 1;
-                            self.pause(stuck, &Fail::transient("an upload arrived damaged"))?;
+                            let f = Fail::transient("an upload arrived damaged");
+                            self.pause(&mut stall, started, &f)?;
                         }
                         c => return Err(io_err(&format!("the hub answered {c} to an upload"))),
                     }
                 }
                 Err(f) if f.transient => {
-                    stuck += 1;
-                    self.pause(stuck, &f)?;
+                    self.pause(&mut stall, started, &f)?;
                     // A piece may have landed, or half of it, even though the
                     // answer did not arrive. A small object has no half to keep.
                     probe = total > self.retry.piece as u64;

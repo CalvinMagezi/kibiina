@@ -335,10 +335,10 @@ impl Profile {
     pub(crate) fn keep_big_fetch(
         &self,
         big: &BigRef,
-        store: Option<&dyn BlindStore>,
+        stores: &[&dyn BlindStore],
         dest: &Path,
     ) -> Result<bool, Error> {
-        let Some(pieces) = self.keep_pieces(&big.manifest, store)? else {
+        let Some(pieces) = self.keep_pieces(&big.manifest, stores)? else {
             return Ok(false);
         };
         let manifest = self.blob_open(&big.manifest, &pieces)?;
@@ -346,7 +346,7 @@ impl Profile {
         // First make sure every part is here, one at a time.
         let mut all = true;
         for part in &parts {
-            all &= self.keep_pieces(part, store)?.is_some();
+            all &= self.keep_pieces(part, stores)?.is_some();
         }
         if !all {
             return Ok(false);
@@ -354,7 +354,7 @@ impl Profile {
         write_atomic_with(dest, |out| {
             for part in &parts {
                 let pieces = self
-                    .keep_pieces(part, None)
+                    .keep_pieces(part, &[])
                     .map_err(to_io)?
                     .ok_or_else(|| to_io(Error::Storage("a part went missing".into())))?;
                 let bytes = self.blob_open(part, &pieces).map_err(to_io)?;

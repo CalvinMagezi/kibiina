@@ -1,5 +1,6 @@
 //! `kibiina doctor`: look at this device and say, in plain words, what is fine
-//! and what to type to fix what is not. It changes nothing.
+//! and what to type to fix what is not. It changes nothing, and it uses no
+//! network unless asked with `--hub` (G-305).
 
 use std::path::Path;
 
@@ -51,7 +52,7 @@ fn too_open(_path: &Path) -> Option<bool> {
     None
 }
 
-pub fn run(home: &Path, label: &str) -> Result<Findings, String> {
+pub fn run(home: &Path, label: &str, ask_hub: bool) -> Result<Findings, String> {
     let e = |e: kibiina_core::Error| crate::friendly::plain(&e);
     let mut f = Findings::default();
     println!(
@@ -157,6 +158,26 @@ pub fn run(home: &Path, label: &str) -> Result<Findings, String> {
                 ok(&format!("{} is there and can be read", dir.display()));
             }
         }
+    }
+
+    if ask_hub {
+        match p.hub() {
+            None => note(
+                &mut f,
+                "no hub is linked on this device, so there is none to ask",
+                "kibiina link <the line the hub printed>, if one is running",
+            ),
+            Some(addr) => match crate::hub::ask(addr, home, &p.channel_secret()) {
+                Ok(()) => ok(&format!("the hub at {addr} answers")),
+                Err(why) => fix(
+                    &mut f,
+                    &format!("the hub at {addr} did not answer: {why}"),
+                    "check that the hub is running and this device is on the same network. If the hub was restarted or moved, link again: kibiina link <the line it printed>",
+                ),
+            },
+        }
+    } else if p.hub().is_some() {
+        println!("        `kibiina doctor --hub` also asks the hub whether it answers.");
     }
 
     println!();

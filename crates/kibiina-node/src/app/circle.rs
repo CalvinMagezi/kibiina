@@ -383,10 +383,12 @@ impl Profile {
             let bytes = if blob.chunks.is_empty() {
                 Vec::new()
             } else {
-                match self.keep_pieces(blob, store).map_err(|e| match e {
-                    Error::Storage(why) => Refusal::Road(why),
-                    other => Refusal::Damaged(format!("{other:?}")),
-                })? {
+                match self
+                    .keep_pieces(blob, store.as_slice())
+                    .map_err(|e| match e {
+                        Error::Storage(why) => Refusal::Road(why),
+                        other => Refusal::Damaged(format!("{other:?}")),
+                    })? {
                     Some(p) => self
                         .blob_open(blob, &p)
                         .map_err(|e| Refusal::Damaged(format!("{e:?}")))?,

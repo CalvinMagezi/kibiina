@@ -131,6 +131,22 @@ pub struct FetchReport {
     pub skipped: Vec<(String, String)>,
 }
 
+/// What a fetch would still have to read from the store that costs money: what
+/// is not on this device and not in a free store (G-310).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Needed {
+    /// Files that need at least one piece from it.
+    pub files: usize,
+    /// About how many bytes of file, not counting the road's own overhead.
+    pub bytes: u64,
+}
+
+/// A file `fetch` has decided to write, and where.
+enum Write<'a> {
+    Small(&'a BlobRef),
+    Big(&'a BigRef),
+}
+
 /// Check a path from an entry or from the disk.
 pub fn check_path(p: &str) -> Result<(), &'static str> {
     if p.is_empty() || p.len() > MAX_PATH_BYTES {
@@ -644,15 +660,16 @@ impl Profile {
         Ok(w)
     }
 
-    /// The pieces of one file, from this device or else from the store. `None`
-    /// when some have not arrived. A piece from the store is checked before it
-    /// is kept (a wrong one is an error, not a miss).
+    /// The pieces of one file, from this device or else from the stores, tried
+    /// in the order given (cheapest first). `None` when some have not arrived.
+    /// A piece from a store is checked before it is kept. A damaged one is
+    /// passed over for the next store, and is an error, not a miss, only when
+    /// no store has a good copy.
     pub(crate) fn keep_pieces(
         &self,
         blob: &BlobRef,
-        store: Option<&dyn BlindStore>,
+        stores: &[&dyn BlindStore],
     ) -> Result<Option<Vec<Vec<u8>>>, Error> {
-        let suite = Suite::default();
         let stash = self.stash_dir(blob.epoch);
         let mut out = Vec::with_capacity(blob.chunks.len());
         for want in &blob.chunks {
@@ -661,20 +678,13 @@ impl Profile {
             let bytes = if let Ok(b) = fs::read(&local) {
                 b
             } else {
-                let Some(store) = store else { return Ok(None) };
+                if stores.is_empty() {
+                    return Ok(None);
+                }
                 let dir = self.blob_dir(blob.epoch)?;
-                let Some(b) = store
-                    .get(&format!("{dir}{name}"))
-                    .map_err(|x| Error::Storage(x.to_string()))?
-                else {
+                let Some(b) = read_piece(stores, &format!("{dir}{name}"), want)? else {
                     return Ok(None);
                 };
-                use kibiina_core::crypto::Hasher;
-                if suite.hasher.hash(crate::blob::LABEL_BLOB_CHUNK, &[&b]) != *want {
-                    return Err(Error::BadEncoding(
-                        "a piece of a file was damaged on the way",
-                    ));
-                }
                 fs::create_dir_all(&stash).map_err(io)?;
                 write_atomic(&local, &b)?;
                 b
@@ -691,9 +701,27 @@ impl Profile {
         root: &Path,
         store: Option<&dyn BlindStore>,
     ) -> Result<FetchReport, Error> {
+        let r = self.keep_fetch_asking(root, &[], store, &mut |_| true)?;
+        Ok(r.unwrap_or_default())
+    }
+
+    /// Like [`Self::keep_fetch`], reading each piece from this device first,
+    /// then the `free` stores (a shared folder), then `paid` (a hub), so data
+    /// is spent only on what nothing nearer has (G-312). Before reading any
+    /// piece, `ask` is told what `paid` would have to give. `Ok(None)` when it
+    /// says no: then nothing on the disk was changed.
+    pub fn keep_fetch_asking(
+        &self,
+        root: &Path,
+        free: &[&dyn BlindStore],
+        paid: Option<&dyn BlindStore>,
+        ask: &mut dyn FnMut(&Needed) -> bool,
+    ) -> Result<Option<FetchReport>, Error> {
         let view = self.keep_view()?;
         fs::create_dir_all(root).map_err(io)?;
         let mut r = FetchReport::default();
+        let mut removals = Vec::new();
+        let mut writes = Vec::new();
         for (path, k) in &view.latest {
             if let Err(why) = safe_to_write(root, path) {
                 r.skipped.push((path.clone(), why.into()));
@@ -706,72 +734,181 @@ impl Profile {
                 None
             };
             let saved = |h: &[u8; 32]| view.history.get(path).is_some_and(|s| s.contains(h));
-            match (&k.file, &k.big) {
-                (None, None) => match local {
-                    None => {}
-                    Some(h) if saved(&h) => {
-                        fs::remove_file(&dest).map_err(io)?;
-                        r.removed += 1;
-                    }
-                    Some(_) => r.skipped.push((
-                        path.clone(),
-                        "removed elsewhere, but this copy has changes that were never kept".into(),
-                    )),
-                },
-                (None, Some(big)) => {
-                    if local == Some(big.identity) {
-                        r.unchanged += 1;
-                        continue;
-                    }
-                    if local.is_some_and(|h| !saved(&h)) {
-                        r.skipped.push((
+            let (write, want) = match (&k.file, &k.big) {
+                (None, None) => {
+                    match local {
+                        None => {}
+                        Some(h) if saved(&h) => removals.push(dest),
+                        Some(_) => r.skipped.push((
                             path.clone(),
-                            "this copy has changes that were never kept: run keep first".into(),
-                        ));
-                        continue;
+                            "removed elsewhere, but this copy has changes that were never kept"
+                                .into(),
+                        )),
                     }
-                    if let Some(parent) = dest.parent() {
-                        fs::create_dir_all(parent).map_err(io)?;
-                    }
-                    if self.keep_big_fetch(big, store, &dest)? {
-                        r.written += 1;
-                    } else {
-                        r.waiting.push(path.clone());
-                    }
+                    continue;
                 }
-                (Some(blob), _) => {
-                    if local == Some(blob.content) {
-                        r.unchanged += 1;
-                        continue;
-                    }
-                    if local.is_some_and(|h| !saved(&h)) {
-                        r.skipped.push((
-                            path.clone(),
-                            "this copy has changes that were never kept: run keep first".into(),
-                        ));
-                        continue;
-                    }
-                    let bytes = if blob.chunks.is_empty() {
-                        Vec::new()
-                    } else {
-                        match self.keep_pieces(blob, store)? {
-                            Some(p) => self.blob_open(blob, &p)?,
-                            None => {
-                                r.waiting.push(path.clone());
-                                continue;
-                            }
-                        }
-                    };
-                    if let Some(parent) = dest.parent() {
-                        fs::create_dir_all(parent).map_err(io)?;
-                    }
-                    write_atomic(&dest, &bytes)?;
-                    r.written += 1;
-                }
+                (None, Some(big)) => (Write::Big(big), big.identity),
+                (Some(blob), _) => (Write::Small(blob), blob.content),
+            };
+            if local == Some(want) {
+                r.unchanged += 1;
+            } else if local.is_some_and(|h| !saved(&h)) {
+                r.skipped.push((
+                    path.clone(),
+                    "this copy has changes that were never kept: run keep first".into(),
+                ));
+            } else {
+                writes.push((path, dest, write));
             }
         }
-        Ok(r)
+
+        if !ask(&self.keep_needed(&writes, free)?) {
+            return Ok(None);
+        }
+
+        let mut stores = free.to_vec();
+        stores.extend(paid);
+        for dest in removals {
+            fs::remove_file(&dest).map_err(io)?;
+            r.removed += 1;
+        }
+        for (path, dest, write) in writes {
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent).map_err(io)?;
+            }
+            let done = match write {
+                Write::Big(big) => self.keep_big_fetch(big, &stores, &dest)?,
+                Write::Small(blob) => {
+                    let bytes = if blob.chunks.is_empty() {
+                        Some(Vec::new())
+                    } else {
+                        match self.keep_pieces(blob, &stores)? {
+                            Some(p) => Some(self.blob_open(blob, &p)?),
+                            None => None,
+                        }
+                    };
+                    match bytes {
+                        Some(b) => {
+                            write_atomic(&dest, &b)?;
+                            true
+                        }
+                        None => false,
+                    }
+                }
+            };
+            if done {
+                r.written += 1;
+            } else {
+                r.waiting.push(path.clone());
+            }
+        }
+        Ok(Some(r))
     }
+
+    /// What these writes lack here and in the free stores. Reads only this
+    /// device and the free stores, never the one that costs money.
+    fn keep_needed(
+        &self,
+        writes: &[(&String, PathBuf, Write<'_>)],
+        free: &[&dyn BlindStore],
+    ) -> Result<Needed, Error> {
+        let mut held = BTreeMap::new();
+        let mut counted = BTreeSet::new();
+        let mut needed = Needed::default();
+        for (_, _, write) in writes {
+            let mut bytes = 0;
+            match write {
+                Write::Small(blob) => {
+                    bytes = self.keep_missing(blob, free, &mut held, &mut counted)?;
+                }
+                Write::Big(big) => {
+                    let manifest =
+                        self.keep_missing(&big.manifest, free, &mut held, &mut counted)?;
+                    let parts = if manifest == 0 {
+                        self.keep_pieces(&big.manifest, free)?
+                            .and_then(|p| self.blob_open(&big.manifest, &p).ok())
+                            .and_then(|m| keep_big::decode_manifest(&m, big).ok())
+                    } else {
+                        None
+                    };
+                    match parts {
+                        Some(parts) => {
+                            for part in &parts {
+                                bytes += self.keep_missing(part, free, &mut held, &mut counted)?;
+                            }
+                        }
+                        // Without the list of parts, count the whole file.
+                        None => bytes = manifest + big.total,
+                    }
+                }
+            }
+            if bytes > 0 {
+                needed.files += 1;
+                needed.bytes += bytes;
+            }
+        }
+        Ok(needed)
+    }
+
+    /// About how many bytes of one blob are neither here nor in a free store.
+    /// A piece two files share is counted once.
+    fn keep_missing(
+        &self,
+        blob: &BlobRef,
+        free: &[&dyn BlindStore],
+        held: &mut BTreeMap<String, BTreeSet<String>>,
+        counted: &mut BTreeSet<[u8; 32]>,
+    ) -> Result<u64, Error> {
+        if blob.chunks.is_empty() {
+            return Ok(0);
+        }
+        let stash = self.stash_dir(blob.epoch);
+        let dir = self.blob_dir(blob.epoch)?;
+        let there = held.entry(dir.clone()).or_insert_with(|| {
+            // A free store that cannot be listed holds nothing for us.
+            free.iter()
+                .filter_map(|s| s.list(&dir).ok())
+                .flatten()
+                .collect()
+        });
+        let missing = blob
+            .chunks
+            .iter()
+            .filter(|c| {
+                let name = hex::encode(*c);
+                !stash.join(&name).exists()
+                    && !there.contains(&format!("{dir}{name}"))
+                    && counted.insert(**c)
+            })
+            .count() as u64;
+        Ok((blob.size * missing).div_ceil(blob.chunks.len() as u64))
+    }
+}
+
+/// One piece by name from the first store that has a good copy.
+fn read_piece(
+    stores: &[&dyn BlindStore],
+    name: &str,
+    want: &[u8; 32],
+) -> Result<Option<Vec<u8>>, Error> {
+    use kibiina_core::crypto::Hasher;
+    let hasher = Suite::default().hasher;
+    let mut trouble = None;
+    for store in stores {
+        match store.get(name) {
+            Ok(Some(b)) if hasher.hash(crate::blob::LABEL_BLOB_CHUNK, &[&b]) == *want => {
+                return Ok(Some(b));
+            }
+            Ok(Some(_)) => {
+                trouble = Some(Error::BadEncoding(
+                    "a piece of a file was damaged on the way",
+                ));
+            }
+            Ok(None) => {}
+            Err(x) => trouble = Some(Error::Storage(x.to_string())),
+        }
+    }
+    trouble.map_or(Ok(None), Err)
 }
 
 #[cfg(test)]
