@@ -1,0 +1,63 @@
+package org.kibiina.app.files
+
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import org.kibiina.app.freeBytes
+import java.io.File
+import java.io.IOException
+
+/** The engine reads no `.circle` file larger than this (`api/transfer.rs`). */
+private const val MOST = 512L shl 20
+
+/** Room left free on the phone whatever a file holds. */
+private const val SPARE = 50_000_000L
+
+class TooBig : IOException()
+
+/**
+ * The file another app handed over, if the intent carries one. Only `content:` links are taken:
+ * a `file:` link could name one of the app's own private files.
+ */
+fun incomingFile(intent: Intent): Uri? {
+    val uri = when (intent.action) {
+        Intent.ACTION_VIEW -> intent.data
+        Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        else -> null
+    }
+    return uri?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
+}
+
+/** Copy it into the app's cache, so the engine can read it by path. Off the main thread. */
+fun copyIncoming(context: Context, from: Uri): File {
+    val folder = File(context.cacheDir, "incoming")
+    folder.mkdirs()
+    val to = File(folder, "in.circle")
+    val room = minOf(MOST, freeBytes(folder) - SPARE)
+    var copied = 0L
+    try {
+        (context.contentResolver.openInputStream(from) ?: throw IOException("nothing there")).use { input ->
+            to.outputStream().use { output ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val n = input.read(buffer)
+                    if (n < 0) break
+                    copied += n
+                    if (copied > room) throw TooBig()
+                    output.write(buffer, 0, n)
+                }
+            }
+        }
+    } catch (e: Exception) {
+        to.delete()
+        throw e as? IOException ?: IOException(e)
+    }
+    return to
+}

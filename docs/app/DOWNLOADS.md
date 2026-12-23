@@ -24,11 +24,13 @@ Do not put records you cannot lose in them.
 
 ## Android
 
-Open the `.apk` on the phone and allow the install when it asks. Today it only
-shows that the engine runs on that phone. The screens come later.
+Open the `.apk` on the phone and allow the install when it asks. Today it shows
+the engine running, the choice of language, and how to let it keep working.
+Making and joining circles comes with the screens.
 
-A newer lab build does **not** install over an older one (G-491): remove the old
-one first. Removing it also removes everything it kept.
+A newer lab build installs over an older one only once the lab signing key is set
+up (`scripts/lab-signing-key.sh`, G-491). Until then remove the old one first,
+which also removes everything it kept.
 
 ## macOS
 
