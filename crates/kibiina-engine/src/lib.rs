@@ -12,6 +12,7 @@
 
 mod api;
 pub mod contract;
+pub mod doctor;
 mod fail;
 pub mod fake;
 pub mod home;
