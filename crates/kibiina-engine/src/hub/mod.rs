@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use kibiina_net::client::Stats;
-use kibiina_net::{AddressBook, HttpStore, HubUrl, Level, Link, Retry, Roster, Search};
+use kibiina_net::{AddressBook, HttpStore, HubUrl, Level, Link, PqCache, Retry, Roster, Search};
 use kibiina_node::Profile;
 use kibiina_node::recover::RestoreReport;
 use kibiina_sync::{BlindStore, DirBlindStore};
@@ -19,12 +19,14 @@ pub mod secret;
 mod serve;
 pub mod usage;
 
-pub use serve::{HubOpts, Started, hub_number, start, store_dir};
+pub use serve::{HubOpts, Started, hub_number, line, start, store_dir};
 
 pub const DEFAULT_LISTEN: &str = "127.0.0.1:8787";
 pub const LAN_LISTEN: &str = "0.0.0.0:8787";
 /// Where the hub has answered before (ADR-0052). On this device only.
 pub(crate) const SEEN: &str = "hub.seen";
+/// What is known of the hub's post-quantum key (ADR-0056). On this device only.
+pub(crate) const PQ: &str = "hub.pq";
 
 /// Why something with the hub did not work.
 #[derive(Debug)]
@@ -164,7 +166,9 @@ pub fn ask(addr: &str, home: &Path, device_secret: &[u8; 32]) -> Result<(), Stri
 /// the means to find it again (ADR-0052).
 pub(crate) fn secure_client(url: HubUrl, link: Link, home: &Path, retry: Retry) -> HttpStore {
     let book = AddressBook::new(home.join(SEEN), link.hub_public);
+    let pq = PqCache::open(home.join(PQ), link.hub_public);
     HttpStore::secure_with_retry(url, link, retry)
+        .with_pq_cache(pq)
         .with_book(book)
         .with_search(Search::default())
 }

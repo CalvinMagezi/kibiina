@@ -34,6 +34,9 @@ pub const RECORDS_SHARE: u64 = 16 << 20;
 pub const RECORDS_ROOM: u64 = 128 << 20;
 /// How long a share lasts.
 pub const SHARE_DAYS: u64 = 30;
+/// The least one file counts against a share, so a share also bounds how many
+/// files a device can make: 16,384 records in 30 days with the usual share.
+pub const MIN_COUNTED: u64 = 1 << 10;
 
 /// What a name holds, as far as a blind store can tell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

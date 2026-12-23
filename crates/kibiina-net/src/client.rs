@@ -16,6 +16,8 @@
 //!   through (G-309). A transfer that keeps moving is never cut off. A failed
 //!   round costs nothing but time.
 //! * It counts the bytes it used, so a person on paid data can be told.
+//! * To a hub with a post-quantum key it pays for X-Wing once, and its later
+//!   connections cost no extra byte (ADR-0056).
 //! * On the secure road it tries where the hub last answered, then every
 //!   address in the link line, and then asks the networks it is on where the
 //!   hub went (ADR-0052). A wrong machine at an old address costs one try.
@@ -28,6 +30,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use kibiina_core::crypto::Entropy as _;
 use kibiina_crypto::mac::sha256;
 use kibiina_crypto::{OsEntropy, hybrid};
 use kibiina_sync::{BlindStore, NoRoom, StoreError, newest_per_dir, validate_name};
@@ -39,6 +42,7 @@ use crate::http::{
     Head, HeadError, MORE_HEADER, WHY_HEADER, hex, read_body, read_head, write_message,
 };
 use crate::lan;
+use crate::pq::{self, PqCache};
 use crate::roster::{self, Level};
 use crate::share::Kind;
 use crate::url::HubUrl;
@@ -246,6 +250,16 @@ pub struct HttpStore {
     /// How to look for a hub that moved. `None` never looks.
     search: Option<Search>,
     searched: Mutex<Option<(Instant, Vec<SocketAddr>)>>,
+    /// What is known of the hub's post-quantum side, when its line names a key.
+    pq: Option<PqCache>,
+}
+
+/// Why one hello did not make a channel.
+enum Hello {
+    Dial(String),
+    Refused(std::io::Error),
+    /// The hub's post-quantum key is not the one the line names.
+    WrongKey,
 }
 
 /// What became of a link secret offered to the hub.
@@ -307,6 +321,7 @@ impl HttpStore {
             book: None,
             search: None,
             searched: Mutex::new(None),
+            pq: None,
         }
     }
 
@@ -339,9 +354,20 @@ impl HttpStore {
     }
 
     pub fn secure_with_retry(url: HubUrl, link: Link, retry: Retry) -> Self {
+        let pq = url.kem.map(|_| PqCache::in_memory(link.hub_public));
         let mut s = Self::with_retry(url, "unused-on-the-secure-road", retry);
         s.link = Some(link);
+        s.pq = pq;
         s
+    }
+
+    /// Keep what is learnt of the hub's post-quantum key between runs, so it is
+    /// paid for once and not on every start (ADR-0056).
+    pub fn with_pq_cache(mut self, cache: PqCache) -> Self {
+        if self.url.kem.is_some() {
+            self.pq = Some(cache);
+        }
+        self
     }
 
     /// Send the roster of devices the hub talks to (an admin device only).
@@ -492,14 +518,21 @@ impl HttpStore {
             self.retry.connect_timeout
         };
         match self.open(&a, patience) {
-            Ok(Ok(wire)) => {
+            Ok(Ok((wire, fresh))) => {
                 let _ = wire.set_read_timeout(Some(self.retry.io_timeout));
                 if self.link.is_some()
                     && let Some(book) = &self.book
                 {
                     book.remember(a);
                 }
-                Some(BufReader::with_capacity(32 * 1024, wire))
+                let mut conn = BufReader::with_capacity(32 * 1024, wire);
+                if let Some(secret) = fresh
+                    && let Err(e) = self.learn_resume(&mut conn, &secret)
+                {
+                    at.last = e;
+                    return None;
+                }
+                Some(conn)
             }
             Ok(Err(e)) => {
                 at.last = e;
@@ -546,9 +579,34 @@ impl HttpStore {
         found
     }
 
+    /// Inside a channel just opened with X-Wing, take the secret that lets the
+    /// next connection skip it (ADR-0056).
+    fn learn_resume(&self, conn: &mut BufReader<Wire>, secret: &[u8; 32]) -> Result<(), String> {
+        let (reply, keep) = self
+            .exchange_on(conn, &Req::get("/?resume".into()))
+            .map_err(|f| f.msg)?;
+        if !keep {
+            return Err("the hub closed the connection".into());
+        }
+        if reply.code == 200
+            && let Ok(resume) = <[u8; 32]>::try_from(reply.body.as_slice())
+            && let Some(pq) = &self.pq
+        {
+            pq.keep_resume(secret, resume);
+        }
+        Ok(())
+    }
+
     /// Connect to one address. The inner error means this address could not be
-    /// reached; the outer one that it answered and the hello did not work.
-    fn open(&self, a: &SocketAddr, patience: Duration) -> Result<Result<Wire, String>, Fail> {
+    /// reached; the outer one that it answered and the hello did not work. With
+    /// the wire comes the link secret it used, when the hello was a fresh
+    /// post-quantum one.
+    #[allow(clippy::type_complexity)]
+    fn open(
+        &self,
+        a: &SocketAddr,
+        patience: Duration,
+    ) -> Result<Result<(Wire, Option<[u8; 32]>), String>, Fail> {
         let dial = || -> Result<TcpStream, String> {
             let s = TcpStream::connect_timeout(a, patience).map_err(|e| e.to_string())?;
             let _ = s.set_nodelay(true);
@@ -561,7 +619,7 @@ impl HttpStore {
             Ok(s)
         };
         let Some(l) = &self.link else {
-            return Ok(dial().map(|s| Wire::plain(s, Some(self.stats.clone()))));
+            return Ok(dial().map(|s| (Wire::plain(s, Some(self.stats.clone())), None)));
         };
         // Start with the one that worked last, then the newest, then the rest.
         let mut secrets = vec![l.psk];
@@ -573,20 +631,17 @@ impl HttpStore {
             secrets.swap(0, at);
         }
         let mut refused = String::new();
-        for psk in &secrets {
-            let s = match dial() {
-                Ok(s) => s,
-                Err(e) => return Ok(Err(e)),
-            };
-            match wire::connect(Tap::new(s, Some(self.stats.clone())), l, psk) {
-                Ok(wire) => {
-                    *self.opened_with.lock().unwrap() = Some(*psk);
-                    if *psk == l.psk {
+        for secret in &secrets {
+            match self.hello(l, secret, &dial) {
+                Ok(done) => {
+                    *self.opened_with.lock().unwrap() = Some(*secret);
+                    if *secret == l.psk {
                         self.stats.newest.store(true, Ordering::Relaxed);
                     }
-                    return Ok(Ok(wire));
+                    return Ok(Ok(done));
                 }
-                Err(e) => {
+                Err(Hello::Dial(e)) => return Ok(Err(e)),
+                Err(Hello::Refused(e)) => {
                     let slow = matches!(
                         e.kind(),
                         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
@@ -598,6 +653,12 @@ impl HttpStore {
                         break;
                     }
                 }
+                Err(Hello::WrongKey) => {
+                    return Err(Fail::fatal(
+                        "the hub sent a post-quantum key that is not the one in the line. Do not \
+                         trust this road: run `kibiina link` with the line the hub prints now",
+                    ));
+                }
             }
         }
         Err(Fail::transient(format!(
@@ -606,6 +667,59 @@ impl HttpStore {
              `kibiina sync`), or the link line may be wrong or out of date (the hub's secret \
              changes after a device is removed: run `kibiina link` with the line the hub prints now)"
         )))
+    }
+
+    /// One secret, one way to the hub. A line with no post-quantum key takes
+    /// the plain hello. One with a key never does: it resumes from an earlier
+    /// post-quantum channel, or does X-Wing in full.
+    fn hello(
+        &self,
+        l: &Link,
+        secret: &[u8; 32],
+        dial: &dyn Fn() -> Result<TcpStream, String>,
+    ) -> Result<(Wire, Option<[u8; 32]>), Hello> {
+        let tap = || {
+            dial()
+                .map(|s| Tap::new(s, Some(self.stats.clone())))
+                .map_err(Hello::Dial)
+        };
+        let (Some(want), Some(cache)) = (self.url.kem, &self.pq) else {
+            let wire = wire::connect(tap()?, l, secret).map_err(Hello::Refused)?;
+            return Ok((wire, None));
+        };
+        if let Some(resume) = cache.resume(secret) {
+            let psk = pq::psk_from_resume(secret, &resume);
+            match wire::connect(tap()?, l, &psk) {
+                Ok(wire) => return Ok((wire, None)),
+                // Silence would only be met with silence again.
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) =>
+                {
+                    return Err(Hello::Refused(e));
+                }
+                Err(_) => {}
+            }
+        }
+        let public = match cache.public(&want) {
+            Some(p) => p,
+            None => {
+                let mut nonce = [0u8; 16];
+                OsEntropy.fill(&mut nonce);
+                let p = wire::ask_key(tap()?, secret, nonce).map_err(Hello::Refused)?;
+                if pq::fingerprint(&p) != want {
+                    return Err(Hello::WrongKey);
+                }
+                cache.keep_public(&p);
+                p
+            }
+        };
+        let (ct, shared) = pq::encapsulate(&public).ok_or(Hello::WrongKey)?;
+        let psk = pq::psk_from_kem(secret, &shared, &ct);
+        let wire = wire::connect_with(tap()?, l, &psk, Some(&ct)).map_err(Hello::Refused)?;
+        Ok((wire, Some(*secret)))
     }
 
     /// One request and its answer, on the kept connection. A kept connection

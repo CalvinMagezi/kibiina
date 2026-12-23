@@ -141,7 +141,7 @@ fn parse(text: &str, hub_public: &[u8; 32]) -> Result<Option<Ring>, &'static str
 }
 
 /// Written beside and renamed, readable by its owner only.
-fn write_private(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_private(path: &Path, text: &str) -> io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("tmp-secrets");
     let _ = fs::remove_file(&tmp);

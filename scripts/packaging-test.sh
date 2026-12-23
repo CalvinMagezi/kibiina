@@ -18,11 +18,11 @@ target="${KIBIINA_TARGET:-$(rustc -vV | sed -n 's/^host: //p')}"
 version="0.0.0-packaging-test"
 
 echo "== shell scripts parse and lint"
-for f in scripts/install.sh scripts/bootstrap.sh scripts/device-smoke.sh scripts/package.sh scripts/packaging-test.sh; do
+for f in scripts/install.sh scripts/bootstrap.sh scripts/device-smoke.sh scripts/package.sh scripts/packaging-test.sh scripts/hub-service.sh; do
   sh -n "$f" 2>/dev/null || bash -n "$f"
 done
 if command -v shellcheck >/dev/null 2>&1; then
-  shellcheck scripts/install.sh scripts/bootstrap.sh scripts/device-smoke.sh scripts/package.sh scripts/packaging-test.sh
+  shellcheck scripts/install.sh scripts/bootstrap.sh scripts/device-smoke.sh scripts/package.sh scripts/packaging-test.sh scripts/hub-service.sh
 else
   echo "shellcheck is not installed: skipped"
 fi
@@ -53,6 +53,61 @@ mkdir "$work/unpacked"
 tar -xzf "$tarball" -C "$work/unpacked"
 unpacked="$work/unpacked/kibiina-$version-$target"
 sh scripts/lab/lab-kit-test.sh "$unpacked/kibiina" "$unpacked/lab"
+
+echo "== the hub service file, written from the tarball without touching this machine"
+DESTDIR="$work/root" sh "$unpacked/kibiina-hub-service" install \
+  --address hub.example --expect 1a2b-3c4d-5e6f-7081 >/dev/null
+unit="$work/root/etc/systemd/system/kibiina-hub.service"
+test -x "$work/root/usr/local/bin/kibiina"
+grep -q '^ExecStart=/usr/local/bin/kibiina --home /var/lib/kibiina-hub hub --public --address hub.example --listen 0.0.0.0:8787 --expect 1a2b-3c4d-5e6f-7081 --no-line$' "$unit"
+grep -q '^User=kibiina-hub$' "$unit"
+if command -v systemd-analyze >/dev/null 2>&1; then
+  # The unit's command and user do not exist on this machine, which is not a fault in it.
+  sed -e "s|^ExecStart=/usr/local/bin/kibiina |ExecStart=$work/root/usr/local/bin/kibiina |" \
+    -e '/^User=/d' -e '/^Group=/d' "$unit" >"$work/kibiina-hub-check.service"
+  systemd-analyze verify "$work/kibiina-hub-check.service" 2>"$work/verify" || { cat "$work/verify" >&2; exit 1; }
+  if grep -i 'kibiina-hub-check' "$work/verify"; then
+    echo "FAIL: systemd does not like the unit" >&2
+    exit 1
+  fi
+fi
+# The command line in the file starts a real hub.
+words="$(sed -n 's/^ExecStart=[^ ]* //p' "$unit" | sed "s|/var/lib/kibiina-hub|$work/hubhome|; s|0.0.0.0:8787|127.0.0.1:0|")"
+# shellcheck disable=SC2086
+"$work/root/usr/local/bin/kibiina" $words >"$work/hub.log" 2>&1 &
+hub_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  grep -q 'open internet' "$work/hub.log" && break
+  sleep 1
+done
+grep -q 'open internet' "$work/hub.log" || { cat "$work/hub.log" >&2; kill "$hub_pid" 2>/dev/null; exit 1; }
+# Asking for the line binds nothing, so it needs the port in the words.
+asked="$(printf '%s' "$words" | sed 's|127.0.0.1:0|127.0.0.1:8787|')"
+# shellcheck disable=SC2086
+line="$("$work/root/usr/local/bin/kibiina" $asked --show-line)" || { kill "$hub_pid" 2>/dev/null; exit 1; }
+kill "$hub_pid"
+case "$line" in
+  khub://*@hub.example:*) ;;
+  *) echo "FAIL: the line was not shown" >&2; exit 1 ;;
+esac
+secret="${line#*:*:}"
+if grep -q "${secret%@*}" "$work/hub.log"; then
+  echo "FAIL: the link secret went to the hub's log" >&2
+  exit 1
+fi
+for bad in 'x$(id)' 'a b' '-x' 'a;b' 'a]b;c' 'a%h' 'a"b' 'a\b' 'a
+ExecStartPre=/bin/true'; do
+  if DESTDIR="$work/root2" sh "$unpacked/kibiina-hub-service" install --address "$bad" --expect 1a2b3c4d5e6f7081 2>/dev/null; then
+    echo "FAIL: $bad went into a service file" >&2
+    exit 1
+  fi
+done
+if DESTDIR="$work/root2" sh "$unpacked/kibiina-hub-service" install --address hub.example 2>/dev/null; then
+  echo "FAIL: a hub with no owner was installed" >&2
+  exit 1
+fi
+DESTDIR="$work/root" sh "$unpacked/kibiina-hub-service" uninstall >/dev/null
+test ! -e "$unit"
 
 echo "== a wrong checksum is refused"
 if sh scripts/install.sh --file "$tarball" --sha256 "$(printf '0%.0s' $(seq 1 64))" --dir "$work/bin2" 2>"$work/err"; then

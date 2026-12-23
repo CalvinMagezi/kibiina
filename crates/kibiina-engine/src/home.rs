@@ -208,6 +208,8 @@ pub const OWN_FILES: &[&str] = &[
     "data-used",
     "hub.box",
     "hub.channel",
+    "hub.kem",
+    "hub.pq",
     "hub.roster",
     "hub.secrets",
     "hub.shares",

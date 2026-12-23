@@ -1,6 +1,6 @@
 # ADR-0043: Change the hub's secret after a removal, and keep the lattice KEM for later
 
-Status: accepted 2026-12-23 and built. It answers G-140 in part and amends
+Status: accepted 2026-12-23 and built. The lattice step it kept for later is built in ADR-0056. It answers G-140 in part and amends
 ADR-0023 point 7.
 
 ## The problem
