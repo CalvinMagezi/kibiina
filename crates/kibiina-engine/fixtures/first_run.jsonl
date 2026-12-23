@@ -1,0 +1,28 @@
+# first_run: a new device starts a circle, adds a record and lets a phone in.
+# Made up values. The words and codes are throwaway examples.
+{"v":1,"event":"engine.ready","params":{"protocol":1,"engine_version":"0.0.0-fake","locked":false}}
+{"v":1,"id":1,"cmd":"engine.hello","params":{"protocol":1,"app_version":"0.0.0"}}
+{"v":1,"re":1,"ok":true,"result":{"protocol":1,"engine_version":"0.0.0-fake","locked":false,"has_circle":false,"features":["records","files","keeper","pairing","long_code"]}}
+{"v":1,"id":2,"cmd":"circle.status","params":{}}
+{"v":1,"re":2,"ok":true,"result":{"has_circle":false,"device_id":"d100000000000000000000000000000000000000000000000000000000000000","safe":false,"reasons":[],"unsent":0,"copies":0,"places":0,"words_checked":false,"data_today_bytes":0,"paused":false,"keeper":{"linked":false,"reachable":false}}}
+{"v":1,"id":3,"cmd":"circle.create","params":{"device_name":"Record keeper phone","circle_name":"Example farm"}}
+{"v":1,"event":"progress","params":{"for":3,"step":"write"}}
+{"v":1,"re":3,"ok":true,"result":{"circle_id":"c100000000000000000000000000000000000000000000000000000000000000","device_id":"d100000000000000000000000000000000000000000000000000000000000000","words":["abandon","ability","able","about","above","absent","absorb","abstract"]}}
+{"v":1,"id":4,"cmd":"words.confirmed","params":{}}
+{"v":1,"re":4,"ok":true,"result":{}}
+{"v":1,"id":5,"cmd":"circle.status","params":{}}
+{"v":1,"re":5,"ok":true,"result":{"has_circle":true,"device_id":"d100000000000000000000000000000000000000000000000000000000000000","circle_name":"Example farm","device_name":"Record keeper phone","role":"admin","health":"red","safe":false,"reasons":["few_copies","one_place","words_untested"],"unsent":0,"copies":1,"places":1,"words_checked":true,"data_today_bytes":18400,"paused":false,"last_sync_ms":1798000000000,"words_tested_ms":1797913600000,"keeper":{"linked":false,"reachable":false}}}
+{"v":1,"id":6,"cmd":"records.list","params":{}}
+{"v":1,"re":6,"ok":true,"result":{"records":[],"total":0}}
+{"v":1,"id":7,"cmd":"records.add","params":{"text":"Morning milk: 24 litres"}}
+{"v":1,"event":"records.changed","params":{}}
+{"v":1,"event":"status.changed","params":{}}
+{"v":1,"re":7,"ok":true,"result":{"id":"e100000000000000000000000000000000000000000000000000000000000000"}}
+{"v":1,"id":8,"cmd":"invite.start","params":{"role":"writer"}}
+{"v":1,"re":8,"ok":true,"result":{"invite_id":"inv1","ticket":"kibiina-example-ticket-not-real","qr_rows":["1111111010101","1000001011001","1011101000111","1000001010001","1111111010101"],"expires_ms":1798000600000}}
+{"v":1,"event":"pair.request","params":{"for":8,"invite_id":"inv1","request_id":"req1","device_name":"Manager phone","check_number":"482 913"}}
+{"v":1,"id":9,"cmd":"invite.approve","params":{"request_id":"req1"}}
+{"v":1,"event":"progress","params":{"for":9,"step":"send"}}
+{"v":1,"event":"attention.raised","params":{"code":"device_added"}}
+{"v":1,"event":"peer.seen","params":{"device_id":"d200000000000000000000000000000000000000000000000000000000000000","ms":1798000000000}}
+{"v":1,"re":9,"ok":true,"result":{"device_id":"d200000000000000000000000000000000000000000000000000000000000000"}}
