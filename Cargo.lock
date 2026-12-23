@@ -886,6 +886,7 @@ dependencies = [
  "kibiina-backup",
  "kibiina-core",
  "kibiina-crypto",
+ "kibiina-engine",
  "kibiina-net",
  "kibiina-node",
  "kibiina-sync",
@@ -928,6 +929,13 @@ name = "kibiina-engine"
 version = "0.0.0"
 dependencies = [
  "kibiina-backup",
+ "kibiina-core",
+ "kibiina-crypto",
+ "kibiina-net",
+ "kibiina-node",
+ "kibiina-sync",
+ "kibiina-testkit",
+ "rustix",
 ]
 
 [[package]]

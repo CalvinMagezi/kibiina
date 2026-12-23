@@ -163,6 +163,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "engine",
+        "for the Kibiina app, which talks to it in JSON lines: engine run",
+        "",
+    ),
+    (
         "completions",
         "print tab completion for your shell: completions bash|zsh|fish",
         "",
@@ -723,6 +728,15 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     }
     let home = home_dir(a)?;
     friendly::make_home_private(&home)?;
+    if cmd == "engine" {
+        // The engine opens the home itself, when a request needs it (ADR-0051).
+        if a.positional.first().map(String::as_str) != Some("run") {
+            return Err("try `kibiina engine run`".into());
+        }
+        let options = kibiina_engine::serve::Options::new(&home, VERSION);
+        return kibiina_engine::serve::serve(options, std::io::stdin().lock(), std::io::stdout())
+            .map_err(|x| format!("the engine stopped: {x}"));
+    }
     if cmd == "app" && app::needs_no_circle(a) {
         return app::run_offline(&home, a);
     }
@@ -1283,6 +1297,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         "add" => {
             let kind = need(0, "a kind, for example farm.note")?;
             let text = a.positional.get(1..).unwrap_or(&[]).join(" ");
+            // A record the circle would not count must not look saved (G-504).
+            if p.circle().is_some() && !p.may_write(&kind) {
+                return Err("this device may not write records of this kind, so it would never count. An admin can change that".into());
+            }
             if let Some(file) = &a.from {
                 if !text.is_empty() {
                     return Err("give the text or --from <file>, not both".into());

@@ -50,6 +50,7 @@ says it supersedes the old one.
 | 0048 | An update that fails safely | proposed |
 | 0049 | Kept files: old versions, changes made apart, and a sweep that does not trust dates | accepted |
 | 0050 | Our own Kibiina app for Android, Windows and macOS | accepted |
+| 0051 | The engine as a service: one owner of a home, JSON lines, cancel, back off, a sealed device key | proposed |
 | 0065 | A carried file can bring a device back | accepted |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

@@ -9,8 +9,20 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The word list, so the fake engine can answer `words.list` in full.
 kibiina-backup = { path = "../kibiina-backup" }
+kibiina-core = { path = "../kibiina-core" }
+kibiina-crypto = { path = "../kibiina-crypto" }
+kibiina-net = { path = "../kibiina-net" }
+kibiina-node = { path = "../kibiina-node" }
+kibiina-sync = { path = "../kibiina-sync" }
+
+[target.'cfg(unix)'.dependencies]
+# The lock that keeps one engine to one home, and free disk space. A safe
+# wrapper, so the workspace's ban on unsafe code holds.
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+kibiina-testkit = { path = "../kibiina-testkit" }
 
 [lints]
 workspace = true

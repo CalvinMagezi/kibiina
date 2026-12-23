@@ -1234,7 +1234,7 @@ impl Profile {
 }
 
 /// The version in use of each path, and every content each has held.
-fn view_of(log: &KeepLog) -> KeepView {
+pub(crate) fn view_of(log: &KeepLog) -> KeepView {
     let mut v = KeepView {
         unreadable: log.unreadable,
         ..KeepView::default()

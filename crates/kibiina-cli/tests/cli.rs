@@ -122,6 +122,10 @@ fn two_devices_converge_through_the_command_line() {
         list.contains("bought feed") && list.contains("12 litres"),
         "{list}"
     );
+    // A reader is told, and nothing is saved as if it counted (G-504).
+    let (code, out, err) = kibiina(&["add", "farm.note", "from a reader", "--home", &home_c]);
+    assert_eq!(code, Some(1), "{out}");
+    assert!(err.contains("would never count"), "{err}");
 
     // Plain words for a mistake.
     let (code, _, err) = kibiina(&["join", "kib1-inv-nonsense", "--home", &p("d")]);
