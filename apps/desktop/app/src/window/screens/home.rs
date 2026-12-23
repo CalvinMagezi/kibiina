@@ -14,7 +14,7 @@ use super::files::FreeSpace;
 use super::keeper::Keeper;
 use super::more::Doctor;
 use super::words::WordsMenu;
-use super::{Job, People, no_params};
+use super::{Job, People, Updates, no_params};
 
 #[derive(Default)]
 pub struct Home {
@@ -81,6 +81,11 @@ impl Screen for Home {
             cx.push(Problems);
         }
         self.send.show(cx, ui);
+        if status.reasons.contains("update_ready")
+            && widgets::quiet_button(ui, &cx.say("screen.more.updates"))
+        {
+            cx.push(Updates::default());
+        }
         facts(cx, ui, &status);
         if !self.send.running()
             && headline.fix != Some(Fix::SendNow)

@@ -76,8 +76,8 @@ what lets us keep fixing the app for people we never meet.
   page is what a careful person compares.
 - The new build is trusted to report that it works. A build that lies is stopped
   by the publisher check, not by the watcher.
-- Android has no rollback, and the desktop has no button to go back by choice
-  yet (G-650, G-651).
+- Android has no rollback (G-650). A computer can go back one version by
+  choice, and that version is not offered again.
 
 ## What would make us revisit
 

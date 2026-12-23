@@ -86,6 +86,8 @@ pub struct Told {
     pub has_tray: bool,
     pub told_still_running: bool,
     pub key_lost: bool,
+    /// The build from before the last update can be put back.
+    pub can_go_back: bool,
     pub unsent_since_ms: Option<u64>,
     pub step: Option<Step>,
 }
@@ -96,6 +98,8 @@ pub struct Cx {
     /// Lines for the tray, written out by whoever owns the pipe.
     pub out: Vec<String>,
     pub told: Told,
+    /// The tray could not put the new build in place.
+    pub install_failed: bool,
     /// `None` until the first answer.
     pub status: Option<Status>,
     /// Why the last status question failed.
@@ -260,6 +264,7 @@ impl App {
                 client: Client::new(id_base),
                 out: Vec::new(),
                 told: Told::default(),
+                install_failed: false,
                 status: None,
                 status_error: None,
                 features: BTreeSet::new(),
@@ -463,6 +468,7 @@ impl App {
                     has_tray: flag("has_tray"),
                     told_still_running: flag("told_still_running"),
                     key_lost: flag("key_lost"),
+                    can_go_back: flag("can_go_back"),
                     unsent_since_ms: v
                         .get("unsent_since_ms")
                         .and_then(Json::as_int)
@@ -470,6 +476,7 @@ impl App {
                     step: text("step").and_then(Step::from_code),
                 };
             }
+            Some("install_failed") => self.cx.install_failed = true,
             Some("show") => {
                 if text("screen") == Some("quit") {
                     self.sheet = Some(Sheet::Quit);
