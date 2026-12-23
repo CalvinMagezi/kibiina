@@ -36,8 +36,9 @@ Found on an Apple chip Mac, an Intel Mac and a Galaxy Note 10 on `0ce5877`
 On 2026-12-23 the log was checked against the code. 154 gaps were unfinished: 11 were
 already fixed, closed or a duplicate, and 54 were accepted because no user needs them
 this quarter (each says when to reopen it; two of them were high: G-055, one signer for
-app releases in a browser, and G-232, no safe updates for a browser-only device, which
-ADR-0061 has since narrowed to a host that replaces the guard, G-820). 90
+app releases in a browser, since fixed by ADR-0061 and ADR-0063, and G-232, no safe
+updates for a browser-only device, which ADR-0061 has since narrowed to a host that
+replaces the guard, G-820). 90
 are left, with one new one (G-486). `python3 -I scripts/gaps.py --open` lists them.
 
 Code a cloud session can still write, most urgent first:

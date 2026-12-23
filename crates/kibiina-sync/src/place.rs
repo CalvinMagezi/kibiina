@@ -91,7 +91,8 @@ fn taken(target: &Path) -> bool {
 
 fn claim_and_rename(tmp: &Path, target: &Path) -> io::Result<bool> {
     let claim = claim_path(target)?;
-    for _ in 0..3 {
+    let (mut tries, mut refused) = (0, 0);
+    while tries < 3 {
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -114,6 +115,7 @@ fn claim_and_rename(tmp: &Path, target: &Path) -> io::Result<bool> {
                     let _ = fs::remove_file(&claim);
                     continue;
                 }
+                tries += 1;
                 if wait_for_winner(target, &claim) {
                     return Ok(false);
                 }
@@ -128,6 +130,20 @@ fn claim_and_rename(tmp: &Path, target: &Path) -> io::Result<bool> {
                         "another writer is placing this name",
                     ));
                 }
+            }
+            // Windows answers "access denied" for a name that is just being
+            // removed, which here is the winner dropping its claim (G-522). A
+            // folder we may really not write to says so every time, for the
+            // half second this goes on.
+            Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied => {
+                if taken(target) {
+                    return Ok(false);
+                }
+                refused += 1;
+                if refused > WAIT_FOR_WINNER.as_millis() / WAIT_STEP.as_millis() {
+                    return Err(e);
+                }
+                thread::sleep(WAIT_STEP);
             }
             Err(e) => return Err(e),
         }

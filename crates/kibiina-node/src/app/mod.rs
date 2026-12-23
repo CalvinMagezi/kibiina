@@ -20,7 +20,8 @@ pub use kibiina_release::release::{
 };
 // The format and the rules live in their own crate, shared with the browser
 // guard (ADR-0061). The old paths still work.
-pub use kibiina_release::{keys, release};
+pub use kibiina_release::rule::{Approval, Rule};
+pub use kibiina_release::{file_hash, keys, release, rule};
 pub use pack::{PackInput, pack};
 pub use secrets::find_secrets;
 pub use trial::{Opening, promises_to_confirm};

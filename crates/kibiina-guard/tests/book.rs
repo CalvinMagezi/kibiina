@@ -5,6 +5,7 @@ use kibiina_crypto::OsEntropy;
 use kibiina_guard::{Book, Offer};
 use kibiina_release::keys::{KeyChange, ReleaseKey, SpareKey};
 use kibiina_release::release::{Carried, FileEntry, Manifest, SignedRelease};
+use kibiina_release::rule::Rule;
 use kibiina_release::trial::{Opening, START_GAP_MS};
 
 const APP: &str = "ledger";
@@ -18,6 +19,7 @@ fn signed(key: &ReleaseKey, version: u64) -> SignedRelease {
         prev: None,
         entry: "index.html".into(),
         spare: *key.spare(),
+        rule: key.rule().cloned(),
         files: vec![FileEntry {
             path: "index.html".into(),
             size: page.len() as u64,
@@ -234,4 +236,29 @@ fn a_swapped_copy_in_storage_is_not_served() {
         0,
         "not even a well signed one of another publisher"
     );
+}
+
+#[test]
+fn a_release_without_its_witness_never_runs() {
+    let (witness, _) = ReleaseKey::generate(&OsEntropy);
+    let spare = SpareKey::generate(&OsEntropy).keys_hash();
+    let rule = Rule::new(1, vec![witness.identity().keys_hash()]).expect("rule");
+    let publisher = ReleaseKey::new([9; 32], spare, Vec::new()).with_rule(Some(rule));
+    let mut b = Browser::new(&publisher);
+
+    let mut release = signed(&publisher, 1);
+    assert!(b.publish(&release, &[]).is_err(), "nobody approved");
+    assert_eq!(b.running(), 0);
+
+    release.add_approval(witness.approve(&release, &OsEntropy).expect("approve"));
+    assert_eq!(b.publish(&release, &[]), Ok(1));
+
+    // A stolen working key cannot leave the witness out of the next one.
+    let thief = ReleaseKey::new([9; 32], spare, Vec::new());
+    assert_eq!(
+        b.publish(&signed(&thief, 2), &[]),
+        Err("wrong-publisher".into())
+    );
+    assert!(b.publish(&signed(&publisher, 3), &[]).is_err());
+    assert_eq!(b.running(), 1);
 }
