@@ -207,7 +207,8 @@ class EngineTest {
         }
         engine.start()
         until("silent engines are given up on") { engine.state == State.STOPPED }
-        assertTrue(processes.none { it.isAlive })
+        // Killing does not wait: give each one a moment to go. They would sleep for 30 s.
+        assertTrue(processes.all { it.waitFor(5, TimeUnit.SECONDS) })
     }
 
     @Test

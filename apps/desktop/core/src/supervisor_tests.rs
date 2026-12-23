@@ -287,3 +287,43 @@ fn a_build_that_was_undone_is_told_to_the_engine() {
     let heard = s.handle(reply(id_of(&start, "update.failed"), "{}"), 2);
     assert!(heard.contains(&Effect::Reported));
 }
+
+#[test]
+fn where_first_run_is_gets_remembered_and_told_to_the_next_window() {
+    let mut s = with_circle();
+    let opened = s.handle(Event::Menu(Menu::Open), 3);
+    let Some(Effect::OpenWindow { generation, .. }) = opened
+        .iter()
+        .find(|e| matches!(e, Effect::OpenWindow { .. }))
+    else {
+        panic!("no window")
+    };
+    let generation = *generation;
+    let say = |s: &mut Supervisor, line: &str| {
+        s.handle(
+            Event::Window {
+                generation,
+                line: Some(line.into()),
+            },
+            4,
+        )
+    };
+    let saved = |effects: &[Effect]| {
+        effects.iter().find_map(|e| match e {
+            Effect::SavePrefs(p) => Some(p.step),
+            _ => None,
+        })
+    };
+    let words = say(&mut s, r#"{"host":"set_step","step":"words"}"#);
+    assert_eq!(saved(&words), Some(Some(crate::prefs::Step::Words)));
+    let told = say(&mut s, r#"{"host":"ready"}"#);
+    assert!(
+        told.iter().any(|e| matches!(
+            e,
+            Effect::ToWindow(line) if line.contains(r#""step":"words""#)
+        )),
+        "{told:?}"
+    );
+    let done = say(&mut s, r#"{"host":"set_step"}"#);
+    assert_eq!(saved(&done), Some(None));
+}
