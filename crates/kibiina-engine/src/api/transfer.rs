@@ -12,7 +12,7 @@ use super::files::free_bytes;
 use super::{Cx, flag, size, sync, text};
 use crate::contract::Failure;
 use crate::fail;
-use crate::home::{self, write_owner_only};
+use crate::home::{self, write_carried};
 use crate::json::Json;
 use crate::road;
 use crate::serve::{Worker, held};
@@ -61,7 +61,7 @@ pub(crate) fn export(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure>
     cx.progress("write");
     let bytes = prof.export().map_err(|e| fail::of(&e))?;
     let records = count(prof)?;
-    write_owner_only(&to, &bytes).map_err(|e| fail::file(&e))?;
+    write_carried(&to, &bytes).map_err(|e| fail::file(&e))?;
     Ok(Json::obj([
         ("bytes", size(bytes.len())),
         ("records", size(records)),
@@ -124,7 +124,7 @@ pub(crate) fn readable(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failur
     cx.progress("write");
     std::fs::create_dir_all(&to).map_err(|e| fail::file(&e))?;
     let text = readable_text(prof)?;
-    write_owner_only(&to.join("records.txt"), text.as_bytes()).map_err(|e| fail::file(&e))?;
+    write_carried(&to.join("records.txt"), text.as_bytes()).map_err(|e| fail::file(&e))?;
     let records = count(prof)?;
     let mut files = 0;
     if !prof.kept_files().map_err(|e| fail::of(&e))?.is_empty() {
@@ -156,16 +156,8 @@ pub(crate) fn readable(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failur
 }
 
 /// Whether others on this machine can read the key.
-fn too_open(_path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(_path).is_ok_and(|m| m.permissions().mode() & 0o077 != 0)
-    }
-    #[cfg(not(unix))]
-    {
-        false
-    }
+fn too_open(path: &Path) -> bool {
+    kibiina_sync::private::too_open(path) == Some(true)
 }
 
 /// One line of `doctor.run`: a code, whether it is fine, and what to do.
