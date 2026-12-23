@@ -11,6 +11,7 @@ use crate::contract::{Failure, PROTOCOL, SOURCES};
 use crate::fail;
 use crate::home;
 use crate::home::write_owner_only;
+use crate::hub::{self, Fault};
 use crate::json::Json;
 use crate::road;
 use crate::serve::{Worker, held};
@@ -134,6 +135,7 @@ pub(crate) fn delete_local(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
 /// Delete this device's records and keys, and forget what the engine knew.
 fn empty(w: &mut Worker) -> Result<(), Failure> {
     w.close();
+    super::keeper::halt(w);
     home::delete_own(&w.home()).map_err(|e| fail::file(&e))?;
     w.shared.generation.fetch_add(1, Ordering::SeqCst);
     w.shared.update_state(|s| {
@@ -231,21 +233,25 @@ pub(crate) fn restore(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure
     let typed = phrase(p)?;
     let source = text(p, "source");
     debug_assert!(SOURCES.contains(&source));
-    if source == "keeper" {
-        // Needs the hub road, which the engine does not have yet.
-        return Err(Failure::new("not_built"));
-    }
-    let path = std::path::PathBuf::from(
+    let path = || {
         text_opt(p, "path")
-            .ok_or_else(|| Failure::with("request.bad_params", "param", Json::str("path")))?,
-    );
-    // Both are looked at before anything here changes.
-    let carried = match source {
-        "file" => Some(Carried::open(&path)?),
-        _ if path.is_dir() => None,
-        _ => return Err(Failure::new("file.not_found")),
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| Failure::with("request.bad_params", "param", Json::str("path")))
+    };
+    // Where from is looked at before anything here changes.
+    let from = match source {
+        "file" => From::File(Carried::open(&path()?)?),
+        "folder" => {
+            let folder = path()?;
+            if !folder.is_dir() {
+                return Err(Failure::new("file.not_found"));
+            }
+            From::Folder(folder)
+        }
+        _ => From::Keeper(text_opt(p, "link").map(str::trim)),
     };
     let device = text_opt(p, "device_name").map(name).transpose()?;
+    let home = w.home();
     let prof = w.profile()?;
     if let Some(d) = &device {
         prof.rename_before_joining(d).map_err(|e| fail::of(&e))?;
@@ -258,15 +264,37 @@ pub(crate) fn restore(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure
     }
     cx.progress("fetch");
     cx.check()?;
-    let report = match carried {
-        None => prof
-            .restore_from_folder(&typed, &path)
+    let report = match from {
+        From::Folder(folder) => prof
+            .restore_from_folder(&typed, &folder)
             .map_err(|e| restore_failure(&e))?,
-        Some(carried) => {
+        From::File(carried) => {
             let (report, newer) = prof
                 .restore_from_bundle(&typed, &carried.bytes)
                 .map_err(|e| restore_failure(&e))?;
             carried.keep(&newer);
+            report
+        }
+        From::Keeper(line) => {
+            if let Some(line) = line {
+                super::keeper::use_line(prof, &home, line)?;
+            } else if prof.hub().is_none() {
+                return Err(Failure::with(
+                    "request.bad_params",
+                    "param",
+                    Json::str("link"),
+                ));
+            }
+            let (report, note) = hub::restore(prof, &home, &typed).map_err(|f| match f {
+                Fault::Node(e) => restore_failure(&e),
+                Fault::Said(why) => {
+                    eprintln!("kibiina-engine: {why}");
+                    Failure::new("keeper.unreachable")
+                }
+            })?;
+            if let Some(note) = note {
+                eprintln!("kibiina-engine: {note}");
+            }
             report
         }
     };
@@ -280,6 +308,14 @@ pub(crate) fn restore(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure
         out.push(("newest_ms".to_string(), uint(ms)));
     }
     Ok(Json::Obj(out))
+}
+
+/// Where a restore reads.
+enum From<'a> {
+    Folder(std::path::PathBuf),
+    File(Carried),
+    /// The keeper's line, unless this device is linked already.
+    Keeper(Option<&'a str>),
 }
 
 /// A `.circle` file that a device comes back from. The file is rewritten to

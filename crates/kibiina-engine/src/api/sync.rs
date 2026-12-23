@@ -1,16 +1,19 @@
 //! Exchanging records, by itself or when asked, and the choices about data.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use kibiina_core::ids::DeviceId;
+use kibiina_node::Profile;
 
 use super::{Cx, flag, nothing, number, status, text, uint};
 use crate::contract::Failure;
 use crate::fail;
 use crate::home::{self, now_ms};
+use crate::hub;
 use crate::json::Json;
-use crate::road::{self, Watched};
+use crate::road::{self, Road, Watched};
 use crate::schedule::{self, Network};
 use crate::serve::{Message, Worker, held};
 
@@ -30,11 +33,17 @@ pub(crate) fn round(
     let started = now_ms();
     let home = w.home();
     let shared = std::sync::Arc::clone(&w.shared);
+    // Kept across rounds, so a keeper is not greeted anew each time.
+    let kept = w.roads.take();
     let prof = w.profile()?;
     if prof.circle().is_none() {
         return Err(Failure::new("circle.none"));
     }
-    let roads = road::roads(prof, &home);
+    let key = road_key(prof, &home);
+    let roads = match kept {
+        Some((was, roads)) if was == key => roads,
+        _ => road::roads(prof, &home),
+    };
     if roads.is_empty() {
         return Err(Failure::new("keeper.unreachable"));
     }
@@ -49,6 +58,7 @@ pub(crate) fn round(
     let unsent_before = prof.unsent().map_err(|e| fail::of(&e))?;
     let (mut worked, mut received, mut used) = (0, 0, 0);
     let mut failed = None;
+    let mut keeper_heard = false;
     for road in &roads {
         let moved = road::moved(road);
         let watched = Watched {
@@ -56,28 +66,25 @@ pub(crate) fn round(
             stop,
             step,
         };
-        let result = prof.sync_with(&watched);
-        match result {
-            Ok(r) => {
-                received += r.stored as u64;
-                // Pieces of kept files follow the entries.
-                match prof.keep_send_chunks(&watched) {
-                    Ok(_) => worked += 1,
-                    Err(e) => failed = Some(fail::of(&e)),
-                }
+        let result = prof.sync_with(&watched).and_then(|r| {
+            received += r.stored as u64;
+            // Pieces of kept files follow the entries.
+            prof.keep_send_chunks(&watched)
+        });
+        let ok = match result {
+            Ok(_) => {
+                worked += 1;
+                true
             }
             Err(e) => {
-                eprintln!("kibiina-engine: {e}");
+                eprintln!("kibiina-engine: a sync road failed: {e}");
                 failed = Some(fail::of(&e));
+                false
             }
-        }
-        if let Some(f) = &failed {
-            eprintln!("kibiina-engine: a sync road failed: {}", f.code);
-        }
-        let now = road::moved(road) - moved;
-        used += now;
+        };
+        used += road::moved(road) - moved;
         if road.stats.is_some() {
-            let ok = failed.is_none();
+            keeper_heard |= ok;
             shared.keeper_down.store(!ok, Ordering::SeqCst);
             if ok {
                 shared.keeper_ok_ms.store(now_ms(), Ordering::SeqCst);
@@ -87,6 +94,7 @@ pub(crate) fn round(
             return Err(Failure::new("cancelled"));
         }
     }
+    after(prof, &home, &roads, keeper_heard);
     let unsent_after = prof.unsent().map_err(|e| fail::of(&e))?;
     let after_seen = seen(prof);
     if used > 0 {
@@ -112,6 +120,7 @@ pub(crate) fn round(
         }
     }
     let sent = unsent_before.saturating_sub(unsent_after);
+    w.roads = Some((key, roads));
     shared.event(
         "sync.done",
         Json::obj([
@@ -121,6 +130,37 @@ pub(crate) fn round(
         ]),
     );
     Ok(Round { sent, received })
+}
+
+/// What the roads were made from. When it changes they are made again.
+pub(crate) type RoadKey = (Option<String>, Option<PathBuf>, Option<String>);
+
+fn road_key(p: &Profile, home: &Path) -> RoadKey {
+    (
+        p.hub().map(str::to_string),
+        p.folder().map(Path::to_path_buf),
+        hub::secret::newest(home),
+    )
+}
+
+/// What follows a round: the keeper learns who the circle has and its new
+/// secret, and this device takes a new one (ADR-0043).
+fn after(p: &Profile, home: &Path, roads: &[Road], keeper_heard: bool) {
+    if keeper_heard {
+        for road in roads {
+            road.settle(home);
+        }
+        for note in [hub::push_roster(p, home), hub::secret::send(p, home)]
+            .into_iter()
+            .flatten()
+        {
+            eprintln!("kibiina-engine: {note}");
+        }
+    }
+    if let Some(note) = hub::secret::follow(p, home) {
+        eprintln!("kibiina-engine: {note}");
+    }
+    hub::usage::save(home);
 }
 
 /// Tell the app to ask again, and sync soon.

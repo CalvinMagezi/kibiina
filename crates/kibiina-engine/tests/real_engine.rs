@@ -68,6 +68,8 @@ impl Engine {
     fn start(home: &Path) -> Self {
         let mut options = Options::new(home, "0.0.0-test");
         options.argon_for_tests = Some(TEST_ONLY_WEAK);
+        // Any free port, on this machine only.
+        options.keeper_listen_for_tests = Some("127.0.0.1:0".into());
         Self::with(options)
     }
 
@@ -758,13 +760,7 @@ const NOT_BUILT: &[&str] = &[
     "join.cancel",
     "join.confirm",
     "join.start",
-    "keeper.start",
-    "keeper.status",
-    "keeper.stop",
-    "link.check",
-    "link.set",
     "records.photo",
-    "restore.start",
 ];
 
 #[test]
@@ -794,6 +790,81 @@ fn a_carried_file_and_the_words_bring_a_blank_device_back() {
     let mut c = Engine::start(&dir.join("c"));
     let missing = request.replace("farm.circle", "gone.circle");
     assert_eq!(c.code("restore.start", &missing), "file.not_found");
+    c.stop();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Sync until `done` holds: the keeper takes in what others left on its own
+/// clock.
+fn until(e: &mut Engine, what: &str, mut done: impl FnMut(&mut Engine) -> bool) {
+    let end = Instant::now() + WAIT;
+    while !done(e) {
+        assert!(Instant::now() < end, "never: {what}");
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+fn texts_of(e: &mut Engine) -> Vec<String> {
+    let records = e.ok("records.list", "{}");
+    list(&records, "records")
+        .iter()
+        .map(|r| str_of(r, "text").to_string())
+        .collect()
+}
+
+#[test]
+fn a_keeper_passes_records_between_devices_and_brings_one_back() {
+    let dir = scratch("keeper");
+    let (mut a, mut b) = (Engine::start(&dir.join("a")), Engine::start(&dir.join("b")));
+    let words = found(&mut a);
+    assert_eq!(b.code("link.check", "{}"), "keeper.unreachable");
+    assert_eq!(
+        b.code("link.set", r#"{"link":"not a link"}"#),
+        "code.damaged"
+    );
+    let off = a.ok("keeper.status", "{}");
+    assert_eq!(off.get("on"), Some(&Json::Bool(false)));
+    join(&mut a, &mut b, "writer");
+
+    let started = a.ok("keeper.start", r#"{"lan":true}"#);
+    let line = str_of(&started, "link").to_string();
+    assert!(line.starts_with("khub://"), "{started}");
+    let on = a.ok("keeper.status", "{}");
+    assert_eq!(on.get("on"), Some(&Json::Bool(true)), "{on}");
+    let link = Json::str(line.clone()).to_string();
+    let linked = b.ok("link.set", &format!(r#"{{"link":{link}}}"#));
+    assert_eq!(linked.get("reachable"), Some(&Json::Bool(true)), "{linked}");
+
+    b.ok("records.add", r#"{"text":"from the manager"}"#);
+    b.ok("sync.now", "{}");
+    until(&mut a, "the keeper reads what the manager left", |a| {
+        texts_of(a).iter().any(|t| t == "from the manager")
+    });
+    a.ok("records.add", r#"{"text":"from the keeper"}"#);
+    until(&mut b, "the manager gets the keeper's record", |b| {
+        b.ok("sync.now", "{}");
+        texts_of(b).iter().any(|t| t == "from the keeper")
+    });
+    let status = b.ok("circle.status", "{}");
+    let keeper = status.get("keeper").unwrap();
+    assert_eq!(keeper.get("reachable"), Some(&Json::Bool(true)), "{status}");
+
+    // A blank phone and the words, with only the keeper left to ask.
+    let mut c = Engine::start(&dir.join("c"));
+    let words = Json::Arr(words.into_iter().map(Json::str).collect()).to_string();
+    let back = c.ok(
+        "restore.start",
+        &format!(r#"{{"words":{words},"source":"keeper","link":{link}}}"#),
+    );
+    assert!(int_of(&back, "records") >= 2, "{back}");
+
+    a.ok("keeper.stop", "{}");
+    assert_eq!(
+        b.ok("link.check", "{}").get("reachable"),
+        Some(&Json::Bool(false))
+    );
+    a.stop();
+    b.stop();
     c.stop();
     std::fs::remove_dir_all(&dir).unwrap();
 }

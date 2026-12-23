@@ -31,6 +31,8 @@ pub struct Options {
     pub version: String,
     /// Cheaper key derivation, for tests only.
     pub argon_for_tests: Option<Argon>,
+    /// Where the keeper listens instead of the usual port, for tests only.
+    pub keeper_listen_for_tests: Option<String>,
 }
 
 impl Options {
@@ -39,6 +41,7 @@ impl Options {
             home: home.to_path_buf(),
             version: version.to_string(),
             argon_for_tests: None,
+            keeper_listen_for_tests: None,
         }
     }
 }
@@ -68,6 +71,9 @@ pub(crate) struct Shared {
     /// The last round with a keeper failed.
     pub keeper_down: AtomicBool,
     pub keeper_ok_ms: AtomicU64,
+    /// This device keeping for the circle, while it does.
+    pub keeper: Mutex<Option<api::keeper::Running>>,
+    pub keeper_listen: Option<String>,
 }
 
 /// A lock that a panic in another thread does not take away.
@@ -171,6 +177,8 @@ pub(crate) struct Worker {
     pub shared: Arc<Shared>,
     pub nudge: Sender<Message>,
     profile: Option<Profile>,
+    /// The stores of the last round, and what they were made from.
+    pub roads: Option<(api::sync::RoadKey, Vec<crate::road::Road>)>,
     generation: u64,
     /// Kept between calls of one command pair.
     pub sweep_plan: Option<(String, Option<u64>, Option<u64>)>,
@@ -182,6 +190,7 @@ impl Worker {
             shared,
             nudge,
             profile: None,
+            roads: None,
             generation: 0,
             sweep_plan: None,
         }
@@ -197,6 +206,7 @@ impl Worker {
         let now = self.shared.generation.load(Ordering::SeqCst);
         if now != self.generation {
             self.profile = None;
+            self.roads = None;
             self.generation = now;
         }
         if self.profile.is_none() {
@@ -216,6 +226,7 @@ impl Worker {
     /// Let go of the database, before its files are removed.
     pub fn close(&mut self) {
         self.profile = None;
+        self.roads = None;
     }
 
     /// Whether a circle is here, without making anything on a blank home.
@@ -272,6 +283,8 @@ fn front(mut w: Worker, jobs: &Receiver<Message>) {
 
 /// How soon a round follows a local change.
 const SOON: Duration = Duration::from_secs(2);
+/// How often a keeper takes in what others left.
+const KEEPER_EVERY: Duration = Duration::from_secs(15);
 
 fn back(mut w: Worker, jobs: &Receiver<Message>) {
     let mut quiet = 0u32;
@@ -290,12 +303,18 @@ fn back(mut w: Worker, jobs: &Receiver<Message>) {
             Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
                 w.shared.quiet_stop.store(false, Ordering::SeqCst);
+                // Before any choice about data: a keeper's own folder costs none.
+                api::keeper::tick(&mut w);
                 match api::sync::by_itself(&mut w) {
                     api::sync::Outcome::Changed => quiet = 0,
                     api::sync::Outcome::Quiet => quiet = quiet.saturating_add(1),
                 }
                 let host = *held(&w.shared.host);
-                due = Instant::now() + crate::schedule::next_wait(&host, quiet);
+                let mut wait = crate::schedule::next_wait(&host, quiet);
+                if held(&w.shared.keeper).is_some() {
+                    wait = wait.min(KEEPER_EVERY);
+                }
+                due = Instant::now() + wait;
             }
         }
     }
@@ -323,6 +342,8 @@ pub fn serve(
         attention: Mutex::new(Default::default()),
         keeper_down: AtomicBool::new(false),
         keeper_ok_ms: AtomicU64::new(0),
+        keeper: Mutex::new(None),
+        keeper_listen: options.keeper_listen_for_tests,
     });
     shared.event(
         "engine.ready",
@@ -438,6 +459,7 @@ pub fn serve(
     for w in workers.into_iter().flatten() {
         let _ = w.join();
     }
+    drop(held(&shared.keeper).take());
     if let Some(id) = shutdown {
         shared.say(&contract::reply(id, Json::Obj(Vec::new())));
     }
