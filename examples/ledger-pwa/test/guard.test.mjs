@@ -72,12 +72,13 @@ function reset() {
  * Publish `version`: the built app with `change` applied to it, signed and laid
  * on the host. `onHost` can then spoil what the host serves.
  */
-function publish(version, change, { signer = key, onHost } = {}) {
+function publish(version, change, { signer = key, witness, onHost } = {}) {
   const app = mkdtempSync(join(work, "app-"));
   cpSync(built, app, { recursive: true, filter: (from) => !GUARD_FILES.has(from.slice(built.length + 1)) });
   change(app);
   const file = join(app, "..", `v${version}-${Math.random().toString(36).slice(2)}.kibapp`);
   publisher(["app", "pack", app, "--app", "ledger", "--version", String(version), "--key", signer, "--out", file]);
+  if (witness) publisher(["app", "approve", file, "--key", witness, "--out", file]);
   execFileSync("node", [join(root, "scripts", "web-release.mjs"), file, join(site, "release.kib")]);
   cpSync(app, site, { recursive: true, force: true });
   onHost?.(site);
@@ -89,8 +90,9 @@ const retitle = (title) => (dir) => {
 };
 
 /** A browser that has installed the app and is served by the guard. */
-async function install() {
+async function install(prepare) {
   reset();
+  prepare?.();
   const context = await browser.newContext({ serviceWorkers: "allow" });
   const page = await context.newPage();
   await page.goto(`http://127.0.0.1:${PORT}/`);
@@ -231,5 +233,34 @@ test("a person can go back one version, and a newer one is still taken", async (
   publish(106, retitle("Ledger six"));
   assert.equal((await check(a.page)).result, "ready");
   await apply(a.page, "Ledger six");
+  await a.context.close();
+});
+
+/** What a key command prints, without the spaces and line ends. */
+const read = (args) => execFileSync(kibiina, args, { input: passphrase, stdio: ["pipe", "pipe", "ignore"] }).toString().replace(/\s/g, "");
+
+test("with a second signer, an update runs only once they approve it (ADR-0063)", async () => {
+  const dir = mkdtempSync(join(work, "two-"));
+  const witness = join(dir, "witness.key");
+  const signer = join(dir, "publisher.key");
+  publisher(["app", "key", "new", witness]);
+  publisher(["app", "key", "new", signer, "--witness", read(["app", "key", "witness-id", witness])]);
+  const pin = read(["app", "key", "show", signer]);
+  // A browser whose guard pins that publisher, installed from an approved release.
+  const a = await install(() => {
+    const sw = join(site, "sw.js");
+    writeFileSync(sw, readFileSync(sw, "utf8").replace(/const PIN = "[0-9a-f]{64}"/, `const PIN = "${pin}"`));
+    publish(100, () => {}, { signer, witness });
+  });
+  assert.equal((await status(a.page)).running.version, 100);
+
+  publish(101, retitle("One signer"), { signer });
+  assert.equal((await check(a.page)).code, "not-approved");
+  await a.page.waitForFunction(() => /second signer/.test(document.getElementById("guard-text").textContent));
+  assert.equal(await a.page.title(), "Kibiina ledger");
+
+  publish(101, retitle("Two signers"), { signer, witness });
+  assert.equal((await check(a.page)).result, "ready");
+  await apply(a.page, "Two signers");
   await a.context.close();
 });
