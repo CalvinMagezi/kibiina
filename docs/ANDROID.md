@@ -268,7 +268,7 @@ row must say yes.
 checks and installs the build tools):
 
 ```sh
-./scripts/build-web.sh                              # makes examples/ledger-pwa/dist
+./scripts/build-web.sh                              # makes examples/ledger-pwa/dist (signed with this clone's lab key)
 node tools/static-server.mjs examples/ledger-pwa/dist 8080 &
 node tools/blind-server.mjs --dir /tmp/a32-store --port 8787 &
 ```

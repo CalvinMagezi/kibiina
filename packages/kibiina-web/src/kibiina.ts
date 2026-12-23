@@ -340,11 +340,6 @@ export class Kibiina {
     return JSON.parse(this.wasm.verifyProof(code, proof));
   }
 
-  /** Is this release signed by the key pinned in the installed app? */
-  verifyRelease(manifest: Uint8Array, signature: Uint8Array, publicKey: Uint8Array): boolean {
-    return this.wasm.verifyRelease(manifest, signature, publicKey);
-  }
-
   // ---- the shared place ------------------------------------------------------
 
   private need(): BlindStoreClient {

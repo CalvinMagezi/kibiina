@@ -81,6 +81,27 @@ else
   echo "curl missing: download cases skipped"
 fi
 
+echo "== a Mac reads its own signed list, so a release does not wait for the Macs (G-488)"
+if command -v curl >/dev/null 2>&1; then
+  mkdir -p "$work/mac" "$work/fake-uname"
+  printf '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; *) echo Darwin ;; esac\n' > "$work/fake-uname/uname"
+  chmod 755 "$work/fake-uname/uname"
+  mac="kibiina-0.0.0-test-aarch64-apple-darwin.tar.gz"
+  cp "$rel/$name" "$work/mac/$mac"
+  (cd "$work/mac" && sha256sum "$mac" > SHA256SUMS-macos)
+  "$root/scripts/sign-sums.sh" --sums "$work/mac/SHA256SUMS-macos" --key "$work/key" --allowed-signers "$work/signers" \
+    --out "$work/mac/SHA256SUMS-macos.sig" >/dev/null
+  PATH="$work/fake-uname:$PATH" KIBIINA_BASE_URL="file://$work/mac" sh "$work/release-install.sh" --dir "$work/mbin" >"$work/out"
+  grep -q "Signature on SHA256SUMS-macos is good" "$work/out"
+  test -x "$work/mbin/kibiina"
+  rm "$work/mac/SHA256SUMS-macos.sig"
+  if PATH="$work/fake-uname:$PATH" KIBIINA_BASE_URL="file://$work/mac" sh "$work/release-install.sh" --dir "$work/mbin2" >/dev/null 2>"$work/err"; then
+    fail "installed a Mac file from an unsigned list"
+  fi
+  grep -q "not signed" "$work/err"
+  test ! -e "$work/mbin2/kibiina"
+fi
+
 echo "== refusals"
 printf 'kibiina-release namespaces="kibiina-release" %s\n' "$(cut -d ' ' -f 1,2 "$work/other.pub")" > "$work/other-signers"
 refused "not valid" --file "$rel/$name" --sums "$rel/SHA256SUMS" --sig "$rel/SHA256SUMS.sig" \
@@ -120,7 +141,48 @@ bad_release "not the release key" sh -c 'echo "0 extra" >> SHA256SUMS'
 bad_release "does not match" sh -c "printf x >> '$name'"
 bad_release "not listed" cp "$name" extra.tar.gz
 bad_release "missing: install.sh" rm install.sh
+# With Mac files: their own list, signed too.
+macfile="kibiina-0.0.0-test-x86_64-apple-darwin.tar.gz"
+cp "$good/$name" "$good/$macfile"
+bad_release "no SHA256SUMS-macos" true
+(cd "$good" && sha256sum "$macfile" > SHA256SUMS-macos)
+bad_release "no SHA256SUMS-macos.sig" true
+"$root/scripts/sign-sums.sh" --sums "$good/SHA256SUMS-macos" --key "$work/key" --allowed-signers "$work/signers" --out "$good/SHA256SUMS-macos.sig" >/dev/null
+check_release "$good" >/dev/null
+bad_release "does not match SHA256SUMS-macos" sh -c "printf x >> '$macfile'"
+bad_release "signature on SHA256SUMS-macos" sh -c 'echo "0 extra" >> SHA256SUMS-macos'
+bad_release "missing" rm "$macfile"
+bad_release "not listed exactly once in SHA256SUMS-macos" cp "$name" kibiina-9-aarch64-apple-darwin.tar.gz
 if sh "$root/scripts/check-release.sh" "$good" "$work/other-signers" >/dev/null 2>&1; then fail "another key accepted"; fi
+
+echo "== the maintainer's signing step signs a draft's lists (G-490)"
+draft="$work/draft"; mkdir -p "$draft" "$work/fake-gh"
+cp "$rel/$name" "$draft/"
+cp "$rel/$name" "$draft/$macfile"
+printf '#!/bin/sh\n' > "$draft/install.sh"
+(cd "$draft" && sha256sum "$name" install.sh > SHA256SUMS)
+# A stand-in for gh: a draft release is a folder, and an upload copies into it.
+cat > "$work/fake-gh/gh" <<'GH'
+#!/bin/bash
+case "$1 $2" in
+  "release download")
+    while [ $# -gt 0 ]; do [ "$1" = --dir ] && dir="$2"; shift; done
+    cp "$FAKE_DRAFT"/* "$dir"/ ;;
+  "release upload") cp "$4" "$FAKE_DRAFT"/ ;;
+  *) exit 1 ;;
+esac
+GH
+chmod 755 "$work/fake-gh/gh"
+sign_draft() {
+  echo v0 | FAKE_DRAFT="$draft" PATH="$work/fake-gh:$PATH" "$root/scripts/sign-sums.sh" \
+    --tag v0 --repo example/kibiina --key "$work/key" --allowed-signers "$work/signers"
+}
+if sign_draft >"$work/out" 2>&1; then fail "signed a draft with Mac files that no list names"; fi
+grep -q "no SHA256SUMS-macos" "$work/out"
+test ! -e "$draft/SHA256SUMS.sig"
+(cd "$draft" && sha256sum "$macfile" > SHA256SUMS-macos)
+sign_draft >"$work/out" 2>&1 || { cat "$work/out" >&2; fail "the signing step failed"; }
+check_release "$draft" >/dev/null
 
 echo "== an unchecked install needs the explicit flag"
 out="$(install_sh --file "$rel/$name" --unsigned-ok --dir "$work/bin5" 2>&1)"

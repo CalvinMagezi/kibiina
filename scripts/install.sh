@@ -27,7 +27,7 @@
 # KIBIINA_KEY_FINGERPRINT, KIBIINA_BASE_URL (where the release files are, for tests
 # and mirrors).
 #
-# What is checked: the release's SHA256SUMS must carry the maintainer's signature
+# What is checked: the release's SHA256SUMS (SHA256SUMS-macos on a Mac) must carry the maintainer's signature
 # (an Ed25519 key kept offline, checked with ssh-keygen, which Macs, Linux and
 # Termux's openssh package already have), and the tarball must match its line in
 # SHA256SUMS. A person who only controls the release page cannot forge that.
@@ -94,9 +94,10 @@ case "$arch" in
     die "no prebuilt file for a '$arch' processor. Build from source instead: see docs/INSTALL.md, 'Build from source'."
     ;;
 esac
+# The Mac files have their own signed list, so that a release never waits for a Mac runner (G-488).
 case "$os" in
-  Linux) target="$cpu-unknown-linux-musl" ;; # static, so it runs on Termux and old distros too
-  Darwin) target="$cpu-apple-darwin" ;;
+  Linux) target="$cpu-unknown-linux-musl"; sums="SHA256SUMS" ;; # static, so it runs on Termux and old distros too
+  Darwin) target="$cpu-apple-darwin"; sums="SHA256SUMS-macos" ;;
   *) die "no prebuilt file for $os. Build from source: see docs/INSTALL.md." ;;
 esac
 
@@ -173,16 +174,16 @@ prepare_signers() {
 verify_sums() {
   prepare_signers
   if ! ssh-keygen -Y verify -f "$signers" -I "$SIG_IDENTITY" -n "$SIG_NAMESPACE" -s "$2" < "$1" > "$work/sig.out" 2> "$work/sig.err"; then
-    die "the signature on SHA256SUMS is not valid, so nothing in it can be trusted. Do not use these files. ($(head -n 1 "$work/sig.err"))"
+    die "the signature on $(basename "$1") is not valid, so nothing in it can be trusted. Do not use these files. ($(head -n 1 "$work/sig.err"))"
   fi
-  say "Signature on SHA256SUMS is good."
+  say "Signature on $(basename "$1") is good."
 }
 
 # sum_for SUMS NAME: the checksum SUMS lists for NAME, and only if it lists it exactly once.
 sum_for() {
   found="$(awk -v n="$2" '$2 == n { print $1 }' "$1")"
-  [ -n "$found" ] || die "$2 is not in the signed SHA256SUMS. Do not use it."
-  [ "$(printf '%s\n' "$found" | wc -l | tr -d ' ')" = 1 ] || die "$2 is listed more than once in SHA256SUMS"
+  [ -n "$found" ] || die "$2 is not in the signed $(basename "$1"). Do not use it."
+  [ "$(printf '%s\n' "$found" | wc -l | tr -d ' ')" = 1 ] || die "$2 is listed more than once in $(basename "$1")"
   printf '%s\n' "$found"
 }
 
@@ -208,10 +209,10 @@ else
   if [ -z "$want_sha" ] && [ "$unsigned_ok" != 1 ]; then
     # Signed road: the sums and their signature first, so a bad release stops before the big download.
     say "Fetching the signed checksums"
-    fetch "$base/SHA256SUMS" "$work/SHA256SUMS" || die "could not download $base/SHA256SUMS"
-    fetch "$base/SHA256SUMS.sig" "$work/SHA256SUMS.sig" || die "this release has no SHA256SUMS.sig, so it is not signed. Do not use it. (If you got a checksum from the maintainer, use --sha256.)"
-    verify_sums "$work/SHA256SUMS" "$work/SHA256SUMS.sig"
-    want_sha="$(sum_for "$work/SHA256SUMS" "$name")"
+    fetch "$base/$sums" "$work/$sums" || die "could not download $base/$sums"
+    fetch "$base/$sums.sig" "$work/$sums.sig" || die "this release has no $sums.sig, so it is not signed. Do not use it. (If you got a checksum from the maintainer, use --sha256.)"
+    verify_sums "$work/$sums" "$work/$sums.sig"
+    want_sha="$(sum_for "$work/$sums" "$name")"
   fi
   say "Downloading $name"
   fetch "$base/$name" "$work/$name" || die "could not download $base/$name"
