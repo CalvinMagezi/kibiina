@@ -1,0 +1,147 @@
+# everyday: a circle that already works. Also answers what the other scenarios leave out.
+# Made up values. The words and codes are throwaway examples.
+{"v":1,"event":"engine.ready","params":{"protocol":1,"engine_version":"0.0.0-fake","locked":false}}
+{"v":1,"id":1,"cmd":"engine.hello","params":{"protocol":1,"app_version":"0.0.0"}}
+{"v":1,"re":1,"ok":true,"result":{"protocol":1,"engine_version":"0.0.0-fake","locked":false,"has_circle":true,"features":["records","files","keeper","pairing","long_code"]}}
+{"v":1,"id":2,"cmd":"engine.unlock","params":{"wrap_key":"0000000000000000000000000000000000000000000000000000000000000000"}}
+{"v":1,"re":2,"ok":true,"result":{"has_circle":true}}
+{"v":1,"id":3,"cmd":"engine.cancel","params":{"target":1}}
+{"v":1,"re":3,"ok":true,"result":{"found":true}}
+{"v":1,"id":4,"cmd":"circle.status","params":{}}
+{"v":1,"re":4,"ok":true,"result":{"has_circle":true,"device_id":"d100000000000000000000000000000000000000000000000000000000000000","circle_name":"Example farm","device_name":"Record keeper phone","role":"admin","health":"green","safe":true,"reasons":[],"unsent":0,"copies":3,"places":2,"words_checked":true,"data_today_bytes":18400,"paused":false,"last_sync_ms":1797999940000,"words_tested_ms":1797913600000,"keeper":{"linked":true,"reachable":true,"last_ok_ms":1797999940000}}}
+{"v":1,"id":5,"cmd":"circle.create","params":{"device_name":"Record keeper phone","circle_name":"Example farm"}}
+{"v":1,"re":5,"ok":false,"error":{"code":"circle.exists","params":{}}}
+{"v":1,"id":6,"cmd":"circle.delete_preview","params":{}}
+{"v":1,"re":6,"ok":true,"result":{"other_copies":2,"unsent":0,"last_copy":false}}
+{"v":1,"id":7,"cmd":"circle.leave","params":{"confirm":true}}
+{"v":1,"event":"progress","params":{"for":7,"step":"send"}}
+{"v":1,"re":7,"ok":true,"result":{"still_listed":false}}
+{"v":1,"id":8,"cmd":"circle.delete_local","params":{"confirm":true}}
+{"v":1,"re":8,"ok":true,"result":{}}
+{"v":1,"id":9,"cmd":"words.list","params":{}}
+{"v":1,"re":9,"ok":true,"result":{"words":["abandon","ability","able","about","above","absent","absorb","abstract"]}}
+{"v":1,"id":10,"cmd":"words.confirmed","params":{}}
+{"v":1,"re":10,"ok":true,"result":{}}
+{"v":1,"id":11,"cmd":"words.test","params":{"words":["abandon","ability","able","about","above","absent","absorb","abstract"]}}
+{"v":1,"event":"progress","params":{"for":11,"step":"fetch","done":1,"total":2}}
+{"v":1,"event":"progress","params":{"for":11,"step":"check","done":2,"total":2}}
+{"v":1,"re":11,"ok":true,"result":{"passed":true,"records":3}}
+{"v":1,"id":12,"cmd":"words.new","params":{}}
+{"v":1,"event":"progress","params":{"for":12,"step":"write"}}
+{"v":1,"re":12,"ok":true,"result":{"words":["abstract","absorb","absent","above","about","able","ability","abandon"]}}
+{"v":1,"id":13,"cmd":"invite.start","params":{"role":"writer"}}
+{"v":1,"re":13,"ok":true,"result":{"invite_id":"inv1","ticket":"kibiina-example-ticket-not-real","qr_rows":["1111111010101","1000001011001","1011101000111","1000001010001","1111111010101"],"expires_ms":1798000600000}}
+{"v":1,"event":"pair.request","params":{"for":13,"invite_id":"inv1","request_id":"req1","device_name":"New phone","check_number":"482 913"}}
+{"v":1,"id":14,"cmd":"invite.approve","params":{"request_id":"req1"}}
+{"v":1,"event":"progress","params":{"for":14,"step":"send"}}
+{"v":1,"re":14,"ok":true,"result":{"device_id":"d200000000000000000000000000000000000000000000000000000000000000"}}
+{"v":1,"id":15,"cmd":"invite.refuse","params":{"request_id":"req1"}}
+{"v":1,"re":15,"ok":true,"result":{}}
+{"v":1,"id":16,"cmd":"invite.cancel","params":{"invite_id":"inv1"}}
+{"v":1,"re":16,"ok":true,"result":{}}
+{"v":1,"id":17,"cmd":"invite.check_code","params":{"join_code":"kib1-req-example-not-real"}}
+{"v":1,"re":17,"ok":true,"result":{"check_number":"482 913","device_name":"New phone"}}
+{"v":1,"id":18,"cmd":"invite.with_code","params":{"join_code":"kib1-req-example-not-real","role":"writer","check_number":"482 913"}}
+{"v":1,"re":18,"ok":true,"result":{"invite_code":"kib1-inv-example-not-real","device_id":"d200000000000000000000000000000000000000000000000000000000000000"}}
+{"v":1,"id":19,"cmd":"join.start","params":{"ticket":"kibiina-example-ticket-not-real","device_name":"New phone"}}
+{"v":1,"re":19,"ok":false,"error":{"code":"circle.exists","params":{}}}
+{"v":1,"id":20,"cmd":"join.confirm","params":{"target":1,"same":true}}
+{"v":1,"re":20,"ok":true,"result":{}}
+{"v":1,"id":21,"cmd":"join.state","params":{}}
+{"v":1,"re":21,"ok":true,"result":{"waiting":false}}
+{"v":1,"id":22,"cmd":"join.cancel","params":{}}
+{"v":1,"re":22,"ok":true,"result":{}}
+{"v":1,"id":23,"cmd":"join.request_code","params":{"device_name":"New phone"}}
+{"v":1,"re":23,"ok":false,"error":{"code":"circle.exists","params":{}}}
+{"v":1,"id":24,"cmd":"join.with_invite","params":{"invite_code":"kib1-inv-example-not-real"}}
+{"v":1,"re":24,"ok":false,"error":{"code":"circle.exists","params":{}}}
+{"v":1,"id":25,"cmd":"restore.start","params":{"words":["abandon","ability","able","about","above","absent","absorb","abstract"],"source":"keeper","link":"kibiina-example-link-line-not-real"}}
+{"v":1,"re":25,"ok":false,"error":{"code":"circle.exists","params":{}}}
+{"v":1,"id":26,"cmd":"records.list","params":{"limit":100}}
+{"v":1,"re":26,"ok":true,"result":{"records":[{"id":"e300000000000000000000000000000000000000000000000000000000000000","author_id":"d200000000000000000000000000000000000000000000000000000000000000","author_name":"Manager phone","ms":1797996400000,"kind":"farm.note","text":"Bought two bags of maize bran"},{"id":"e200000000000000000000000000000000000000000000000000000000000000","author_id":"d100000000000000000000000000000000000000000000000000000000000000","author_name":"Record keeper phone","ms":1797910000000,"kind":"farm.note","text":"Morning milk: 24 litres","photo_path":"/tmp/example/photos/e2.jpg"},{"id":"e100000000000000000000000000000000000000000000000000000000000000","author_id":"d100000000000000000000000000000000000000000000000000000000000000","author_name":"Record keeper phone","ms":1797820000000,"kind":"farm.note","text":"Cow 4 seen by the vet"}],"total":3}}
+{"v":1,"id":27,"cmd":"records.add","params":{"text":"Evening milk: 19 litres","kind":"farm.note"}}
+{"v":1,"event":"records.changed","params":{}}
+{"v":1,"event":"status.changed","params":{}}
+{"v":1,"re":27,"ok":true,"result":{"id":"e400000000000000000000000000000000000000000000000000000000000000"}}
+{"v":1,"id":28,"cmd":"files.list","params":{}}
+{"v":1,"re":28,"ok":true,"result":{"folders":["/tmp/example/records"],"files":[{"path":"herd.csv","bytes":2048,"ms":1797913600000,"state":"kept"},{"path":"budget.xlsx","bytes":10240,"ms":1797999400000,"state":"changed_twice"}]}}
+{"v":1,"id":29,"cmd":"files.keep","params":{"folder":"/tmp/example/records"}}
+{"v":1,"event":"progress","params":{"for":29,"step":"write","done":2,"total":2,"bytes":12288}}
+{"v":1,"event":"files.changed","params":{}}
+{"v":1,"re":29,"ok":true,"result":{"files":2,"bytes":12288}}
+{"v":1,"id":30,"cmd":"files.fetch_plan","params":{"folder":"/tmp/example/out"}}
+{"v":1,"re":30,"ok":true,"result":{"files":2,"bytes":12288,"free_bytes":5000000000}}
+{"v":1,"id":31,"cmd":"files.fetch","params":{"folder":"/tmp/example/out","agreed_bytes":12288}}
+{"v":1,"event":"progress","params":{"for":31,"step":"fetch","done":1,"total":2,"bytes":2048}}
+{"v":1,"event":"progress","params":{"for":31,"step":"fetch","done":2,"total":2,"bytes":12288}}
+{"v":1,"re":31,"ok":true,"result":{"files":2,"skipped":0}}
+{"v":1,"id":32,"cmd":"files.versions","params":{"path":"herd.csv"}}
+{"v":1,"re":32,"ok":true,"result":{"versions":[{"version":"v2","ms":1797913600000,"bytes":2048,"device_name":"Office laptop"},{"version":"v1","ms":1797827200000,"bytes":1900,"device_name":"Manager phone"}]}}
+{"v":1,"id":33,"cmd":"files.bring_back","params":{"path":"herd.csv","version":"v1","to":"/tmp/example/out/herd-old.csv"}}
+{"v":1,"re":33,"ok":true,"result":{}}
+{"v":1,"id":34,"cmd":"files.tidy","params":{}}
+{"v":1,"re":34,"ok":true,"result":{"freed_bytes":40960}}
+{"v":1,"id":35,"cmd":"files.sweep_plan","params":{}}
+{"v":1,"re":35,"ok":true,"result":{"plan_id":"plan1","versions":4,"bytes":20480}}
+{"v":1,"id":36,"cmd":"files.sweep","params":{"plan_id":"plan1","confirm":true}}
+{"v":1,"event":"progress","params":{"for":36,"step":"write","done":4,"total":4}}
+{"v":1,"re":36,"ok":true,"result":{"freed_bytes":20480}}
+{"v":1,"id":37,"cmd":"devices.list","params":{}}
+{"v":1,"re":37,"ok":true,"result":{"devices":[{"device_id":"d100000000000000000000000000000000000000000000000000000000000000","name":"Record keeper phone","role":"admin","me":true,"removed":false,"last_seen_ms":1797999880000,"place":"farm"},{"device_id":"d200000000000000000000000000000000000000000000000000000000000000","name":"Manager phone","role":"writer","me":false,"removed":false,"last_seen_ms":1797992800000,"place":"home"},{"device_id":"d300000000000000000000000000000000000000000000000000000000000000","name":"Office laptop","role":"admin","me":false,"removed":false,"last_seen_ms":1797999940000,"place":"office"}]}}
+{"v":1,"id":38,"cmd":"devices.remove","params":{"device_id":"d200000000000000000000000000000000000000000000000000000000000000","confirm":true}}
+{"v":1,"event":"progress","params":{"for":38,"step":"send"}}
+{"v":1,"event":"attention.raised","params":{"code":"device_removed"}}
+{"v":1,"re":38,"ok":true,"result":{"key_change":"done"}}
+{"v":1,"id":39,"cmd":"devices.set_role","params":{"device_id":"d200000000000000000000000000000000000000000000000000000000000000","role":"reader"}}
+{"v":1,"re":39,"ok":true,"result":{}}
+{"v":1,"id":40,"cmd":"devices.set_place","params":{"device_id":"d200000000000000000000000000000000000000000000000000000000000000","place":"home"}}
+{"v":1,"re":40,"ok":true,"result":{}}
+{"v":1,"id":41,"cmd":"keeper.start","params":{"lan":true}}
+{"v":1,"event":"progress","params":{"for":41,"step":"connect"}}
+{"v":1,"re":41,"ok":true,"result":{"link":"kibiina-example-link-line-not-real","qr_rows":["1111111010101","1000001011001","1011101000111","1000001010001","1111111010101"],"address":"192.0.2.10:8787"}}
+{"v":1,"id":42,"cmd":"keeper.stop","params":{}}
+{"v":1,"re":42,"ok":true,"result":{}}
+{"v":1,"id":43,"cmd":"keeper.status","params":{}}
+{"v":1,"re":43,"ok":true,"result":{"on":true,"address":"192.0.2.10:8787","devices_seen":2,"used_bytes":1048576,"limit_bytes":1073741824,"warnings":[{"code":"disk_low"}]}}
+{"v":1,"id":44,"cmd":"link.set","params":{"link":"kibiina-example-link-line-not-real"}}
+{"v":1,"event":"progress","params":{"for":44,"step":"connect"}}
+{"v":1,"re":44,"ok":true,"result":{"reachable":true}}
+{"v":1,"id":45,"cmd":"link.check","params":{}}
+{"v":1,"event":"attention.cleared","params":{"code":"keeper_unreachable"}}
+{"v":1,"re":45,"ok":true,"result":{"reachable":true}}
+{"v":1,"id":46,"cmd":"sync.now","params":{}}
+{"v":1,"event":"progress","params":{"for":46,"step":"connect"}}
+{"v":1,"event":"progress","params":{"for":46,"step":"send","done":1,"total":1}}
+{"v":1,"event":"progress","params":{"for":46,"step":"fetch","done":2,"total":2,"bytes":5400}}
+{"v":1,"event":"data.used","params":{"today_bytes":23800,"total_bytes":910000}}
+{"v":1,"event":"peer.seen","params":{"device_id":"d300000000000000000000000000000000000000000000000000000000000000","ms":1798000000000}}
+{"v":1,"event":"sync.done","params":{"sent":1,"received":2,"ms":1798000000000}}
+{"v":1,"re":46,"ok":true,"result":{"sent":1,"received":2}}
+{"v":1,"id":47,"cmd":"sync.pause","params":{}}
+{"v":1,"event":"status.changed","params":{}}
+{"v":1,"re":47,"ok":true,"result":{}}
+{"v":1,"id":48,"cmd":"sync.resume","params":{}}
+{"v":1,"event":"status.changed","params":{}}
+{"v":1,"re":48,"ok":true,"result":{}}
+{"v":1,"id":49,"cmd":"host.state","params":{"network":"mobile","metered":true,"on_battery":true,"foreground":false,"battery_percent":54}}
+{"v":1,"re":49,"ok":true,"result":{}}
+{"v":1,"id":50,"cmd":"settings.get","params":{}}
+{"v":1,"re":50,"ok":true,"result":{"wifi_only":false,"daily_limit_bytes":0,"paused":false}}
+{"v":1,"id":51,"cmd":"settings.set","params":{"wifi_only":true}}
+{"v":1,"re":51,"ok":true,"result":{"wifi_only":true,"daily_limit_bytes":0,"paused":false}}
+{"v":1,"id":52,"cmd":"transfer.export","params":{"to":"/tmp/example/out/farm.circle"}}
+{"v":1,"event":"progress","params":{"for":52,"step":"write"}}
+{"v":1,"re":52,"ok":true,"result":{"bytes":20480,"records":3}}
+{"v":1,"id":53,"cmd":"transfer.import","params":{"from":"/tmp/example/in/farm.circle"}}
+{"v":1,"event":"progress","params":{"for":53,"step":"check"}}
+{"v":1,"re":53,"ok":true,"result":{"new_records":0}}
+{"v":1,"id":54,"cmd":"transfer.readable","params":{"to":"/tmp/example/out/readable"}}
+{"v":1,"event":"progress","params":{"for":54,"step":"write"}}
+{"v":1,"re":54,"ok":true,"result":{"records":3,"files":2}}
+{"v":1,"id":55,"cmd":"doctor.run","params":{"keeper":true}}
+{"v":1,"event":"progress","params":{"for":55,"step":"connect"}}
+{"v":1,"re":55,"ok":true,"result":{"checks":[{"code":"clock","ok":true},{"code":"storage","ok":true},{"code":"keeper","ok":false,"fix":"check_wifi"}]}}
+{"v":1,"id":56,"cmd":"report.build","params":{}}
+{"v":1,"re":56,"ok":true,"result":{"text":"engine 0.0.0, 3 records, keeper reachable. Names and addresses removed."}}
+{"v":1,"id":57,"cmd":"engine.shutdown","params":{}}
+{"v":1,"re":57,"ok":true,"result":{}}
