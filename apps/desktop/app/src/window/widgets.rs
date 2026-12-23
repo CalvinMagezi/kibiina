@@ -163,3 +163,146 @@ pub fn logo(ui: &mut Ui) {
     }
     painter.circle_filled(at(256.0, 256.0), 25.2 * 72.0 / 512.0, Color32::WHITE);
 }
+
+/// A filled button for what cannot be undone.
+pub fn danger_button(ui: &mut Ui, text: &str) -> bool {
+    let p = Palette::now(ui);
+    button(ui, text, p.danger, p.on_danger, p.danger, true)
+}
+
+/// The main button, greyed until it can be used.
+pub fn main_button_if(ui: &mut Ui, ready: bool, text: &str) -> bool {
+    let p = Palette::now(ui);
+    button(ui, text, p.primary, p.on_primary, p.primary_border, ready)
+}
+
+/// A large row to pick: its name on the button, one line under it.
+pub fn choice(ui: &mut Ui, title: &str, about: &str, chosen: bool) -> bool {
+    let p = Palette::now(ui);
+    let edge = if chosen { p.focus } else { p.line };
+    let fill = if chosen { p.surface_2 } else { p.surface };
+    // The line under it sits close, and the next row further off, so the eye
+    // does not tie a line to the wrong button.
+    let clicked = ui
+        .scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 4.0;
+            let clicked = button(ui, title, fill, p.text, edge, true);
+            if !about.is_empty() {
+                note(ui, about);
+            }
+            clicked
+        })
+        .inner;
+    ui.add_space(6.0);
+    clicked
+}
+
+/// Smaller, quieter words.
+pub fn note(ui: &mut Ui, text: &str) {
+    let p = Palette::now(ui);
+    ui.add(egui::Label::new(egui::RichText::new(text).color(p.muted).size(theme::SMALL)).wrap());
+}
+
+pub fn line(ui: &mut Ui, text: &str) {
+    ui.add(egui::Label::new(text).wrap());
+}
+
+/// What went wrong, said once, under the button that caused it.
+pub fn error(ui: &mut Ui, text: Option<String>) {
+    if let Some(text) = text {
+        let p = Palette::now(ui);
+        ui.add(egui::Label::new(egui::RichText::new(text).color(p.danger)).wrap());
+    }
+}
+
+/// One line of text with its label above, named for screen readers.
+pub fn field(ui: &mut Ui, label: &str, value: &mut String, limit: usize) -> egui::Response {
+    let name = ui.label(label).id;
+    ui.add(
+        egui::TextEdit::singleline(value)
+            // By its label, not its place: a line appearing above must not
+            // take the cursor away.
+            .id_salt(label)
+            .char_limit(limit)
+            .desired_width(f32::INFINITY)
+            .margin(12.0),
+    )
+    .labelled_by(name)
+}
+
+/// Text of many lines.
+pub fn area(ui: &mut Ui, label: &str, value: &mut String) -> egui::Response {
+    let name = ui.label(label).id;
+    ui.add(
+        egui::TextEdit::multiline(value)
+            .id_salt(label)
+            .desired_rows(6)
+            .desired_width(f32::INFINITY)
+            .margin(12.0),
+    )
+    .labelled_by(name)
+}
+
+/// Something is running.
+pub fn busy(ui: &mut Ui, text: &str) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spinner();
+        ui.label(text);
+    });
+}
+
+/// A question over the screen. `Some(true)` is the main button, `Some(false)`
+/// the other one.
+pub fn ask(
+    ctx: &egui::Context,
+    title: &str,
+    body: Option<&str>,
+    yes: &str,
+    no: Option<&str>,
+) -> Option<bool> {
+    let mut answer = None;
+    egui::Modal::new(egui::Id::unique("sheet")).show(ctx, |ui| {
+        ui.set_width(320.0);
+        ui.add(egui::Label::new(egui::RichText::new(title).size(theme::HEADING)).wrap());
+        if let Some(body) = body {
+            line(ui, body);
+        }
+        ui.add_space(8.0);
+        if main_button(ui, yes) {
+            answer = Some(true);
+        }
+        if let Some(no) = no
+            && quiet_button(ui, no)
+        {
+            answer = Some(false);
+        }
+    });
+    answer
+}
+
+/// A code to scan, from rows of '0' and '1', black on white in both themes.
+pub fn qr(ui: &mut Ui, rows: &[String]) {
+    let side = rows.len();
+    if side == 0 {
+        return;
+    }
+    // Four squares of white around it, as scanners need.
+    let cells = side + 8;
+    let width = ui.available_width().min(360.0);
+    let cell = (width / cells as f32).floor().max(1.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(cell * cells as f32), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::ZERO, Color32::WHITE);
+    for (y, row) in rows.iter().enumerate() {
+        for (x, c) in row.chars().enumerate() {
+            if c == '1' {
+                let min = rect.min + Vec2::new((x + 4) as f32, (y + 4) as f32) * cell;
+                painter.rect_filled(
+                    egui::Rect::from_min_size(min, Vec2::splat(cell)),
+                    CornerRadius::ZERO,
+                    Color32::BLACK,
+                );
+            }
+        }
+    }
+}

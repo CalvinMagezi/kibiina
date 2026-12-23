@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use kibiina_engine::json::Json;
 
 use crate::keys::WrapKey;
-use crate::prefs::Prefs;
+use crate::prefs::{Prefs, Step};
 use crate::relay::{self, FromWindow, TRAY_IDS, To, WINDOW_SPAN};
 use crate::sentence::{self, Mark, Status};
 use crate::words::{self, Lang};
@@ -294,6 +294,9 @@ impl Supervisor {
                 Json::Int(i64::try_from(ms).unwrap_or(i64::MAX)),
             ));
         }
+        if let Some(step) = p.step {
+            fields.push(("step", Json::str(step.code())));
+        }
         relay::object(fields).to_string()
     }
 
@@ -327,6 +330,11 @@ impl Supervisor {
                         if let Some(on) = v.get("on").and_then(Json::as_bool) {
                             self.autostart(out, on);
                         }
+                    }
+                    Some("set_step") => {
+                        // No step, or one this version does not know, is done.
+                        self.setup.prefs.step = text("step").and_then(Step::from_code);
+                        out.push(Effect::SavePrefs(self.setup.prefs.clone()));
                     }
                     Some("told_still_running") => {
                         self.setup.prefs.told_still_running = true;
