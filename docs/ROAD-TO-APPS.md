@@ -1,5 +1,11 @@
 # The road to apps: from lab devices to a stranger's own phone
 
+> **Superseded in part, 2026-12-23.** The maintainer chose to build our own app
+> for Android, Windows and macOS (ADR-0050, [`app/PLAN.md`](app/PLAN.md)). The
+> advice below against a desktop app and for a web page first no longer holds.
+> The measurements, the road problem (section 4) and the iPad advice still do:
+> the app does not reach iOS, so the browser build stays.
+
 Written 2026-12-06 against `main` at commit 4cf02ce. Nothing here was run on a
 real device. Facts from outside the repository carry the date they were read
 and where, in "Sources" at the end. Phone and store rules move, so check them

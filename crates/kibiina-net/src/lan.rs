@@ -248,6 +248,22 @@ mod tests {
         assert_eq!(pick(&[], None, None), None);
     }
 
+    /// G-533: the list must hold the IPv6 link-local addresses, or the search
+    /// over IPv6 asks nobody. Checked where the system shows one.
+    #[test]
+    fn a_link_with_ipv6_is_listed() {
+        let Ok(system) = std::fs::read_to_string("/proc/net/if_inet6") else {
+            return; // No IPv6, or not Linux.
+        };
+        let has_one = system
+            .lines()
+            .any(|l| l.starts_with("fe80") && !l.trim_end().ends_with(" lo"));
+        let listed = faces()
+            .iter()
+            .any(|f| matches!(f.ip, IpAddr::V6(v) if v.is_unicast_link_local()));
+        assert!(!has_one || listed, "{:?}", faces());
+    }
+
     #[test]
     fn a_search_goes_to_every_network_but_mobile_data() {
         let f = [

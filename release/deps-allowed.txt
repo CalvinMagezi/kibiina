@@ -1,0 +1,207 @@
+# Every third party crate in Cargo.lock, and why it is there (ADR-0050).
+# scripts/lint-app.py fails when the lock file holds a name that is not here.
+# A new name needs a heading that says why, or a place under one that does.
+# Desktop app crates go in apps/desktop/deps-allowed.txt, in the same form.
+
+## Signatures, key agreement and encryption (ADR-0006, ADR-0019): kibiina-crypto
+aead
+aho-corasick
+autocfg
+base64ct
+bindgen
+bitflags
+blake2
+block-buffer
+bumpalo
+cc
+cexpr
+cfg-if
+chacha20
+chacha20poly1305
+cipher
+clang-sys
+cmov
+const-oid
+core-models
+cpufeatures
+crabgrind
+crypto-common
+crypto_box
+crypto_secretbox
+ctutils
+curve25519-dalek
+curve25519-dalek-derive
+der
+digest
+ed25519
+ed25519-dalek
+fiat-crypto
+find-msvc-tools
+futures-core
+futures-task
+futures-util
+generic-array
+getrandom
+glob
+hax-lib
+hax-lib-macros
+hax-lib-macros-types
+hkdf
+hmac
+hybrid-array
+inout
+itoa
+js-sys
+libc
+libcrux-intrinsics
+libcrux-macros
+libcrux-ml-dsa
+libcrux-ml-kem
+libcrux-platform
+libcrux-secrets
+libcrux-sha3
+libcrux-traits
+libloading
+log
+memchr
+minimal-lexical
+nom
+num-bigint
+num-integer
+num-traits
+opaque-debug
+pastey
+pin-project-lite
+pkcs8
+pkg-config
+poly1305
+prettyplease
+proc-macro-error-attr2
+proc-macro-error2
+proc-macro2
+quote
+r-efi
+rand
+rand_core
+regex
+regex-automata
+regex-syntax
+rustc-hash
+rustc_version
+rustversion
+salsa20
+semver
+serde
+serde_core
+serde_derive
+serde_json
+sha2
+shlex
+signature
+slab
+spki
+subtle
+syn
+typenum
+unicode-ident
+universal-hash
+uuid
+version_check
+wasi
+wasm-bindgen
+wasm-bindgen-macro
+wasm-bindgen-macro-support
+wasm-bindgen-shared
+windows-link
+zeroize
+zmij
+
+## Recovery words to keys (Argon2id, spec 06): kibiina-crypto
+argon2
+password-hash
+
+## The hub's encrypted road (Noise, ADR-0023): kibiina-crypto
+arrayvec
+base16ct
+blake3
+constant_time_eq
+cpubits
+crypto-bigint
+ecdsa
+elliptic-curve
+ff
+group
+once_cell
+p256
+primefield
+primeorder
+ring
+sec1
+serdect
+snow
+untrusted
+windows-sys
+windows-targets
+windows_aarch64_gnullvm
+windows_aarch64_msvc
+windows_i686_gnu
+windows_i686_gnullvm
+windows_i686_msvc
+windows_x86_64_gnu
+windows_x86_64_gnullvm
+windows_x86_64_msvc
+wnaf
+
+## Randomness from the system: kibiina-crypto
+
+## The SQLite store, built in so there is nothing to install (ADR-0013): kibiina-store
+fallible-iterator
+fallible-streaming-iterator
+foldhash
+hashbrown
+hashlink
+libsqlite3-sys
+rsqlite-vfs
+rusqlite
+smallvec
+sqlite-wasm-rs
+thiserror
+thiserror-impl
+vcpkg
+
+## Listing this machine's networks, to find a hub that moved (ADR-0052): kibiina-net
+# Not written here: it takes unsafe system calls (getifaddrs on Linux, macOS and
+# Android, GetAdaptersAddresses on Windows), which our crates forbid, and `std`
+# and `rustix` offer no way. It sends nothing. Without it a search reaches only
+# the default network, which misses a phone's hotspot and all of IPv6.
+if-addrs
+
+## Reading the recovery words without showing them (G-035): kibiina-cli
+rpassword
+rtoolbox
+
+## System calls without unsafe code: free disk space (G-281, kibiina-cli) and an
+## IPv6-only socket (ADR-0052, kibiina-net)
+errno
+linux-raw-sys
+rustix
+
+## The browser build (ADR-0015): kibiina-wasm
+
+## Tests only: a second ML-DSA to check ours against
+keccak
+ml-dsa
+module-lattice
+shake
+sponge-cursor
+
+## Tests only: property tests in kibiina-fuzz
+ppv-lite86
+proptest
+rand_chacha
+rand_xorshift
+unarray
+wasip2
+wit-bindgen
+zerocopy
+zerocopy-derive
