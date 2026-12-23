@@ -24,6 +24,8 @@ class SmokeInstrumentation : Instrumentation() {
     }
 
     override fun onStart() {
+        // This thread starts before the app has finished starting: wait for that.
+        waitForIdleSync()
         val out = Bundle()
         try {
             val app = KibiinaApp.of(targetContext)
