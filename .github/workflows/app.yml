@@ -392,6 +392,7 @@ jobs:
       # The same file under its installer name, run for real: it installs itself, Windows reads
       # its shortcut and lists it, and it removes itself again, leaving the records.
       - name: Install and remove it as a person would
+        timeout-minutes: 10
         shell: pwsh
         env:
           KIBIINA_BUILD_NUMBER: ${{ steps.app.outputs.build }}
