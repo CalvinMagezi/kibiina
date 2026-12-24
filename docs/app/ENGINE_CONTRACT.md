@@ -580,7 +580,7 @@ A report to share, with names and addresses removed. Shown before it is sent.
 Circle apps: those the circle carries and those on this device (ADR-0058).
 
 - Sends: nothing
-- Gets: `apps` (list of objects of `app` (string), `state` (`new`, `unknown_publisher`, `ready`, `update`, `stopped`, `withdrawn`, `problem`), `publisher` (string), `can_go_back` (true or false), `version?` (number), `new_version?` (number), `bytes?` (number), `vouched` (true or false)), `admin` (true or false)
+- Gets: `apps` (list of objects of `app` (string), `state` (`new`, `unknown_publisher`, `ready`, `update`, `stopped`, `withdrawn`, `problem`), `publisher` (string), `can_go_back` (true or false), `version?` (number), `new_version?` (number), `bytes?` (number), `vouched` (true or false), `sealed` (true or false)), `admin` (true or false)
 
 ### `apps.install`
 
@@ -617,7 +617,7 @@ Take an app off this device. Its records stay in the circle.
 Put a carried app file (`.kibapp`) into the circle. Installing is still each person's choice.
 
 - Sends: `path` (string)
-- Gets: `app` (string), `version` (number), `publisher` (string)
+- Gets: `app` (string), `version` (number), `publisher` (string), `sealed` (true or false)
 - Meanwhile: `progress`
 
 ### `apps.vouch`
@@ -721,6 +721,7 @@ Stop serving an app.
 - `app.other_publisher`: Made by another publisher than the one trusted here.
 - `app.damaged`: A signature or a file does not check out.
 - `app.older`: Older than what this device already had.
+- `app.unsealed`: A web page offered where a sealed app runs.
 - `app.waiting`: Some files have not arrived yet. Carries `files`.
 - `app.stopped`: An admin stopped this version.
 - `app.withdrawn`: An admin took this app away.

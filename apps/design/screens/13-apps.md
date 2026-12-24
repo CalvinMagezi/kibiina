@@ -27,8 +27,8 @@ Home shows a button `screen.apps.open_named` for each app already added.
 
 | State | Shows |
 |-------|-------|
-| New, an admin vouched | `screen.apps.vouched`, `screen.apps.box`, main button `screen.apps.add` with the size |
-| New, nobody vouched | `screen.apps.compare`, the publisher's code in groups of four, `screen.apps.box`, main button `screen.apps.codes_match` |
+| New, an admin vouched | `screen.apps.vouched`, `screen.apps.box` (a page app: `screen.apps.box_page`), main button `screen.apps.add` with the size |
+| New, nobody vouched | `screen.apps.compare`, the publisher's code in groups of four, `screen.apps.box` (a page app: `screen.apps.box_page`), main button `screen.apps.codes_match` |
 | Ready | Main `screen.apps.open`, then `screen.apps.shortcut`, `screen.apps.go_back` (if it can), `screen.apps.remove` |
 | Update ready | Main `screen.apps.update` with the size, `screen.apps.open`, `screen.apps.go_back` |
 | Stopped | `screen.apps.stopped_body`, `screen.apps.go_back` if it can |

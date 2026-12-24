@@ -47,7 +47,7 @@ class CircleAppsTest {
         val list = CircleApp.list(
             JSONObject(
                 """{"apps":[{"app":"milk-log","state":"update","publisher":"aa","can_go_back":true,
-                "version":2,"new_version":3,"bytes":900,"vouched":true},
+                "version":2,"new_version":3,"bytes":900,"vouched":true,"sealed":true},
                 {"app":"till","state":"unknown_publisher","publisher":"bb","can_go_back":false,"vouched":false}],
                 "admin":true}""",
             ),
@@ -57,6 +57,9 @@ class CircleAppsTest {
         assertEquals(3L, list[0].newVersion)
         assertFalse(list[1].added || list[1].runnable)
         assertNull(list[1].bytes)
+        // An app that cannot send anything out is said to be one; any other is not.
+        assertEquals("screen.apps.box", list[0].boxWords)
+        assertEquals("screen.apps.box_page", list[1].boxWords)
     }
 
     @Test

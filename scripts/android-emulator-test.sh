@@ -7,6 +7,8 @@
 #
 # With a second debug APK, build N and newer than the first, the app also updates itself to it
 # through Android's own installer (ADR-0057), and its records must still be there.
+# With KIBIINA_TEST_APP=<a signed .kibapp of examples/milk-log>, it also adds that sealed app and
+# uses it inside the box, as a person would (ADR-0058, ADR-0068).
 #
 # Needs one device on adb. It ERASES the app's data on it, and it restarts it.
 # Killing the engine needs `adb root`, which emulator images without Google
@@ -42,7 +44,10 @@ wait_for() {
   until "$@"; do
     if ((SECONDS >= end)); then
       echo "FAILED: $what, after ${seconds} s" >&2
-      adb logcat -d -t 200 | grep -iE 'kibiina|AndroidRuntime' >&2 || true
+      adb logcat -d -t 2000 | grep -iE 'kibiina|AndroidRuntime:? E|chromium|cr_' | tail -n 80 >&2 || true
+      # What is on the screen, so that a failure says what was drawn instead.
+      adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml |
+        tr '>' '\n' | grep -oE '(text|content-desc|class)="[^"]+"' | grep -v '^class="android.widget.FrameLayout"' | head -n 80 >&2 || true
       return 1
     fi
     sleep 2
@@ -130,6 +135,43 @@ if [ -n "$newer" ]; then
   wait "$asking" || true
   say "the records came through the update"
   step check
+fi
+
+# What the screen says, one node to a line. The web view's words are in it too.
+screen() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || return 1
+  adb shell cat /sdcard/ui.xml | tr '>' '\n'
+}
+shows() { grep -q "$1" <<<"$(screen)"; }
+# Tap the n-th node whose line matches, then wait a moment for the keyboard.
+tap() {
+  local at
+  at="$(grep -E "$1" <<<"$(screen)" | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | sed -n "${2:-1}p")"
+  [ -n "$at" ] || { echo "FAILED: nothing to tap for $1" >&2; return 1; }
+  read -r x1 y1 x2 y2 <<<"$(tr -c '0-9\n' ' ' <<<"$at")"
+  adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+  sleep 2
+}
+
+if [ -n "${KIBIINA_TEST_APP:-}" ]; then
+  say "add the sealed sample app"
+  adb push "$KIBIINA_TEST_APP" /data/local/tmp/test-app.kibapp
+  adb shell run-as "$app" cp /data/local/tmp/test-app.kibapp cache/test-app.kibapp
+  step add_app
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard || true
+  adb shell am start -W -n "$app/.MainActivity" --es open open-app:milk-log
+  wait_for "the app draws inside the box" 120 shows 'Today: 0 litres'
+  tap 'class="android.widget.EditText"' 1
+  adb shell input text 4
+  adb shell input keyevent KEYCODE_BACK
+  sleep 2
+  tap 'class="android.widget.EditText"' 2
+  adb shell input text 19
+  adb shell input keyevent KEYCODE_BACK
+  sleep 2
+  tap '(text|content-desc)="Save"' 1
+  wait_for "the record is saved and drawn" 60 shows 'Cow 4: 19 litres'
 fi
 
 say "all passed"

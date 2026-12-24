@@ -17,6 +17,7 @@ on:
       - 'scripts/build-number.sh'
       - 'scripts/windows-install-test.ps1'
       - 'scripts/android-emulator-test.sh'
+      - 'examples/milk-log/**'
       - 'scripts/gradle.sh'
       - '.github/workflows/app.yml'
   # A pull request is built only when it changes the apps or how they are built. Changes to the
@@ -30,6 +31,7 @@ on:
       - 'scripts/build-number.sh'
       - 'scripts/windows-install-test.ps1'
       - 'scripts/android-emulator-test.sh'
+      - 'examples/milk-log/**'
       - 'scripts/gradle.sh'
       - '.github/workflows/app.yml'
   workflow_dispatch:
@@ -68,7 +70,7 @@ jobs:
             # The checkout is the pull request merged into its base: its first parent is the base.
             files="$(git diff --name-only HEAD^1 HEAD)"
             shared='^(Cargo\.lock|\.github/workflows/app\.yml|apps/(strings|design)/)'
-            droid='^apps/android/|^scripts/(build-android-engine|android-emulator-test|gradle|build-number)\.sh$'
+            droid='^apps/android/|^examples/milk-log/|^scripts/(build-android-engine|android-emulator-test|gradle|build-number)\.sh$'
             grep -qE "$shared|$droid" <<<"$files" || android=false
             grep -qE "$shared|^apps/desktop/|^scripts/(package\.sh|build-number\.sh|windows-install-test\.ps1)$" <<<"$files" || desktop=false
           fi
@@ -201,7 +203,8 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
       NDK_VERSION: "27.3.13750724"
-      IMAGE: "system-images;android-26;default;x86_64"
+      # With Google's parts, because the plain image has no web view and an app must draw in one.
+      IMAGE: "system-images;android-26;google_apis;x86_64"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -234,6 +237,14 @@ jobs:
           KIBIINA_BUILD_NUMBER=2 gradle :app:assembleDebug
           cp apps/android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/app-next.apk"
           gradle :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: The sealed sample app, signed with a throwaway key
+        run: |
+          cargo build --release --locked -p kibiina-cli
+          bin=target/release/kibiina
+          pass='throwaway key for one test run'
+          printf '%s\n' "$pass" | "$bin" app key new "$RUNNER_TEMP/publisher.key" > /dev/null
+          printf '%s\n' "$pass" | "$bin" app pack examples/milk-log --app milk-log --version 1 \
+            --entry app.js --key "$RUNNER_TEMP/publisher.key" --out "$RUNNER_TEMP/milk-log-1.kibapp"
       - name: Start the emulator
         timeout-minutes: 15
         run: |
@@ -255,7 +266,8 @@ jobs:
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           out=apps/android/app/build/outputs/apk
-          ./scripts/android-emulator-test.sh "$out/debug/app-debug.apk" "$out/androidTest/debug/app-debug-androidTest.apk" "$RUNNER_TEMP/app-next.apk" 2
+          KIBIINA_TEST_APP="$RUNNER_TEMP/milk-log-1.kibapp" \
+            ./scripts/android-emulator-test.sh "$out/debug/app-debug.apk" "$out/androidTest/debug/app-debug-androidTest.apk" "$RUNNER_TEMP/app-next.apk" 2
 
   # One Mac runner makes all three downloads: GitHub is often short of them.
   macos:

@@ -1,7 +1,8 @@
 # ADR-0058: Circle apps inside the Kibiina app
 
 Status: proposed 2026-12-23. Adds to ADR-0033 to ADR-0035 and ADR-0048, which
-are unchanged. No change to the protocol or to the release format.
+are unchanged. No change to the protocol or to the release format. Sealed apps
+(ADR-0068) were added on 2026-12-24.
 
 ## Context
 
@@ -33,7 +34,8 @@ is about keeping it in a small box.
    another app's records, not the circle's controls, not the eight words. The
    engine adds the prefix check on every call. The device's role still applies,
    and these records show in the Records screen like any other.
-3. **A circle app cannot use the network.** Its pages may talk only to the
+3. **A circle app cannot use the network.** (True only for sealed apps,
+   ADR-0068: a web page app can, G-845.) Its pages may talk only to the
    server that sent them (`connect-src 'self'`, no frames, `webrtc 'block'`,
    no referrer, no DNS prefetch). The engine does all syncing. So the sentence
    shown to a person is short and true: this app keeps its records in your

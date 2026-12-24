@@ -12,6 +12,7 @@ pub mod keyfile;
 mod pack;
 pub mod page;
 pub mod sandbox;
+mod sealed;
 pub mod secrets;
 pub mod serve;
 pub mod trial;

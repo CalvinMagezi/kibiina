@@ -19,4 +19,13 @@ if [ ! -x "$gradle" ]; then
   unzip -q -o "$zip" -d "$dir"
   rm -f "$zip"
 fi
-exec "$gradle" "$@"
+# Maven Central answers 429 (too many requests) to busy shared runners. That one
+# failure is worth waiting out. Any other is returned at once.
+log="$(mktemp)"
+trap 'rm -f "$log"' EXIT
+for attempt in 1 2 3; do
+  if "$gradle" "$@" 2>&1 | tee "$log"; then exit 0; fi
+  if ((attempt == 3)) || ! grep -q 'status code 429' "$log"; then exit 1; fi
+  echo "gradle.sh: the package server is busy, trying again in $((attempt * 60)) s" >&2
+  sleep $((attempt * 60))
+done

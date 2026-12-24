@@ -32,6 +32,11 @@ impl Installer {
     }
 
     fn asks(&self, inst: &Installed) -> bool {
+        // The sealed shell says "started" itself when the app first shows a
+        // screen, so every sealed version is held to it (ADR-0068).
+        if inst.opened.manifest.sealed() {
+            return true;
+        }
         matches!(
             self.read(inst, &inst.opened.manifest.entry),
             Ok(Some(page)) if promises_to_confirm(&page)
