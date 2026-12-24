@@ -10,6 +10,15 @@ use kibiina_core::role::Role;
 
 use crate::profile::Profile;
 
+/// The record by which the founder says what their device is called. The
+/// genesis entry carries no name (spec 02), so without it every other device
+/// reads "creator" (G-842).
+pub(crate) const KIND_NAME: &str = "kibiina.name";
+/// What the core calls the founder.
+const FOUNDER: &str = "creator";
+/// The longest name taken from the log, in bytes.
+const MAX_NAME: usize = 128;
+
 /// One member of the circle, without the recovery member.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Person {
@@ -23,11 +32,60 @@ pub struct Person {
 }
 
 impl Profile {
-    /// The name to show for a member. The founder's name is not in the log
-    /// (G-842), so this device shows its own, and others see the log's.
-    fn name_of(&self, device: &DeviceId, logged: &str) -> String {
+    /// Say this device's name in the log, when the log has none for it.
+    pub fn announce_name(&mut self) -> Result<(), Error> {
+        let me = self.device_id();
+        let c = self.need_circle()?;
+        if c.state()
+            .members
+            .get(&me)
+            .is_none_or(|m| m.label != FOUNDER)
+        {
+            return Ok(());
+        }
+        let name = self.label.clone();
+        self.write_entry(EntryClass::Data, KIND_NAME, name.as_bytes())?;
+        Ok(())
+    }
+
+    /// What each device has said it is called, the latest word standing. A
+    /// device names only itself.
+    fn said_names(&self) -> BTreeMap<DeviceId, String> {
+        let mut said = BTreeMap::new();
+        let Ok(c) = self.need_circle() else {
+            return said;
+        };
+        for e in c.valid_replay() {
+            if e.header.class != EntryClass::Data || e.header.kind != KIND_NAME {
+                continue;
+            }
+            let name = c
+                .log()
+                .payload(&e.id)
+                .and_then(|p| std::str::from_utf8(p).ok());
+            if let Some(name) = name.map(str::trim)
+                && !name.is_empty()
+                && name.len() <= MAX_NAME
+                && !name.chars().any(char::is_control)
+            {
+                said.insert(e.header.author, name.to_string());
+            }
+        }
+        said
+    }
+
+    /// The name to show for a member: this device's own, else the log's. Where
+    /// the log has only the core's word for the founder, what the founder said.
+    fn name_of(
+        &self,
+        device: &DeviceId,
+        logged: &str,
+        said: &BTreeMap<DeviceId, String>,
+    ) -> String {
         if *device == self.device_id() {
             self.label.clone()
+        } else if logged == FOUNDER {
+            said.get(device).map_or(logged, String::as_str).to_string()
         } else {
             logged.to_string()
         }
@@ -36,10 +94,11 @@ impl Profile {
     /// The names of every member, by device.
     pub fn names(&self) -> Result<BTreeMap<DeviceId, String>, Error> {
         let c = self.need_circle()?;
+        let said = self.said_names();
         Ok(c.state()
             .members
             .iter()
-            .map(|(d, m)| (*d, self.name_of(d, &m.label)))
+            .map(|(d, m)| (*d, self.name_of(d, &m.label, &said)))
             .collect())
     }
 
@@ -53,6 +112,7 @@ impl Profile {
             .into_iter()
             .filter_map(|r| Some((r.device, r.last_seen_ms?)))
             .collect();
+        let said = self.said_names();
         let mut out = Vec::new();
         for (d, m) in &c.state().members {
             if m.recovery {
@@ -60,7 +120,7 @@ impl Profile {
             }
             out.push(Person {
                 device: *d,
-                name: self.name_of(d, &m.label),
+                name: self.name_of(d, &m.label, &said),
                 role: m.current_role(),
                 me: *d == me,
                 removed: m.is_removed(),

@@ -82,6 +82,8 @@ pub(crate) fn create(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure>
     let p = w.profile()?;
     p.rename_before_joining(&device).map_err(|e| fail::of(&e))?;
     let made = p.init(&circle).map_err(|e| fail::of(&e))?;
+    // So that the others read this name and not "creator" (G-842).
+    p.announce_name().map_err(|e| fail::of(&e))?;
     w.shared.update_state(|s| s.words_unchecked = true);
     sync::changed(w, false, false);
     Ok(Json::obj([

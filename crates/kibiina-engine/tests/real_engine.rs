@@ -381,6 +381,14 @@ fn one_circle_from_start_to_a_second_device_and_back() {
     b.ok("sync.now", "{}");
     assert!(b.saw("records.changed"));
     assert_eq!(int_of(&b.ok("records.list", "{}"), "total"), 2);
+    // The others read the founder's name, not "creator" (G-842).
+    let names = b.ok("devices.list", "{}");
+    assert!(
+        list(&names, "devices")
+            .iter()
+            .any(|d| str_of(d, "name") == "Record keeper phone"),
+        "{names}"
+    );
     b.ok("records.add", r#"{"text":"Bought two bags of maize bran"}"#);
     b.ok("sync.now", "{}");
     a.ok("sync.now", "{}");
