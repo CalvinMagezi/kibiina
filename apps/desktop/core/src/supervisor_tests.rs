@@ -207,6 +207,87 @@ fn pause_shows_and_waking_nudges_the_engine() {
     assert_eq!(view(&got).pause, "Start again");
 }
 
+/// A tray built as an updating kind, told there is something newer.
+fn offered() -> (Supervisor, Vec<Effect>) {
+    let mut s = Supervisor::new(setup(WrapKey::Unsealed(String::new()))).built_as("android", 10);
+    let start = s.start(1);
+    let status = CIRCLE.replace(r#""reasons":[]"#, r#""reasons":["update_ready"]"#);
+    let got = s.handle(reply(id_of(&start, "circle.status"), &status), 2);
+    let found = s.handle(
+        reply(
+            id_of(&got, "update.status"),
+            r#"{"state":"found","build":10,"version":11,"bytes":6000000}"#,
+        ),
+        3,
+    );
+    (s, found)
+}
+
+#[test]
+fn a_newer_build_is_offered_fetched_and_handed_over() {
+    let (mut s, found) = offered();
+    let line = view(&found).update.expect("an update line");
+    assert_eq!(line, ("Update Kibiina (6.0 MB)".to_string(), true));
+    let chosen = s.handle(Event::Menu(Menu::Update), 4);
+    assert_eq!(cmds(&chosen), ["update.download"]);
+    assert!(!view(&chosen).update.unwrap().1);
+    // A second click while it runs asks nothing more.
+    assert!(cmds(&s.handle(Event::Menu(Menu::Update), 4)).is_empty());
+    let fetched = s.handle(
+        reply(id_of(&chosen, "update.download"), r#"{"version":11}"#),
+        5,
+    );
+    let prepared = s.handle(
+        reply(
+            id_of(&fetched, "update.prepare"),
+            r#"{"folder":"/tmp/example/ready","file":"app","version":11}"#,
+        ),
+        6,
+    );
+    assert!(prepared.contains(&Effect::Install {
+        folder: PathBuf::from("/tmp/example/ready"),
+        file: "app".into(),
+        version: 11,
+    }));
+}
+
+#[test]
+fn a_failed_install_says_so_and_only_a_bad_build_is_put_aside() {
+    let (mut s, _) = offered();
+    let again = s.handle(
+        Event::InstallFailed {
+            version: 11,
+            bad: false,
+        },
+        4,
+    );
+    assert!(!cmds(&again).contains(&"update.failed".to_string()));
+    let line = view(&again).update.expect("still offered");
+    assert_eq!(
+        line.0,
+        words::say(Lang::En, "screen.updates.install_failed", &[])
+    );
+    assert!(line.1, "choosing it tries again");
+    let bad = s.handle(
+        Event::InstallFailed {
+            version: 11,
+            bad: true,
+        },
+        5,
+    );
+    assert!(cmds(&bad).contains(&"update.failed".to_string()));
+}
+
+#[test]
+fn a_build_that_was_undone_is_told_to_the_engine() {
+    let mut s = Supervisor::new(setup(WrapKey::Unsealed(String::new())));
+    s.report_failed(11);
+    let start = s.start(1);
+    assert!(cmds(&start).contains(&"update.failed".to_string()));
+    let heard = s.handle(reply(id_of(&start, "update.failed"), "{}"), 2);
+    assert!(heard.contains(&Effect::Reported));
+}
+
 #[test]
 fn where_first_run_is_gets_remembered_and_told_to_the_next_window() {
     let mut s = with_circle();

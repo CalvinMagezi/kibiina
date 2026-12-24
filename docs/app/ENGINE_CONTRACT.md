@@ -105,7 +105,7 @@ request which screens it touches.
 
 First message. Says what this engine can do.
 
-- Sends: `protocol` (number), `app_version?` (string)
+- Sends: `protocol` (number), `app_version?` (string), `app_build?` (number), `app_kind?` (`android`, `windows_x86_64`, `macos_apple_chip`, `macos_intel`)
 - Gets: `protocol` (number), `engine_version` (string), `locked` (true or false), `has_circle` (true or false), `features` (list of strings)
 
 ### `engine.unlock`
@@ -523,6 +523,43 @@ Write everything in a form a person can read, unsealed.
 - Gets: `records` (number), `files` (number)
 - Meanwhile: `progress`
 
+### `update.status`
+
+Whether a newer build of the app waits: `off` (this build cannot update itself), `none`, `found` (in the circle, not here yet) or `ready` (checked and kept, to install).
+
+- Sends: nothing
+- Gets: `state` (`off`, `none`, `found`, `ready`), `build` (number), `version?` (number), `bytes?` (number), `failed_version?` (number)
+
+### `update.download`
+
+Fetch the newer build the circle carries. Fails with `confirm.needed` above the agreed size.
+
+- Sends: `agreed_bytes` (number)
+- Gets: `version` (number)
+- Meanwhile: `progress`
+
+### `update.open`
+
+Check a `.kibapp` update file. With `pass_on`, also put it into the circle for other devices.
+
+- Sends: `path` (string), `pass_on?` (true or false)
+- Gets: `for_this_device` (true or false), `version` (number), `passed_on` (true or false)
+- Meanwhile: `progress`
+
+### `update.prepare`
+
+Write the checked files where the app installs them from.
+
+- Sends: nothing
+- Gets: `folder` (string), `file` (string), `version` (number)
+
+### `update.failed`
+
+That version was installed and did not work. It is not offered again.
+
+- Sends: `version` (number)
+- Gets: nothing
+
 ### `doctor.run`
 
 Check this device and say what to fix.
@@ -596,8 +633,15 @@ A report to share, with names and addresses removed. Shown before it is sent.
 - `file.not_found`: No such file or folder.
 - `file.not_allowed`: The system would not let the engine read or write there.
 - `file.too_large`: Larger than the engine takes.
+- `file.exists`: Something of that name is there; nothing is written over.
 - `clock.wrong`: This device's clock cannot be right.
 - `confirm.needed`: Ask the person, then send the command again with their answer. Carries `bytes`.
+- `update.off`: This build cannot update itself.
+- `update.none`: There is no newer version to install.
+- `update.untrusted`: Not from our publisher. Nothing was installed.
+- `update.damaged`: The update is damaged or forged.
+- `update.old`: Not newer than what this device has.
+- `update.not_here`: The files of the update have not arrived yet.
 - `cancelled`: Stopped by `engine.cancel`.
 - `not_built`: Named in the contract, not built in this engine yet.
 - `internal`: A fault in the engine. The log has the detail.

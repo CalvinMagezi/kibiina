@@ -87,7 +87,12 @@ impl App {
                     self.engine.take().unwrap().stop();
                     self.quit = true;
                 }
-                Effect::CloseWindow | Effect::SavePrefs(_) | Effect::RestartEngine => {}
+                Effect::CloseWindow
+                | Effect::SavePrefs(_)
+                | Effect::RestartEngine
+                | Effect::Install { .. }
+                | Effect::Healthy
+                | Effect::Reported => {}
             }
         }
     }

@@ -31,6 +31,8 @@ pub struct Options {
     pub version: String,
     /// Cheaper key derivation, for tests only.
     pub argon_for_tests: Option<Argon>,
+    /// A publisher for tests. A real build trusts only the one it was built with.
+    pub update_pin_for_tests: Option<[u8; 32]>,
     /// Where the keeper listens instead of the usual port, for tests only.
     pub keeper_listen_for_tests: Option<String>,
     /// Where pairing listens instead of every network, for tests only.
@@ -45,6 +47,7 @@ impl Options {
             home: home.to_path_buf(),
             version: version.to_string(),
             argon_for_tests: None,
+            update_pin_for_tests: None,
             keeper_listen_for_tests: None,
             pair_listen_for_tests: None,
             code_life_for_tests: None,
@@ -60,6 +63,10 @@ pub(crate) struct Shared {
     pub home: PathBuf,
     pub version: String,
     argon: Option<Argon>,
+    /// Who may publish updates of the app, built in (ADR-0057).
+    pub pin: Option<[u8; 32]>,
+    /// What the app said it is, in `engine.hello`.
+    pub app: Mutex<Option<App>>,
     out: Mutex<Output>,
     pub state: Mutex<State>,
     pub host: Mutex<Host>,
@@ -97,8 +104,11 @@ pub(crate) fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Shared {
     pub fn say(&self, line: &Json) {
+        // Built first and written once: not a write for every piece of it.
+        let mut text = line.to_string();
+        text.push('\n');
         let mut out = held(&self.out);
-        let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+        let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
     }
 
     pub fn event(&self, name: &str, params: Json) {
@@ -125,6 +135,13 @@ impl Shared {
             eprintln!("kibiina-engine: could not keep the settings: {e}");
         }
     }
+}
+
+/// The program the engine works for.
+#[derive(Debug, Clone)]
+pub(crate) struct App {
+    pub kind: String,
+    pub build: u64,
 }
 
 /// One request on its way to a worker.
@@ -171,6 +188,9 @@ const LONG: &[&str] = &[
     "files.tidy",
     "files.sweep_plan",
     "files.sweep",
+    "update.download",
+    "update.open",
+    "update.prepare",
     "keeper.start",
     "keeper.stop",
     "link.set",
@@ -386,6 +406,10 @@ pub fn serve(
         home: options.home,
         version: options.version,
         argon: options.argon_for_tests,
+        pin: options
+            .update_pin_for_tests
+            .or_else(crate::update::built_in_pin),
+        app: Mutex::new(None),
         out: Mutex::new(Box::new(output)),
         host: Mutex::new(Host::default()),
         opening: Mutex::new(()),

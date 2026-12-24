@@ -2,7 +2,7 @@
 # Made up values. The words and codes are throwaway examples.
 {"v":1,"event":"engine.ready","params":{"protocol":1,"engine_version":"0.0.0-fake","locked":false}}
 {"v":1,"id":1,"cmd":"engine.hello","params":{"protocol":1,"app_version":"0.0.0"}}
-{"v":1,"re":1,"ok":true,"result":{"protocol":1,"engine_version":"0.0.0-fake","locked":false,"has_circle":true,"features":["records","files","keeper","pairing","long_code"]}}
+{"v":1,"re":1,"ok":true,"result":{"protocol":1,"engine_version":"0.0.0-fake","locked":false,"has_circle":true,"features":["records","files","keeper","pairing","long_code","updates"]}}
 {"v":1,"id":2,"cmd":"engine.unlock","params":{"wrap_key":"0000000000000000000000000000000000000000000000000000000000000000"}}
 {"v":1,"re":2,"ok":true,"result":{"has_circle":true}}
 {"v":1,"id":3,"cmd":"engine.cancel","params":{"target":1}}
@@ -148,5 +148,17 @@
 {"v":1,"re":55,"ok":true,"result":{"checks":[{"code":"clock","ok":true},{"code":"storage","ok":true},{"code":"keeper","ok":false,"fix":"check_wifi"}]}}
 {"v":1,"id":56,"cmd":"report.build","params":{}}
 {"v":1,"re":56,"ok":true,"result":{"text":"engine 0.0.0, 3 records, keeper reachable. Names and addresses removed."}}
+{"v":1,"id":60,"cmd":"update.status","params":{}}
+{"v":1,"re":60,"ok":true,"result":{"state":"found","build":340,"version":352,"bytes":5800000}}
+{"v":1,"id":61,"cmd":"update.download","params":{"agreed_bytes":6000000}}
+{"v":1,"event":"progress","params":{"for":61,"step":"fetch"}}
+{"v":1,"re":61,"ok":true,"result":{"version":352}}
+{"v":1,"id":62,"cmd":"update.open","params":{"path":"/tmp/example/kibiina.kibapp","pass_on":true}}
+{"v":1,"event":"progress","params":{"for":62,"step":"check"}}
+{"v":1,"re":62,"ok":true,"result":{"for_this_device":true,"version":352,"passed_on":true}}
+{"v":1,"id":63,"cmd":"update.prepare","params":{}}
+{"v":1,"re":63,"ok":true,"result":{"folder":"/tmp/example/updates/ready","file":"kibiina.apk","version":352}}
+{"v":1,"id":64,"cmd":"update.failed","params":{"version":352}}
+{"v":1,"re":64,"ok":true,"result":{}}
 {"v":1,"id":57,"cmd":"engine.shutdown","params":{}}
 {"v":1,"re":57,"ok":true,"result":{}}

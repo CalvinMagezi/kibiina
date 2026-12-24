@@ -33,7 +33,17 @@ pub fn claim(dirs: &Dirs) -> io::Result<Option<Instance>> {
     }
 }
 
-const KNOCK: &[u8] = b"open\n";
+/// What another start of the app may ask of the running one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Knock {
+    /// Show the window.
+    Open,
+    /// End, so that an install can take its place.
+    Exit,
+}
+
+const OPEN: &[u8; 5] = b"open\n";
+const EXIT: &[u8; 5] = b"exit\n";
 
 #[cfg(unix)]
 mod socket {
@@ -101,9 +111,9 @@ fn fnv(text: &str) -> u64 {
     })
 }
 
-/// Call `open` each time another start of the app knocks. Call only while
+/// Call `heard` each time another start of the app knocks. Call only while
 /// holding the [`Instance`].
-pub fn listen(dirs: &Dirs, open: impl Fn() + Send + 'static) -> io::Result<()> {
+pub fn listen(dirs: &Dirs, heard: impl Fn(Knock) + Send + 'static) -> io::Result<()> {
     let listener = socket::listen(dirs)?;
     thread::Builder::new()
         .name("kibiina-knock".into())
@@ -114,20 +124,33 @@ pub fn listen(dirs: &Dirs, open: impl Fn() + Send + 'static) -> io::Result<()> {
                     thread::sleep(std::time::Duration::from_secs(5));
                     continue;
                 };
-                let mut got = [0u8; KNOCK.len()];
-                if stream.read_exact(&mut got).is_ok() && got == KNOCK {
-                    open();
+                let mut got = [0u8; 5];
+                if stream.read_exact(&mut got).is_ok() {
+                    match &got {
+                        OPEN => heard(Knock::Open),
+                        EXIT => heard(Knock::Exit),
+                        _ => {}
+                    }
                 }
             }
         })?;
     Ok(())
 }
 
+fn say(dirs: &Dirs, what: &[u8]) -> io::Result<()> {
+    let mut stream = socket::connect(dirs)?;
+    stream.write_all(what)?;
+    stream.flush()
+}
+
 /// Ask the running app to open its window.
 pub fn knock(dirs: &Dirs) -> io::Result<()> {
-    let mut stream = socket::connect(dirs)?;
-    stream.write_all(KNOCK)?;
-    stream.flush()
+    say(dirs, OPEN)
+}
+
+/// Ask the running app to end.
+pub fn ask_to_exit(dirs: &Dirs) -> io::Result<()> {
+    say(dirs, EXIT)
 }
 
 #[cfg(test)]
@@ -144,9 +167,17 @@ mod tests {
         let first = claim(&dirs).unwrap().unwrap();
         assert!(claim(&dirs).unwrap().is_none());
         let (tx, rx) = mpsc::channel();
-        listen(&dirs, move || tx.send(()).unwrap()).unwrap();
+        listen(&dirs, move |k| tx.send(k).unwrap()).unwrap();
         knock(&dirs).unwrap();
-        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Knock::Open
+        );
+        ask_to_exit(&dirs).unwrap();
+        assert_eq!(
+            rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Knock::Exit
+        );
         drop(first);
         assert!(claim(&dirs).unwrap().is_some());
         std::fs::remove_dir_all(&root).unwrap();

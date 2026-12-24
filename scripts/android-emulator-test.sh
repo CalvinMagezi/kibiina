@@ -3,7 +3,10 @@
 # install, make a circle, draw every screen, the engine comes back after being killed, and the app
 # and its records come back after a restart, with no one touching it.
 #
-#   scripts/android-emulator-test.sh app-debug.apk app-debug-androidTest.apk
+#   scripts/android-emulator-test.sh app-debug.apk app-debug-androidTest.apk [newer.apk N]
+#
+# With a second debug APK, build N and newer than the first, the app also updates itself to it
+# through Android's own installer (ADR-0057), and its records must still be there.
 #
 # Needs one device on adb. It ERASES the app's data on it, and it restarts it.
 # Killing the engine needs `adb root`, which emulator images without Google
@@ -12,6 +15,8 @@ set -euo pipefail
 
 apk="${1:?the debug APK}"
 test_apk="${2:?the test APK}"
+newer="${3:-}"
+newer_build="${4:-}"
 app=org.kibiina.app
 runner="$app.test/org.kibiina.app.SmokeInstrumentation"
 
@@ -97,5 +102,34 @@ wait_for "the engine runs after the restart" 60 engine_running
 
 say "the records are there, opened with the same phone key"
 step check
+
+# The system's installer asks; tap its yes, as a person would.
+tap_yes() {
+  local xml at
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || return 1
+  xml="$(adb shell cat /sdcard/ui.xml | tr '>' '\n')"
+  at="$(grep -iE 'text="(install|update)"' <<<"$xml" | grep -o 'bounds="\[[0-9]*,[0-9]*\]\[[0-9]*,[0-9]*\]"' | head -n 1)"
+  [ -n "$at" ] || return 1
+  read -r x1 y1 x2 y2 <<<"$(tr -c '0-9\n' ' ' <<<"$at")"
+  adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+}
+has_build() { grep -q "versionCode=$1 " <<<"$(adb shell dumpsys package "$app")"; }
+
+if [ -n "$newer" ]; then
+  say "update to build $newer_build through Android's installer"
+  adb push "$newer" /data/local/tmp/next.apk
+  adb shell run-as "$app" cp /data/local/tmp/next.apk cache/next.apk
+  adb shell appops set "$app" REQUEST_INSTALL_PACKAGES allow
+  adb shell input keyevent KEYCODE_WAKEUP
+  adb shell wm dismiss-keyguard || true
+  # Ends when Android replaces the app.
+  adb shell am instrument -w -e step install -e version "$newer_build" "$runner" &
+  asking=$!
+  wait_for "Android asks, and the person says yes" 180 tap_yes
+  wait_for "build $newer_build is installed" 180 has_build "$newer_build"
+  wait "$asking" || true
+  say "the records came through the update"
+  step check
+fi
 
 say "all passed"

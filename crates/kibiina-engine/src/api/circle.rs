@@ -14,10 +14,10 @@ use crate::home::write_carried;
 use crate::hub::{self, Fault};
 use crate::json::Json;
 use crate::road;
-use crate::serve::{Worker, held};
+use crate::serve::{App, Worker, held};
 
 /// What this engine can do, for `engine.hello`.
-pub const FEATURES: &[&str] = &["records", "files", "long_code", "pairing"];
+pub const FEATURES: &[&str] = &["records", "files", "long_code", "pairing", "updates"];
 
 pub(crate) fn hello(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
     if super::number(p, "protocol") != u64::try_from(PROTOCOL).ok() {
@@ -26,6 +26,12 @@ pub(crate) fn hello(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
             "engine_protocol",
             Json::Int(PROTOCOL),
         ));
+    }
+    if let Some(kind) = text_opt(p, "app_kind") {
+        *held(&w.shared.app) = Some(App {
+            kind: kind.to_string(),
+            build: super::number(p, "app_build").unwrap_or(0),
+        });
     }
     let locked = w.shared.locked();
     let has_circle = !locked && w.has_circle()?;

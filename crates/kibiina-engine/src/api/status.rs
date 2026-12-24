@@ -80,7 +80,8 @@ pub(crate) fn attention(w: &mut Worker) -> Result<(), Failure> {
     let p = w.profile()?;
     let r = report(p, &home)?;
     let unsent = p.unsent().map_err(|e| fail::of(&e))?;
-    let now: BTreeSet<&'static str> = reasons(&r, &state, unsent, down).into_iter().collect();
+    let mut now: BTreeSet<&'static str> = reasons(&r, &state, unsent, down).into_iter().collect();
+    now.extend(super::update::codes(w));
     let before = std::mem::replace(&mut *held(&w.shared.attention), now.clone());
     for code in now.difference(&before) {
         w.shared
@@ -99,6 +100,11 @@ pub(crate) fn status(w: &mut Worker) -> Result<Json, Failure> {
     let ok_ms = w.shared.keeper_ok_ms.load(Ordering::SeqCst);
     let home = w.home();
     let has = w.has_circle()?;
+    let updates = if has {
+        super::update::codes(w)
+    } else {
+        Vec::new()
+    };
     let p = w.profile()?;
     let mut keeper = vec![
         ("linked".to_string(), Json::Bool(p.hub().is_some())),
@@ -151,14 +157,11 @@ pub(crate) fn status(w: &mut Worker) -> Result<Json, Failure> {
         "safe",
         Json::Bool(unsent == 0 && r.health.level != Level::Red),
     );
+    let mut why = reasons(&r, &state, unsent, down);
+    why.extend(updates);
     push(
         "reasons",
-        Json::Arr(
-            reasons(&r, &state, unsent, down)
-                .into_iter()
-                .map(Json::str)
-                .collect(),
-        ),
+        Json::Arr(why.into_iter().map(Json::str).collect()),
     );
     push("unsent", uint(unsent));
     push("copies", size(r.health.fresh_copies));

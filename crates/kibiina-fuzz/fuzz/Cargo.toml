@@ -259,6 +259,27 @@ test = false
 doc = false
 
 [[bin]]
+name = "engine_line"
+path = "fuzz_targets/engine_line.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "engine_session"
+path = "fuzz_targets/engine_session.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "find_packet"
+path = "fuzz_targets/find_packet.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "ticket_text"
 path = "fuzz_targets/ticket_text.rs"
 test = false

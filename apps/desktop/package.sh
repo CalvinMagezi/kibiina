@@ -7,7 +7,8 @@
 #
 # On a Mac: Kibiina.app in a disk image, signed only for itself (no identity).
 # On Windows: kibiina-app.exe with the C runtime inside and the licences.
-# Installers and real signing belong to packaging (T12).
+# The Windows file installs itself when its name holds "setup" (ADR-0057).
+# With KIBIINA_BUILD_NUMBER set the build knows its number and can update itself.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -55,6 +56,7 @@ case "$target" in
 <key>CFBundleName</key><string>Kibiina</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleShortVersionString</key><string>$version</string>
+<key>CFBundleVersion</key><string>${KIBIINA_BUILD_NUMBER:-0}</string>
 <key>LSUIElement</key><true/>
 <key>LSMinimumSystemVersion</key><string>11.0</string>
 <key>NSHighResolutionCapable</key><true/>
