@@ -18,6 +18,8 @@ const RESTARTS: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Menu {
+    /// Fetch and install the newer build.
+    Update,
     Open,
     SendNow,
     PauseResume,
@@ -36,8 +38,16 @@ pub enum Event {
     /// The window could not be started.
     WindowFailed,
     Menu(Menu),
+    /// An install did not happen and the app carries on. `bad` when the build
+    /// itself failed, so it is not offered again.
+    InstallFailed {
+        version: u64,
+        bad: bool,
+    },
     /// The app was started again.
     OpenRequested,
+    /// An install is taking this app's place: end now.
+    Replaced,
     /// About once a minute. `woke` when the computer has been asleep.
     Tick {
         woke: bool,
@@ -56,6 +66,16 @@ pub enum Effect {
     /// Ask the window to close, by ending its input.
     CloseWindow,
     Tray(TrayView),
+    /// Put the checked files in place (`crate::update::apply`).
+    Install {
+        folder: PathBuf,
+        file: String,
+        version: u64,
+    },
+    /// The engine answered: a build on trial works.
+    Healthy,
+    /// The engine heard that a version did not work.
+    Reported,
     SetAutostart(bool),
     SavePrefs(Prefs),
     RestartEngine,
@@ -79,6 +99,18 @@ pub struct TrayView {
     pub pause: String,
     pub quit: String,
     pub can_send: bool,
+    /// The update line of the menu, when there is one, and whether it can be
+    /// chosen.
+    pub update: Option<(String, bool)>,
+}
+
+/// A newer build, as `update.status` last said.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Newer {
+    version: u64,
+    bytes: u64,
+    /// Checked and kept on this computer already.
+    here: bool,
 }
 
 /// What the tray knows when it starts.
@@ -97,6 +129,10 @@ pub struct Setup {
 enum Asked {
     Status,
     Unlock,
+    UpdateStatus,
+    Download,
+    Prepare,
+    Report,
     Other,
 }
 
@@ -110,6 +146,16 @@ struct Window {
 
 pub struct Supervisor {
     setup: Setup,
+    /// The kind of build this is and its number. `None` for a build that does
+    /// not update itself.
+    build: Option<(&'static str, u64)>,
+    newer: Option<Newer>,
+    installing: bool,
+    /// The last try did not put the new build in place, and it may work later.
+    stuck: bool,
+    /// A version that was tried and undone, not yet told to the engine.
+    report: Option<u64>,
+    proved: bool,
     status: Status,
     /// The engine has answered once. Until then nothing is claimed.
     heard: bool,
@@ -132,6 +178,12 @@ impl Supervisor {
     pub fn new(setup: Setup) -> Self {
         Self {
             setup,
+            build: None,
+            newer: None,
+            installing: false,
+            stuck: false,
+            report: None,
+            proved: false,
             status: Status::default(),
             heard: false,
             raised: BTreeSet::new(),
@@ -156,18 +208,31 @@ impl Supervisor {
         &self.status
     }
 
+    /// Say what build this is, so that it can update itself. Before `start`.
+    #[must_use]
+    pub fn built_as(mut self, kind: &'static str, build: u64) -> Self {
+        self.build = Some((kind, build));
+        self
+    }
+
+    /// A newer version was tried and undone: tell the engine once it is up.
+    pub fn report_failed(&mut self, version: u64) {
+        self.report = Some(version);
+    }
+
     /// What to do once the engine is up.
     pub fn start(&mut self, now_ms: u64) -> Vec<Effect> {
         let mut out = Vec::new();
-        self.ask(
-            &mut out,
-            "engine.hello",
-            Json::obj([
-                ("protocol", Json::Int(kibiina_engine::contract::PROTOCOL)),
-                ("app_version", Json::str(env!("CARGO_PKG_VERSION"))),
-            ]),
-            Asked::Other,
-        );
+        let mut hello = vec![
+            ("protocol", Json::Int(kibiina_engine::contract::PROTOCOL)),
+            ("app_version", Json::str(env!("CARGO_PKG_VERSION"))),
+        ];
+        if let Some((kind, build)) = self.build {
+            hello.push(("app_kind", Json::str(kind)));
+            hello.push(("app_build", number(build)));
+        }
+        let hello = Json::Obj(hello.into_iter().map(|(k, v)| (k.to_string(), v)).collect());
+        self.ask(&mut out, "engine.hello", hello, Asked::Other);
         match &self.setup.wrap {
             WrapKey::Use(key) => {
                 let params = Json::obj([("wrap_key", Json::str(key.clone()))]);
@@ -175,6 +240,10 @@ impl Supervisor {
             }
             WrapKey::Lost(_) => self.broken = Some("engine.bad_key".into()),
             WrapKey::Unsealed(_) => {}
+        }
+        if let Some(version) = self.report {
+            let params = Json::obj([("version", number(version))]);
+            self.ask(&mut out, "update.failed", params, Asked::Report);
         }
         self.host_state(&mut out, "other");
         self.ask_status(&mut out, now_ms);
@@ -213,6 +282,18 @@ impl Supervisor {
                 self.ask(&mut out, cmd, Json::Obj(Vec::new()), Asked::Other);
             }
             Event::Menu(Menu::Quit) => self.quit_wanted(&mut out),
+            Event::Replaced => self.quit(&mut out),
+            Event::Menu(Menu::Update) => self.update_wanted(&mut out, now_ms),
+            Event::InstallFailed { version, bad } => {
+                self.installing = false;
+                self.stuck = !bad;
+                if bad {
+                    let params = Json::obj([("version", number(version))]);
+                    self.ask(&mut out, "update.failed", params, Asked::Other);
+                }
+                self.ask_status(&mut out, now_ms);
+                out.push(Effect::Tray(self.view(now_ms)));
+            }
             Event::Tick { woke } => {
                 if woke {
                     // A change of network makes the engine try at once.
@@ -225,6 +306,57 @@ impl Supervisor {
             }
         }
         out
+    }
+
+    /// The person chose the update line: fetch what is missing, then install.
+    /// Choosing it, with the size on it, is the agreement to the download.
+    fn update_wanted(&mut self, out: &mut Vec<Effect>, now_ms: u64) {
+        let Some(newer) = self.newer else { return };
+        if self.installing {
+            return;
+        }
+        self.installing = true;
+        self.stuck = false;
+        if newer.here {
+            self.ask(out, "update.prepare", Json::Obj(Vec::new()), Asked::Prepare);
+        } else {
+            let params = Json::obj([("agreed_bytes", number(newer.bytes))]);
+            self.ask(out, "update.download", params, Asked::Download);
+        }
+        out.push(Effect::Tray(self.view(now_ms)));
+    }
+
+    fn got_update(&mut self, result: Option<&Json>) {
+        let Some(r) = result else { return };
+        let num = |k: &str| {
+            r.get(k)
+                .and_then(Json::as_int)
+                .and_then(|n| u64::try_from(n).ok())
+        };
+        let state = r.get("state").and_then(Json::as_str).unwrap_or_default();
+        self.newer = match (state, num("version")) {
+            ("found" | "ready", Some(version)) => Some(Newer {
+                version,
+                bytes: num("bytes").unwrap_or(0),
+                here: state == "ready",
+            }),
+            _ => None,
+        };
+    }
+
+    fn ask_update(&mut self, out: &mut Vec<Effect>) {
+        let asking = self
+            .asked
+            .values()
+            .any(|a| matches!(a, Asked::UpdateStatus));
+        if self.build.is_some() && !asking {
+            self.ask(
+                out,
+                "update.status",
+                Json::Obj(Vec::new()),
+                Asked::UpdateStatus,
+            );
+        }
     }
 
     fn quit_wanted(&mut self, out: &mut Vec<Effect>) {
@@ -387,6 +519,38 @@ impl Supervisor {
                     self.broken = code_of(&v);
                     out.push(Effect::Tray(self.view(now_ms)));
                 }
+                Some(Asked::UpdateStatus) => {
+                    self.got_update(if ok { v.get("result") } else { None });
+                    out.push(Effect::Tray(self.view(now_ms)));
+                }
+                Some(Asked::Download) if ok => {
+                    self.ask(out, "update.prepare", Json::Obj(Vec::new()), Asked::Prepare);
+                }
+                Some(Asked::Prepare) if ok => {
+                    let r = v.get("result");
+                    let text = |k: &str| r.and_then(|r| r.get(k)).and_then(Json::as_str);
+                    let version = r
+                        .and_then(|r| r.get("version"))
+                        .and_then(Json::as_int)
+                        .and_then(|n| u64::try_from(n).ok());
+                    match (text("folder"), text("file"), version) {
+                        (Some(folder), Some(file), Some(version)) => out.push(Effect::Install {
+                            folder: PathBuf::from(folder),
+                            file: file.to_string(),
+                            version,
+                        }),
+                        _ => self.installing = false,
+                    }
+                }
+                Some(Asked::Download | Asked::Prepare) => {
+                    self.installing = false;
+                    self.ask_update(out);
+                    out.push(Effect::Tray(self.view(now_ms)));
+                }
+                Some(Asked::Report) if ok => {
+                    self.report = None;
+                    out.push(Effect::Reported);
+                }
                 _ => {}
             }
             return;
@@ -418,6 +582,13 @@ impl Supervisor {
         self.heard = true;
         self.broken = None;
         self.restarts = 0;
+        if !self.proved {
+            self.proved = true;
+            out.push(Effect::Healthy);
+        }
+        if self.status.reasons.contains("update_ready") || self.newer.is_some() {
+            self.ask_update(out);
+        }
         let waiting = self.status.unsent > 0;
         let since = self.setup.prefs.unsent_since_ms;
         if waiting != since.is_some() {
@@ -437,6 +608,7 @@ impl Supervisor {
         }
         self.asked.clear();
         self.status_again = false;
+        self.installing = false;
         if self.restarts >= RESTARTS {
             self.broken = Some("internal".into());
             out.push(Effect::Tray(self.view(now_ms)));
@@ -514,8 +686,30 @@ impl Supervisor {
             }),
             quit: say("screen.tray.quit"),
             can_send: self.status.has_circle && self.broken.is_none(),
+            update: self.newer.map(|n| {
+                if self.installing {
+                    (say("screen.updates.installing"), false)
+                } else if self.stuck {
+                    // Choosing it tries again.
+                    (say("screen.updates.install_failed"), true)
+                } else {
+                    let size = megabytes(n.bytes);
+                    let line = words::say(lang, "screen.tray.update", &[("size", size.as_str())]);
+                    (line, true)
+                }
+            }),
         }
     }
+}
+
+fn number(n: u64) -> Json {
+    Json::Int(i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+/// A size as a person reads it, one figure after the point.
+fn megabytes(bytes: u64) -> String {
+    let tenths = bytes.saturating_add(99_999) / 100_000;
+    format!("{}.{} MB", tenths / 10, tenths % 10)
 }
 
 fn show(screen: Option<&str>) -> String {

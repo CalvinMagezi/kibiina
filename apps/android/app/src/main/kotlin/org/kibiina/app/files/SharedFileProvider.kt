@@ -13,12 +13,12 @@ import java.io.FileNotFoundException
 
 /**
  * The one folder whose files may be handed to another app: `.circle` files, the text of a join
- * request or invite, and a report.
+ * request or invite, a report, and the app itself for another phone.
  */
 fun shareFolder(context: Context): File = File(context.cacheDir, "share")
 
 private val SHAREABLE =
-    Regex("[A-Za-z0-9_-]+(-[0-9]{4}-[0-9]{2}-[0-9]{2})?\\.circle|kibiina-(request|invite|report)\\.txt")
+    Regex("[A-Za-z0-9_-]+(-[0-9]{4}-[0-9]{2}-[0-9]{2})?\\.circle|kibiina-(request|invite|report)\\.txt|kibiina\\.apk")
 
 fun shareUri(context: Context, file: File): Uri =
     Uri.Builder().scheme("content").authority("${context.packageName}.share").appendPath(file.name).build()
@@ -70,8 +70,11 @@ class SharedFileProvider : ContentProvider() {
         return cursor
     }
 
-    override fun getType(uri: Uri): String =
-        if (uri.lastPathSegment?.endsWith(".txt") == true) "text/plain" else "application/octet-stream"
+    override fun getType(uri: Uri): String = when {
+        uri.lastPathSegment?.endsWith(".txt") == true -> "text/plain"
+        uri.lastPathSegment?.endsWith(".apk") == true -> "application/vnd.android.package-archive"
+        else -> "application/octet-stream"
+    }
 
     override fun onCreate(): Boolean = true
 

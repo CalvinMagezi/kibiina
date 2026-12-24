@@ -31,6 +31,8 @@ pub struct Options {
     pub version: String,
     /// Cheaper key derivation, for tests only.
     pub argon_for_tests: Option<Argon>,
+    /// A publisher for tests. A real build trusts only the one it was built with.
+    pub update_pin_for_tests: Option<[u8; 32]>,
     /// Where the keeper listens instead of the usual port, for tests only.
     pub keeper_listen_for_tests: Option<String>,
 }
@@ -41,6 +43,7 @@ impl Options {
             home: home.to_path_buf(),
             version: version.to_string(),
             argon_for_tests: None,
+            update_pin_for_tests: None,
             keeper_listen_for_tests: None,
         }
     }
@@ -54,6 +57,10 @@ pub(crate) struct Shared {
     pub home: PathBuf,
     pub version: String,
     argon: Option<Argon>,
+    /// Who may publish updates of the app, built in (ADR-0057).
+    pub pin: Option<[u8; 32]>,
+    /// What the app said it is, in `engine.hello`.
+    pub app: Mutex<Option<App>>,
     out: Mutex<Output>,
     pub state: Mutex<State>,
     pub host: Mutex<Host>,
@@ -116,6 +123,13 @@ impl Shared {
     }
 }
 
+/// The program the engine works for.
+#[derive(Debug, Clone)]
+pub(crate) struct App {
+    pub kind: String,
+    pub build: u64,
+}
+
 /// One request on its way to a worker.
 struct Job {
     request: Request,
@@ -158,6 +172,9 @@ const LONG: &[&str] = &[
     "files.tidy",
     "files.sweep_plan",
     "files.sweep",
+    "update.download",
+    "update.open",
+    "update.prepare",
     "keeper.start",
     "keeper.stop",
     "link.set",
@@ -373,6 +390,10 @@ pub fn serve(
         home: options.home,
         version: options.version,
         argon: options.argon_for_tests,
+        pin: options
+            .update_pin_for_tests
+            .or_else(crate::update::built_in_pin),
+        app: Mutex::new(None),
         out: Mutex::new(Box::new(output)),
         host: Mutex::new(Host::default()),
         opening: Mutex::new(()),

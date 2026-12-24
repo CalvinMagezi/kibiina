@@ -701,7 +701,8 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                     "Note: the last key change does not name {app}. Phones that had it before that change will refuse this release."
                 );
             }
-            if !promises {
+            // Our own builds prove themselves another way (ADR-0057).
+            if !promises && !kibiina_engine::update::is_own_release(app) {
                 println!(
                     "Note: {entry} does not say when it has started, so a phone cannot put a broken version of it aside by itself. If an earlier release did say so, phones will put this one aside. See docs/APP_DELIVERY.md, \"Writing an app for this\"."
                 );
