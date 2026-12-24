@@ -29,7 +29,8 @@ step() {
   grep -q '^INSTRUMENTATION_CODE: -1$' <<<"$out"
 }
 
-engine_pid() { adb shell ps -A | tr -d '\r' | awk '$NF ~ /libkibiina\.so$/ { print $2; exit }'; }
+# awk reads to the end: stopping early would break the pipe before it, which fails the script.
+engine_pid() { adb shell ps -A | tr -d '\r' | awk '$NF ~ /libkibiina\.so$/ && !n++ { print $2 }'; }
 
 # Not piped into grep -q: with pipefail an early match can still count as a failure.
 service_up() { grep -q 'ServiceRecord.*KeepService' <<<"$(adb shell dumpsys activity services "$app")"; }
