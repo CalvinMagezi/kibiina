@@ -40,6 +40,11 @@ impl Picker for Picks {
         self.0.borrow_mut().pop_front()
     }
 
+    fn show(&mut self, file: &std::path::Path) -> bool {
+        self.1.borrow_mut().push(file.display().to_string());
+        true
+    }
+
     fn browse(&mut self, url: &str) -> bool {
         self.1.borrow_mut().push(url.to_string());
         true
@@ -490,6 +495,8 @@ fn records_are_listed_added_and_corrected() {
     );
     t.expect("screen.add_note.saved");
     t.press_text("Morning milk: 24 litres");
+    t.press("screen.record.fetch_photo");
+    assert!(t.browsed.borrow()[0].ends_with("e2-full.jpg"));
     t.press("screen.record.correct");
     t.write_in("screen.add_note.label", "It was 23 litres");
     t.press("screen.add_note.save");

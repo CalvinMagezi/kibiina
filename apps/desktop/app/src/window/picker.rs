@@ -6,6 +6,10 @@ pub trait Picker {
     fn folder(&mut self, title: &str) -> Option<PathBuf>;
     fn open_file(&mut self, title: &str) -> Option<PathBuf>;
     fn save_file(&mut self, title: &str, name: &str) -> Option<PathBuf>;
+    /// Show a picture the engine wrote, with whatever opens pictures here.
+    fn show(&mut self, file: &std::path::Path) -> bool {
+        kibiina_desktop_core::browser::open(file).is_ok()
+    }
     /// Open a circle app's address in the person's web browser.
     fn browse(&mut self, url: &str) -> bool {
         use kibiina_desktop_core::{browser, paths::Dirs};

@@ -31,6 +31,8 @@ pub mod listed;
 mod newer;
 pub mod peek;
 mod people;
+#[cfg(feature = "native")]
+mod photo;
 pub mod profile;
 pub mod recover;
 #[cfg(feature = "native")]

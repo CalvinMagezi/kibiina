@@ -380,9 +380,10 @@ pub const COMMANDS: &[Command] = commands! {
         "Records, newest first, up to 100 a page. Kept files are not records. `photo_path` is a small picture, when there is one.";
     "records.photo" => [req("id", Type::Str)] -> &[req("path", Type::Str)], ["progress"],
         "Get the full photo of a record, from a keeper if it is not here.";
-    "records.add" => [secret(req("text", Type::Str)), opt("kind", Type::Str), opt("photo_path", Type::Str)]
+    "records.add" => [secret(req("text", Type::Str)), opt("kind", Type::Str), opt("photo_path", Type::Str),
+                      opt("thumb_path", Type::Str)]
         -> &[req("id", Type::Str)], ["progress"],
-        "Write a record. The app compresses a photo first.";
+        "Write a record. For a photo the app gives a small JPEG, PNG or WebP (at most 8 MiB) and a tiny copy of it (at most 48 KiB), which travels in the record.";
 
     "files.list" => [] -> &[req("folders", Type::Strs), req("files", Type::List(KEPT_FILE))], [],
         "Kept folders and files. `changed_twice` files were changed on two devices.";

@@ -5,9 +5,9 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use kibiina_core::ids::DeviceId;
-use kibiina_node::Profile;
 use kibiina_node::keep_history::{Record, Rival, record};
 use kibiina_node::keep_sweep::SweepOptions;
+use kibiina_node::{Profile, split_record};
 
 use crate::{Args, clean, friendly, hub, short};
 
@@ -231,7 +231,13 @@ pub fn list(p: &Profile) -> Result<(), String> {
             }
             Some(Record::Removed { path }) => format!("{path}, removed"),
             Some(Record::Retired(n)) => format!("{n} old versions of kept files retired"),
-            None => r.text.clone(),
+            // The words a person wrote, not an app's data after them.
+            None => match split_record(&r.text) {
+                (words, Some(data)) if data.starts_with("{\"photo\":") => {
+                    format!("{words} [photo]")
+                }
+                (words, _) => words.to_string(),
+            },
         };
         shown = true;
         println!(

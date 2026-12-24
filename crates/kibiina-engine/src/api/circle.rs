@@ -17,7 +17,14 @@ use crate::road;
 use crate::serve::{App, Worker, held};
 
 /// What this engine can do, for `engine.hello`.
-pub const FEATURES: &[&str] = &["records", "files", "long_code", "pairing", "updates"];
+pub const FEATURES: &[&str] = &[
+    "records",
+    "photos",
+    "files",
+    "long_code",
+    "pairing",
+    "updates",
+];
 
 pub(crate) fn hello(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
     if super::number(p, "protocol") != u64::try_from(PROTOCOL).ok() {

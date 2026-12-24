@@ -4,9 +4,14 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.Bundle
 import org.json.JSONObject
 import org.kibiina.app.engine.Reply
+import org.kibiina.app.files.shrinkPicture
+import org.kibiina.app.files.thumbnail
+import org.kibiina.app.files.tinyCopy
+import org.kibiina.app.logic.MAX_THUMB_BYTES
 import org.kibiina.app.logic.Device
 import org.kibiina.app.logic.Installed
 import org.kibiina.app.logic.Record
@@ -46,10 +51,11 @@ class SmokeInstrumentation : Instrumentation() {
                 "make" -> make(app)
                 "check" -> check(app)
                 "walk" -> walk(app)
+                "photo" -> photo(app)
                 "add_app" -> addApp(app)
                 "scan" -> scan()
                 "install" -> install(app)
-                else -> error("say -e step make, check, walk, add_app, scan or install")
+                else -> error("say -e step make, check, walk, photo, add_app, scan or install")
             }
             finish(Activity.RESULT_OK, out)
         } catch (e: Throwable) {
@@ -78,6 +84,28 @@ class SmokeInstrumentation : Instrumentation() {
         check(app.hasCircle) { "the app forgot the circle" }
         val total = ask(app, "records.list").getInt("total")
         check(total == 1) { "records after the restart: $total" }
+    }
+
+    /** A picture as a camera would leave it goes on a record and comes back whole. */
+    private fun photo(app: KibiinaApp) {
+        val shot = File(app.cacheDir, "shot.png")
+        val camera = Bitmap.createBitmap(3000, 2000, Bitmap.Config.ARGB_8888)
+        for (x in 0 until camera.width step 4) {
+            for (y in 0 until camera.height step 4) camera.setPixel(x, y, -0x1000000 or (x * 31 + y * 17))
+        }
+        shot.outputStream().use { camera.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        camera.recycle()
+        val picture = shrinkPicture(app, Uri.fromFile(shot))
+        val tiny = tinyCopy(picture)
+        check(tiny.length() <= MAX_THUMB_BYTES) { "the tiny copy is ${tiny.length()} bytes" }
+        ask(
+            app, "records.add",
+            JSONObject().put("text", "Cow 4 has a cut").put("photo_path", picture.path).put("thumb_path", tiny.path),
+        )
+        val record = ask(app, "records.list", JSONObject().put("query", "Cow 4 has")).getJSONArray("records").getJSONObject(0)
+        check(thumbnail(record.getString("photo_path"), 200) != null) { "the tiny picture does not open" }
+        val whole = ask(app, "records.photo", JSONObject().put("id", record.getString("id"))).getString("path")
+        check(File(whole).readBytes().contentEquals(picture.readBytes())) { "the picture came back different" }
     }
 
     private fun addApp(app: KibiinaApp) {

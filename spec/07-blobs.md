@@ -18,6 +18,8 @@ by an ordinary small entry.
 5. The app keeps a reference in **its own entry's payload**: epoch, size, content hash and the chunk names in order, plus whatever it likes (a caption, the thumbnail as a data URL). The protocol never parses it (ADR-0004). The blob layer takes a reference and the sealed chunks and gives back the bytes, or an error.
 6. Apps refer to the blob by that entry, so attribution and ordering come for free.
 
+The Kibiina app's own layout for a picture on a record is in ADR-0069. A store's owner that removes old pieces (ADR-0037) must leave every piece that some record still names.
+
 ## Files bigger than a blob
 
 A blob is at most 32 MiB. A folder keeper that must hold a bigger file (a backup)

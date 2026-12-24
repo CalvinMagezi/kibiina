@@ -46,6 +46,12 @@ fun tooLong(text: String): Boolean = text.toByteArray(Charsets.UTF_8).size > MAX
 /** The longest side of a picture kept in a record. */
 const val PHOTO_SIDE = 1600
 
+/** The longest side of the tiny copy that travels inside a record. */
+const val THUMB_SIDE = 200
+
+/** The largest tiny copy the engine takes, in bytes. */
+const val MAX_THUMB_BYTES = 48 * 1024
+
 /** The power of two to read a big picture down by, so that a small phone's memory holds it. */
 fun sampleSize(width: Int, height: Int, side: Int = PHOTO_SIDE): Int {
     var n = 1

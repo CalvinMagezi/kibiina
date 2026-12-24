@@ -210,6 +210,7 @@ pub const OWN_FILES: &[&str] = &[
 ];
 pub const OWN_FOLDERS: &[&str] = &[
     "chunks",
+    "pictures",
     "apps",
     "updates",
     "hub-store",

@@ -2,9 +2,9 @@
 
 use kibiina_core::Error;
 use kibiina_core::ids::{DeviceId, EntryId};
-use kibiina_node::{NoteFilter, split_record};
+use kibiina_node::{DATA_MARK, NoteFilter, split_record};
 
-use super::{number, size, sync, text, text_opt, uint};
+use super::{number, photos, size, sync, text, text_opt, uint};
 use crate::contract::Failure;
 use crate::fail;
 use crate::json::Json;
@@ -38,6 +38,7 @@ pub(crate) fn list(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
         ..NoteFilter::default()
     };
     let limit = number(p, "limit").map_or(PAGE, |n| usize::try_from(n).unwrap_or(PAGE).min(PAGE));
+    let home = w.home();
     let prof = w.profile()?;
     let names = prof.names().map_err(|e| fail::of(&e))?;
     let page = prof.notes(&filter, limit).map_err(|e| fail::of(&e))?;
@@ -47,7 +48,12 @@ pub(crate) fn list(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
         .into_iter()
         .map(|n| {
             let whole = n.text.unwrap_or_default();
-            let (words, data) = split_record(&whole);
+            let shot = photos::of(&whole);
+            let (words, data) = match &shot {
+                // What says where the pieces are is not the app's business.
+                Some(s) => (s.words.as_str(), None),
+                None => split_record(&whole),
+            };
             let mut record = vec![
                 ("id".into(), Json::str(kibiina_core::hex::encode(&n.id.0))),
                 ("author_id".into(), Json::str(n.author.to_hex())),
@@ -61,6 +67,12 @@ pub(crate) fn list(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
             ];
             if let Some(data) = data {
                 record.push(("data".into(), Json::str(data)));
+            }
+            if let Some(path) = shot
+                .as_ref()
+                .and_then(|s| photos::thumb_path(&home, &n.id, s))
+            {
+                record.push(("photo_path".into(), Json::str(path)));
             }
             Json::Obj(record)
         })
@@ -79,12 +91,18 @@ pub(crate) fn list(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
 }
 
 pub(crate) fn add(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
-    if p.get("photo_path").is_some_and(|v| *v != Json::Null) {
-        // Photos in records are not built in the engine yet (G-501).
-        return Err(Failure::new("not_built"));
+    let photo = text_opt(p, "photo_path");
+    let thumb = text_opt(p, "thumb_path");
+    if photo.is_some() && thumb.is_none() {
+        return Err(Failure::with(
+            "request.bad_params",
+            "param",
+            Json::str("thumb_path"),
+        ));
     }
     let body = text(p, "text");
-    if body.trim().is_empty() {
+    // With a picture, the mark between words and data is ours to place.
+    if body.trim().is_empty() || (photo.is_some() && body.contains(DATA_MARK)) {
         return Err(Failure::with(
             "request.bad_params",
             "param",
@@ -110,6 +128,15 @@ pub(crate) fn add(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
     if !prof.may_write(kind) {
         return Err(Failure::new("role.not_allowed"));
     }
+    // The pieces are safe here before the record that names them exists.
+    let with_photo;
+    let body = match photo.zip(thumb) {
+        Some((photo, thumb)) => {
+            with_photo = photos::prepare(prof, body, photo, thumb)?;
+            with_photo.as_str()
+        }
+        None => body,
+    };
     let entry = match prof.add(kind, body) {
         // Another process wrote at the same moment: read it and try once more.
         Err(Error::Fork { .. }) => {

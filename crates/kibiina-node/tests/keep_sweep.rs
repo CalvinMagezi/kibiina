@@ -340,3 +340,43 @@ fn a_big_file_keeps_the_parts_its_newest_version_shares() {
     assert_eq!(got[..(32 << 20)], head[..]);
     assert_eq!(got[32 << 20], 3);
 }
+
+/// G-849. The same bytes make the same pieces, so a picture on a record can
+/// share them with an old version of a kept file. The sweep leaves them.
+#[test]
+fn a_sweep_leaves_the_pieces_a_picture_on_a_record_needs() {
+    let t = Tmp::new("picture");
+    let (mut a, mut b, folder) = pair(&t);
+    let src = t.path("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let picture = bytes(7, 100_000);
+    std::fs::write(src.join("page.jpg"), &picture).unwrap();
+    keep_and_send(&mut a, &src, &folder);
+
+    // The same bytes go on a record, naming the pieces as any app does.
+    let (blob, chunks) = a.blob_seal(&picture).unwrap();
+    a.stash_blob(&blob, &chunks).unwrap();
+    let names: Vec<String> = blob.chunks.iter().map(|c| hex::encode(c)).collect();
+    a.add("note", &format!("page 3 {names:?}")).unwrap();
+
+    std::fs::write(src.join("page.jpg"), bytes(8, 100_000)).unwrap();
+    keep_and_send(&mut a, &src, &folder);
+    let all = pieces_in(&folder);
+    let swept = a
+        .keep_sweep(
+            &folder,
+            &SweepOptions {
+                apply: true,
+                ..now()
+            },
+        )
+        .unwrap();
+    assert!(swept.blocked.is_empty());
+    assert_eq!(swept.versions_retired, 1);
+    // Only the old list of parts may go, never a piece the record names.
+    assert!(pieces_in(&folder) + 1 >= all, "{swept:?}");
+
+    b.sync().unwrap();
+    let store = DirBlindStore::new(folder.clone());
+    assert_eq!(b.blob_fetch(&blob, &[&store]).unwrap(), Some(picture));
+}

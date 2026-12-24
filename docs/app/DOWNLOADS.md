@@ -30,7 +30,7 @@ releases will, and [`UPDATES.md`](UPDATES.md) says how they are made.
 Open the `.apk` on the phone and allow the install when it asks. You can start
 a circle, write records, add a phone by sending a file, and get records back
 with the eight words. Scanning a code to join is not there yet (it comes with
-pairing), and records take no photos yet (G-501).
+pairing).
 
 A newer lab build installs over an older one only once the lab signing key is set
 up (`scripts/lab-signing-key.sh`, G-491). Until then remove the old one first,
