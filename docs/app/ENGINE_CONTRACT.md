@@ -696,6 +696,7 @@ Stop serving an app.
 - `code.damaged`: A code or link that does not read.
 - `code.wrong_kind`: A code meant for another step.
 - `code.expired`: The pairing code is too old.
+- `code.not_delivered`: The new device was added but did not get the answer. A new code gives it the answer.
 - `code.wrong_number`: The check numbers differ.
 - `code.other_device`: An invite made for another device.
 - `code.other_version`: Made by a version this one does not read.

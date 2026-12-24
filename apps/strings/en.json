@@ -561,6 +561,7 @@
   "error.code.damaged": "This code is broken or cut short. Send it again as a file.",
   "error.code.wrong_kind": "That is the code or file for another step.",
   "error.code.expired": "The code is too old. Ask for a new one.",
+  "error.code.not_delivered": "The phone was added but did not get the answer. Make a new code and scan it again.",
   "error.code.wrong_number": "The numbers were different, so nothing was added. Start again.",
   "error.code.other_device": "This invite was made for another phone.",
   "error.code.other_version": "The two apps are different versions. Update the older one.",

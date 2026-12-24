@@ -561,6 +561,7 @@
   "error.code.damaged": "Koodi eno emenyese oba etemeddwako. Giddemu ogiweereze nga fayiro.",
   "error.code.wrong_kind": "Eyo koodi oba fayiro ya kikolwa kirala.",
   "error.code.expired": "Koodi eyiseeko ekiseera. Saba empya.",
+  "error.code.not_delivered": "Essimu eyongeddwako naye tefunye kuddibwamu. Kola koodi empya ogiddemu okugisoma.",
   "error.code.wrong_number": "Ennamba zaayawukanye, kale tewali kyongeddwako. Ddamu otandike.",
   "error.code.other_device": "Okuyingizibwa kuno kwakolerwa ssimu ndala.",
   "error.code.other_version": "App zombi za vaasoni za njawulo. Zza obuggya ekadde.",
