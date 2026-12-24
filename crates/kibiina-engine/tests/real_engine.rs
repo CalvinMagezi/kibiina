@@ -421,6 +421,14 @@ fn one_circle_from_start_to_a_second_device_and_back() {
     );
     a.ok("sync.now", "{}");
     b.ok("sync.now", "{}");
+    // The place the admin named is known on the other device too (G-537).
+    let places = b.ok("devices.list", "{}");
+    assert!(
+        list(&places, "devices")
+            .iter()
+            .any(|d| d.get("place").and_then(Json::as_str) == Some("home")),
+        "{places}"
+    );
     assert_eq!(b.code("records.add", r#"{"text":"x"}"#), "role.not_allowed");
     assert_eq!(
         b.code(

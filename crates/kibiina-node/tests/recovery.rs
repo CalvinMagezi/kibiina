@@ -414,6 +414,8 @@ fn s29_health_turns_amber_after_35_days_and_red_after_90_without_a_restore_test(
     w.owner
         .set_place(&third.device_id().to_hex()[..8], "home")
         .unwrap();
+    // The places are said in the circle, so send them before the words are tried.
+    w.owner.sync().unwrap();
     assert!(w.owner.restore_test(&w.words, &store).unwrap().equal);
     let now = w.owner.status().unwrap().now_ms;
     assert_eq!(w.owner.status_at(now).unwrap().health.level, Level::Green);

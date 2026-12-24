@@ -180,6 +180,8 @@ pub(crate) fn set_place(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
     w.profile()?
         .set_place(&device.to_hex(), place)
         .map_err(|e| fail::of(&e))?;
+    // The others judge by it too.
+    sync::changed(w, false, false);
     w.shared.event("status.changed", nothing());
     Ok(nothing())
 }

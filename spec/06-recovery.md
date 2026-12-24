@@ -117,6 +117,7 @@ An app SHOULD offer the test as one button and ask monthly.
 `kibiina-backup::evaluate_with` implements this today:
 
 - A copy is **fresh** if its newest entry was seen to move within 14 days. Every member, a reader too, sends a one-entry heartbeat (kind `kibiina.heartbeat`, reserved, empty payload) when it syncs after a quiet day, so a quiet device is told from a lost one and a read-only copy is counted. The report says how many of the fresh copies are read-only. A heartbeat shows that a device synced, not that its disk is sound.
+- A copy's **place** ("home", "farm") is what an admin, or the device itself, said last in a `kibiina.place` entry: the device's id in hex, a line end, then the place (at most 128 bytes, no control characters). A note made on one device stands over it on that device. A copy with no place counts as "unnamed", and all unnamed copies count as one place.
 - **Green**: at least 3 fresh copies, in at least 2 places, restore tested within 35 days.
 - **Amber**: 2 fresh copies, or restore never tested, or last test 36 to 90 days ago.
 - **Red**: fewer than 2 fresh copies, all fresh copies in one place, or last test older than 90 days.

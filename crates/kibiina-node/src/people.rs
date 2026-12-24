@@ -14,6 +14,9 @@ use crate::profile::Profile;
 /// genesis entry carries no name (spec 02), so without it every other device
 /// reads "creator" (G-842).
 pub(crate) const KIND_NAME: &str = "kibiina.name";
+/// Where a device lives, shared so that every device judges the circle's safety
+/// from the same places (G-537). The device's id, a line end, then the place.
+pub(crate) const KIND_PLACE: &str = "kibiina.place";
 /// What the core calls the founder.
 const FOUNDER: &str = "creator";
 /// The longest name taken from the log, in bytes.
@@ -74,6 +77,47 @@ impl Profile {
         said
     }
 
+    /// Where each device lives, as far as this device knows: what an admin or
+    /// the device itself said in the circle, the latest standing, and over it
+    /// what was noted here.
+    pub(crate) fn places(&self) -> Result<BTreeMap<DeviceId, String>, Error> {
+        let c = self.need_circle()?;
+        let state = c.state();
+        let mut places = BTreeMap::new();
+        for e in c.valid_replay() {
+            if e.header.class != EntryClass::Data || e.header.kind != KIND_PLACE {
+                continue;
+            }
+            let said = c
+                .log()
+                .payload(&e.id)
+                .and_then(|p| std::str::from_utf8(p).ok());
+            let Some((who, place)) = said.and_then(|s| s.split_once('\n')) else {
+                continue;
+            };
+            let Ok(who) = kibiina_core::hex::decode_array::<32>(who).map(DeviceId) else {
+                continue;
+            };
+            let may_say = who == e.header.author
+                || state
+                    .members
+                    .get(&e.header.author)
+                    .is_some_and(|m| !m.is_removed() && m.current_role() == Role::Admin);
+            let fits = !place.trim().is_empty()
+                && place.len() <= MAX_NAME * 2
+                && !place.chars().any(char::is_control);
+            if may_say && fits {
+                places.insert(who, place.trim().to_string());
+            }
+        }
+        for d in state.members.keys() {
+            if let Some(p) = self.store.kv_get(&format!("place/{}", d.to_hex()))? {
+                places.insert(*d, String::from_utf8_lossy(&p).into_owned());
+            }
+        }
+        Ok(places)
+    }
+
     /// The name to show for a member: this device's own, else the log's. Where
     /// the log has only the core's word for the founder, what the founder said.
     fn name_of(
@@ -113,6 +157,7 @@ impl Profile {
             .filter_map(|r| Some((r.device, r.last_seen_ms?)))
             .collect();
         let said = self.said_names();
+        let places = self.places()?;
         let mut out = Vec::new();
         for (d, m) in &c.state().members {
             if m.recovery {
@@ -124,10 +169,7 @@ impl Profile {
                 role: m.current_role(),
                 me: *d == me,
                 removed: m.is_removed(),
-                place: self
-                    .store
-                    .kv_get(&format!("place/{}", d.to_hex()))?
-                    .map(|p| String::from_utf8_lossy(&p).into_owned()),
+                place: places.get(d).cloned(),
                 last_seen_ms: seen.get(d).copied(),
             });
         }
