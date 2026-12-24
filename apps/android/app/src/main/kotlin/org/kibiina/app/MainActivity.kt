@@ -38,6 +38,7 @@ class MainActivity : Activity() {
     private val nav: Nav get() = app.nav
     private var page: Page? = null
     private var shownNow: Screen? = null
+    private var announced: String? = null
     private var back: Any? = null
 
     /** Waiting for the system's screen lock to answer. */
@@ -102,10 +103,17 @@ class MainActivity : Activity() {
 
     /** Put a drawn page on the screen, with what [screen] asks of the window. */
     fun present(next: Page, screen: Screen?) {
-        val from = if (screen != null && screen === shownNow) scrollY() else screen?.scrollY ?: 0
+        val same = screen != null && screen === shownNow
+        val from = if (same) scrollY() else screen?.scrollY ?: 0
+        // Drawing the same screen again must not move a screen reader to the top (G-685).
+        val reader = if (same) page?.readerAt() else null
         next.show()
         page = next
         shownNow = screen
+        reader?.let(next::putReaderAt)
+        val say = next.spoken
+        if (say != null && say != announced) next.announce(say)
+        announced = say
         next.scroll?.let { scroll -> scroll.post { scroll.scrollTo(0, from) } }
         secure(screen?.secret == true || app.appLock)
         bright(screen?.bright == true)

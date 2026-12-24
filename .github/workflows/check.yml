@@ -231,6 +231,10 @@ jobs:
       # A hub found again over real broadcast and IPv6, between two network
       # namespaces (ADR-0052). Under a minute, and it uses the build above.
       - run: sudo env KIBIINA_NEED_IPV6=1 sh scripts/lan-find-test.sh target/debug/kibiina
+      # Every packet two engines send is captured: it may go only to the other device
+      # (G-683). About two minutes, with the build above.
+      - run: command -v tcpdump || (sudo apt-get -o Acquire::Retries=5 update -q && sudo apt-get -o Acquire::Retries=5 install -y -q tcpdump)
+      - run: sudo env KIBIINA_PRIVACY_IDLE=45 python3 -I scripts/privacy-test.py target/debug/kibiina
 
   # The install road: pack the command as a static Linux build, install it from the
   # tarball, refuse a damaged copy, and run the device check from the installed copy.

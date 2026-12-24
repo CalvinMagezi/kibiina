@@ -54,6 +54,7 @@ pub(crate) fn with_code(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
         .profile()?
         .invite(&request, role, &[])
         .map_err(|e| fail::of(&e))?;
+    super::keeper::follow(w);
     sync::changed(w, false, false);
     Ok(Json::obj([
         ("invite_code", Json::Str(invite)),
@@ -143,6 +144,7 @@ pub(crate) fn remove(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure>
     w.profile()?
         .remove(&device.to_hex())
         .map_err(|e| fail::of(&e))?;
+    super::keeper::follow(w);
     cx.progress("send");
     let sent = sync::round(w, cx.stop, &|s| cx.progress(s)).is_ok();
     sync::changed(w, false, false);
@@ -161,6 +163,7 @@ pub(crate) fn set_role(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
     w.profile()?
         .set_role(&device, role)
         .map_err(|e| fail::of(&e))?;
+    super::keeper::follow(w);
     sync::changed(w, false, false);
     Ok(nothing())
 }
