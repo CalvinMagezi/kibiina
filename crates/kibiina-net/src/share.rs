@@ -115,11 +115,13 @@ impl Shares {
 }
 
 /// An upload that has a place held and no name yet.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Pending {
     device: [u8; 32],
     kind: Kind,
     bytes: u64,
+    /// What is being sent. Two tries at the same thing are one upload.
+    what: String,
 }
 
 #[derive(Default)]
@@ -236,11 +238,15 @@ impl Ledger {
     }
 
     /// Hold `bytes` of the device's share for the upload `key`. False when
-    /// that would pass `limit`. Asking again for the same `key` (a large
-    /// upload carried on) holds it once, for whoever asked last.
+    /// that would pass `limit`. `what` names the thing being sent: a second try
+    /// that arrives while the first is still running (the answer was lost on a
+    /// poor link) takes no more room, because only one of them can be kept.
+    /// Each `key` still ends on its own, with [`Self::done`] or [`Self::forget`].
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn hold(
         &self,
         key: &str,
+        what: &str,
         device: &[u8; 32],
         kind: Kind,
         bytes: u64,
@@ -249,11 +255,14 @@ impl Ledger {
     ) -> bool {
         let mut g = self.lock();
         g.age(today);
-        let held = g
-            .pending
-            .iter()
-            .filter(|(k, p)| k.as_str() != key && p.device == *device && p.kind == kind)
-            .fold(0u64, |n, (_, p)| n.saturating_add(p.bytes));
+        let mut others: BTreeMap<&str, u64> = BTreeMap::new();
+        for p in g.pending.values() {
+            if p.device == *device && p.kind == kind && p.what != what {
+                let n = others.entry(&p.what).or_default();
+                *n = (*n).max(p.bytes);
+            }
+        }
+        let held = others.values().fold(0u64, |n, b| n.saturating_add(*b));
         if g.stored(device, kind)
             .saturating_add(held)
             .saturating_add(bytes)
@@ -267,6 +276,7 @@ impl Ledger {
                 device: *device,
                 kind,
                 bytes,
+                what: what.to_string(),
             },
         );
         true
@@ -332,45 +342,65 @@ mod tests {
     #[test]
     fn a_share_fills_and_each_device_and_kind_has_its_own() {
         let l = memory();
-        assert!(l.hold("1", &A, P, 60, 100, 10));
+        assert!(l.hold("1", "1", &A, P, 60, 100, 10));
         l.done("1", 10).unwrap();
-        assert!(!l.hold("2", &A, P, 41, 100, 10));
-        assert!(l.hold("2", &A, P, 40, 100, 10));
-        assert!(l.hold("3", &A, Kind::Records, 100, 100, 10));
-        assert!(l.hold("4", &B, P, 100, 100, 10));
+        assert!(!l.hold("2", "2", &A, P, 41, 100, 10));
+        assert!(l.hold("2", "2", &A, P, 40, 100, 10));
+        assert!(l.hold("3", "3", &A, Kind::Records, 100, 100, 10));
+        assert!(l.hold("4", "4", &B, P, 100, 100, 10));
     }
 
     #[test]
     fn uploads_in_flight_count_and_one_carried_on_counts_once() {
         let l = memory();
-        assert!(l.hold("big", &A, P, 70, 100, 10));
-        assert!(!l.hold("other", &A, P, 70, 100, 10), "both would pass");
+        assert!(l.hold("big", "big", &A, P, 70, 100, 10));
         assert!(
-            l.hold("big", &A, P, 70, 100, 10),
+            !l.hold("other", "other", &A, P, 70, 100, 10),
+            "both would pass"
+        );
+        assert!(
+            l.hold("big", "big", &A, P, 70, 100, 10),
             "the same one, carried on"
         );
         assert_eq!(l.left(&A, P, 100, 10), 100, "nothing is stored yet");
         l.forget("big");
-        assert!(l.hold("other", &A, P, 70, 100, 10));
+        assert!(l.hold("other", "other", &A, P, 70, 100, 10));
+    }
+
+    #[test]
+    fn a_second_try_at_the_same_upload_takes_no_more_room() {
+        let l = memory();
+        assert!(l.hold("try-1", "a", &A, P, 60, 130, 10));
+        assert!(l.hold("other", "b", &A, P, 60, 130, 10));
+        // The answer to the first try was lost and the phone sends it again
+        // before the hub has finished with it.
+        assert!(l.hold("try-2", "a", &A, P, 60, 130, 10));
+        assert!(!l.hold("third", "c", &A, P, 60, 130, 10), "a and b fill it");
+        // One try ending does not let go of the other's room.
+        l.forget("try-1");
+        assert!(!l.hold("third", "c", &A, P, 60, 130, 10));
+        l.done("try-2", 10).unwrap();
+        l.done("other", 10).unwrap();
+        assert_eq!(l.left(&A, P, 130, 10), 10, "each was counted once");
     }
 
     #[test]
     fn a_share_comes_back_after_its_days() {
         let l = memory();
-        assert!(l.hold("1", &A, P, 100, 100, 10));
+        assert!(l.hold("1", "1", &A, P, 100, 100, 10));
         l.done("1", 10).unwrap();
-        assert!(!l.hold("2", &A, P, 1, 100, 10 + SHARE_DAYS - 1));
-        assert!(l.hold("2", &A, P, 100, 100, 10 + SHARE_DAYS));
+        assert!(!l.hold("2", "2", &A, P, 1, 100, 10 + SHARE_DAYS - 1));
+        assert!(l.hold("2", "2", &A, P, 100, 100, 10 + SHARE_DAYS));
     }
 
     #[test]
     fn a_clock_that_ran_ahead_does_not_keep_a_device_out_for_good() {
         let l = memory();
-        assert!(l.hold("1", &A, P, 100, 100, 50_000));
+        assert!(l.hold("1", "1", &A, P, 100, 100, 50_000));
         l.done("1", 50_000).unwrap();
         // The clock is put right: the upload counts from the true today.
-        assert!(!l.hold("2", &A, P, 1, 100, 20_000));
-        assert!(l.hold("2", &A, P, 100, 100, 20_000 + SHARE_DAYS));
+        assert!(!l.hold("2", "2", &A, P, 1, 100, 20_000));
+        assert!(l.hold("2", "2", &A, P, 100, 100, 20_000 + SHARE_DAYS));
     }
 
     #[test]
@@ -380,7 +410,7 @@ mod tests {
         let path = dir.join("hub.shares");
         let (l, w) = Ledger::open(Some(path.clone()));
         assert!(w.is_none());
-        assert!(l.hold("1", &A, P, 30, 100, 10));
+        assert!(l.hold("1", "1", &A, P, 30, 100, 10));
         l.done("1", 10).unwrap();
         let (again, w) = Ledger::open(Some(path.clone()));
         assert!(w.is_none());
