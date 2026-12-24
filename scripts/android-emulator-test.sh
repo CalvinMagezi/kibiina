@@ -44,7 +44,10 @@ wait_for() {
   until "$@"; do
     if ((SECONDS >= end)); then
       echo "FAILED: $what, after ${seconds} s" >&2
-      adb logcat -d -t 200 | grep -iE 'kibiina|AndroidRuntime' >&2 || true
+      adb logcat -d -t 2000 | grep -iE 'kibiina|AndroidRuntime:? E|chromium|cr_' | tail -n 80 >&2 || true
+      # What is on the screen, so that a failure says what was drawn instead.
+      adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && adb shell cat /sdcard/ui.xml |
+        tr '>' '\n' | grep -oE '(text|content-desc|class)="[^"]+"' | grep -v '^class="android.widget.FrameLayout"' | head -n 80 >&2 || true
       return 1
     fi
     sleep 2
