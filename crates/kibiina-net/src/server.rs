@@ -269,6 +269,17 @@ impl HubHandle {
         *self.shared.used.lock().unwrap()
     }
 
+    /// What a member device (its channel key) has stored in the days that
+    /// count, and its share of both kinds together. No share when it has no
+    /// limit.
+    pub fn usage(&self, device: &[u8; 32]) -> (u64, Option<u64>) {
+        let used = self.shared.ledger.used_by(device, share::today());
+        let records = self.shared.cfg.shares.limit(device, Kind::Records);
+        let pictures = self.shared.cfg.shares.limit(device, Kind::Pictures);
+        let share = (records > 0 && pictures > 0).then(|| records.saturating_add(pictures));
+        (used, share)
+    }
+
     /// The roster of the secure road, for the device that runs the hub.
     pub fn roster(&self) -> Option<Arc<Roster>> {
         self.shared.cfg.secure.as_ref().map(|s| s.roster.clone())

@@ -311,6 +311,14 @@ impl Ledger {
         self.lock().pending.remove(key);
     }
 
+    /// What the device has stored in the days that count, both kinds together.
+    pub(crate) fn used_by(&self, device: &[u8; 32], today: u64) -> u64 {
+        let mut g = self.lock();
+        g.age(today);
+        g.stored(device, Kind::Records)
+            .saturating_add(g.stored(device, Kind::Pictures))
+    }
+
     /// What is left of the device's share. Uploads in flight are not taken off,
     /// so that a device asking about its own cut upload is not told no.
     pub(crate) fn left(&self, device: &[u8; 32], kind: Kind, limit: u64, today: u64) -> u64 {
