@@ -53,4 +53,10 @@ says({kotlin: "val view = WebView(context)\n"}, "use no network")
 says({"apps/desktop/core/src/a.rs": "use std::net::TcpStream;\n"}, "use no network")
 says({"apps/desktop/app/src/a.rs": "let s = UdpSocket::bind(addr);\n"}, "use no network")
 assert lint.check(tree({kotlin: "// java.net.Socket in a comment\nimport java.net.URI\n"})) == []
+box = lint.BOX
+kept = "".join(f"{line}\n" for line in lint.BOX_KEEPS)
+assert lint.check(tree({box: "import android.webkit.WebView\n" + kept})) == []
+says({box: "import android.webkit.WebView\n"}, "it must keep")
+says({box: kept + "import java.net.Socket\n"}, "only shows the engine's page")
+says({box: kept + 'view.addJavascriptInterface(x, "y")\n'}, "only shows the engine's page")
 print("lint-app test: ok")
