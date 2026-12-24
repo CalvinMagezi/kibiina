@@ -304,6 +304,34 @@ pub fn samples() -> Vec<Sample> {
         "get",
         b"GET /list?after=0 HTTP/1.1\r\nHost: hub.example\r\n\r\n".to_vec(),
     ));
+    out.push(s(
+        "engine_line",
+        "request",
+        br#"{"v":1,"id":1,"cmd":"records.add","params":{"text":"Maize, 3 bags"}}"#.to_vec(),
+    ));
+    out.push(s(
+        "engine_line",
+        "reply",
+        br#"{"v":1,"re":2,"ok":false,"error":{"code":"words.unknown","params":{"position":3}}}"#
+            .to_vec(),
+    ));
+    // Bytes are read as choices: a command, then its values.
+    out.push(s(
+        "engine_session",
+        "status-and-list",
+        vec![5, 0, 0, 12, 0, 0, 0, 0, 0, 0],
+    ));
+    out.push(s(
+        "engine_session",
+        "a-mix",
+        (0..96u8).map(|i| i.wrapping_mul(7)).collect(),
+    ));
+    out.push(s(
+        "find_packet",
+        "a-right-question",
+        vec![9, 1, 7, 7, 7, 7, 7, 7, 7, 7],
+    ));
+    out.push(s("find_packet", "from-far", vec![9, 0, 1, 2, 3]));
     out.push(s("request_text", "code", req.to_code(h).into_bytes()));
     out.push(s("invite_text", "code", inv.to_code(h).into_bytes()));
     out.push(s("checkpoint_text", "code", cp.to_code().into_bytes()));

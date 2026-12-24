@@ -712,6 +712,7 @@ Stop serving an app.
 - `file.not_found`: No such file or folder.
 - `file.not_allowed`: The system would not let the engine read or write there.
 - `file.too_large`: Larger than the engine takes.
+- `file.exists`: Something of that name is there; nothing is written over.
 - `clock.wrong`: This device's clock cannot be right.
 - `app.unknown`: No such app.
 - `app.needs_publisher`: Compare the publisher's fingerprint first.
