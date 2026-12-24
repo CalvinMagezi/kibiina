@@ -1050,6 +1050,7 @@ impl Profile {
             }
             _ => return Err(Error::Refused("this device may not add members")),
         }
+        self.expect_member(req.device, true)?;
         Ok(Invite {
             circle,
             tag,

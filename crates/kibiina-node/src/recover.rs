@@ -669,6 +669,7 @@ impl Profile {
         self.rotation_keys.insert(e.id, new_key);
         self.opened_boxes.insert(e.id);
         self.learn_key(new_epoch, new_key)?;
+        self.expect_member(target, false)?;
         Ok(target)
     }
 
