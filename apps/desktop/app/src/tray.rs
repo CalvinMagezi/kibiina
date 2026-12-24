@@ -142,7 +142,8 @@ pub fn run(background: bool, crashes: i64, build: u64) -> Result<(), String> {
                 .map_err(|e| e.to_string())?;
             return Ok(());
         }
-        OnStart::Report(v) => report = Some(v),
+        OnStart::Report(v) => report = Some((v, false)),
+        OnStart::Left(v) => report = Some((v, true)),
         OnStart::Nothing => {}
     }
     // A build on trial that crashes must stay down, so the one watching it can
@@ -297,7 +298,7 @@ struct App {
     /// This build was just put in place and has not yet proved it works.
     on_trial: bool,
     /// A version that was undone, to tell the engine.
-    report: Option<u64>,
+    report: Option<(u64, bool)>,
 }
 
 impl App {
@@ -321,6 +322,9 @@ impl App {
             autostart_on: autostart::is_on(),
             may_autostart: !autostart::is_temporary(&self.exe),
             has_tray,
+            can_go_back: self.build > 0
+                && !autostart::is_temporary(&self.exe)
+                && update::can_leave(&Target::of(&self.exe)),
             home: self.dirs.home(),
         });
         if let Some(kind) = kind()
@@ -329,8 +333,10 @@ impl App {
         {
             supervisor = supervisor.built_as(kind, self.build);
         }
-        if let Some(version) = self.report {
-            supervisor.report_failed(version);
+        match self.report {
+            Some((version, false)) => supervisor.report_failed(version),
+            Some((version, true)) => supervisor.report_left(version),
+            None => {}
         }
         if let Err(e) = self.start_engine() {
             eprintln!("kibiina-app: could not start the engine: {e}");
@@ -399,6 +405,7 @@ impl App {
                     file,
                     version,
                 } => self.install(event_loop, &folder, &file, version),
+                Effect::GoBack => self.go_back(event_loop),
                 Effect::Healthy => {
                     if std::mem::take(&mut self.on_trial) {
                         update::works(&marker(&self.dirs), self.build);
@@ -485,6 +492,25 @@ impl App {
             }
             Applied::Updated | Applied::WentBack => event_loop.exit(),
         }
+    }
+
+    /// Close everything, put the build from before back and start it. If it
+    /// cannot be put back, the running one starts again.
+    fn go_back(&mut self, event_loop: &ActiveEventLoop) {
+        let target = Target::of(&self.exe);
+        self.window = None;
+        if let Some(e) = self.engine.take() {
+            e.stop();
+        }
+        self.tray = None;
+        self.instance = None;
+        if let Err(e) = update::leave(&target, &marker(&self.dirs), self.build) {
+            eprintln!("kibiina-app: could not go back: {e}");
+        }
+        if let Err(e) = Command::new(target.program(target.live())).spawn() {
+            eprintln!("kibiina-app: could not start again: {e}");
+        }
+        event_loop.exit();
     }
 
     fn open_window(&self, generation: i64, id_base: i64) -> std::io::Result<Window> {

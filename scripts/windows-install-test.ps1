@@ -8,6 +8,15 @@ function Check($ok, $what) {
   Write-Host "ok: $what"
 }
 
+# Not `Start-Process -Wait`: that also waits for what the program starts, and installing
+# starts the app, which stays running (G-662).
+function Invoke-Setup($path, $argument) {
+  $p = Start-Process -FilePath $path -ArgumentList $argument -PassThru
+  $null = $p.Handle # without this the exit code is not kept
+  if (-not $p.WaitForExit(120000)) { throw "windows-install-test: $argument did not end in two minutes" }
+  $p.ExitCode
+}
+
 $build = $env:KIBIINA_BUILD_NUMBER
 $work = Join-Path ([IO.Path]::GetTempPath()) "kibiina-install-test"
 New-Item -ItemType Directory -Force -Path $work | Out-Null
@@ -21,8 +30,7 @@ Check ($said.Trim() -eq "kibiina-app self-check ok build=$build") "the build che
 
 $folder = Join-Path $env:LOCALAPPDATA "Programs\Kibiina"
 $installed = Join-Path $folder "kibiina-app.exe"
-$p = Start-Process -FilePath $setup -ArgumentList "--install" -Wait -PassThru
-Check ($p.ExitCode -eq 0) "install ends well"
+Check ((Invoke-Setup $setup "--install") -eq 0) "install ends well"
 Check (Test-Path $installed) "the program is in place"
 
 $lnk = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Kibiina.lnk"
@@ -37,8 +45,7 @@ Check ($listed.DisplayVersion -eq $build) "Windows lists it with its build"
 Start-Sleep -Seconds 3
 Check ([bool](Get-Process -Name kibiina-app -ErrorAction SilentlyContinue)) "the installed app runs"
 
-$p = Start-Process -FilePath $installed -ArgumentList "--uninstall" -Wait -PassThru
-Check ($p.ExitCode -eq 0) "uninstall ends well"
+Check ((Invoke-Setup $installed "--uninstall") -eq 0) "uninstall ends well"
 for ($i = 0; $i -lt 30 -and (Test-Path $folder); $i++) { Start-Sleep -Seconds 1 }
 Check (-not (Test-Path $folder)) "the program is gone"
 Check (-not (Test-Path $lnk)) "the Start Menu entry is gone"

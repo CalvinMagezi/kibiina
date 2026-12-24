@@ -1,5 +1,5 @@
 //! Settings and the rarer jobs (`apps/design/screens/10-more.md`). The app
-//! lock and updates are not built yet.
+//! lock is not built yet.
 
 use eframe::egui::{self, Ui};
 use kibiina_engine::json::Json;
@@ -13,7 +13,7 @@ use super::files::FreeSpace;
 use super::first_run::languages;
 use super::keeper::Keeper;
 use super::words::{Secret, WordsMenu};
-use super::{Job, People, Welcome, flag, list, no_params, number, text, write_private};
+use super::{Job, People, Updates, Welcome, flag, list, no_params, number, text, write_private};
 
 pub struct More;
 
@@ -29,7 +29,10 @@ impl Screen for More {
                 &["language", "data", "keeper", "carry", "export"][..],
             ),
             ("screen.more.group_safety", &["words"][..]),
-            ("screen.more.group_device", &["leave", "delete"][..]),
+            (
+                "screen.more.group_device",
+                &["updates", "leave", "delete"][..],
+            ),
             ("screen.more.group_help", &["doctor", "about"][..]),
         ] {
             widgets::note(ui, &cx.say(group));
@@ -42,6 +45,7 @@ impl Screen for More {
                         "carry" => cx.push(Carry::default()),
                         "export" => cx.push(Export::default()),
                         "words" => cx.push(WordsMenu::new()),
+                        "updates" => cx.push(Updates::default()),
                         "leave" => cx.push(Leave::default()),
                         "delete" => cx.push(Delete::default()),
                         "doctor" => cx.push(Doctor::default()),

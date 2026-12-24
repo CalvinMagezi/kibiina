@@ -429,7 +429,8 @@ pub(crate) fn prepare(w: &mut Worker) -> Result<Json, Failure> {
     ]))
 }
 
-/// The app tried a version and it did not work. It is not offered again.
+/// The app tried a version and it did not work, or the person went back from
+/// it. It is not offered again.
 pub(crate) fn failed(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
     let version = number(p, "version").unwrap_or(0);
     let us = need(w)?;
@@ -439,7 +440,10 @@ pub(crate) fn failed(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
     us.inst.put_aside(version).map_err(refused)?;
     let _ = us.inst.forget_files();
     let _ = fs::remove_dir_all(us.root.join(READY));
-    fs::write(us.root.join("failed"), version.to_string()).map_err(|e| fail::file(&e))?;
+    // Going back by choice is not a failure to report to the person.
+    if !flag(p, "chosen").unwrap_or(false) {
+        fs::write(us.root.join("failed"), version.to_string()).map_err(|e| fail::file(&e))?;
+    }
     changed(w);
     Ok(nothing())
 }

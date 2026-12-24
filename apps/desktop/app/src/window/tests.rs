@@ -528,6 +528,7 @@ fn every_row_of_more_opens_and_goes_back() {
         ("screen.more.carry", "screen.carry.about"),
         ("screen.more.export", "screen.export.warning"),
         ("screen.more.words", "screen.words.new"),
+        ("screen.more.updates", "screen.updates.open_file"),
         ("screen.more.leave", "screen.leave.body"),
         ("screen.more.delete", "screen.delete.body"),
         ("screen.more.doctor", "screen.doctor.ask_keeper"),
@@ -885,4 +886,41 @@ fn every_key_on_a_screen_has_words() {
         }
     }
     assert!(seen > 200, "only {seen} keys found");
+}
+
+#[test]
+fn an_update_in_the_circle_is_fetched_and_a_file_is_opened() {
+    let mut t = Test::new("everyday", prefs(r#","can_go_back":true"#));
+    t.press("screen.nav.more");
+    t.press("screen.more.updates");
+    let size = |key: &str| words::say(words::Lang::En, key, &[("size", "5.8 MB")]);
+    assert!(t.sees(&size("screen.updates.found")));
+    t.press_text(&size("screen.updates.download"));
+    assert_eq!(
+        t.last("update.download")
+            .get("agreed_bytes")
+            .and_then(Json::as_int),
+        Some(5_800_000)
+    );
+    t.picks
+        .borrow_mut()
+        .push_back(PathBuf::from("/tmp/example/kibiina.kibapp"));
+    t.press("screen.updates.open_file");
+    let path = t.last("update.open").get("path").cloned();
+    assert_eq!(
+        path.as_ref().and_then(Json::as_str),
+        Some("/tmp/example/kibiina.kibapp")
+    );
+    t.expect("screen.updates.passed_on");
+    // Going back is asked twice, and it is the tray that does it.
+    t.press("screen.updates.go_back");
+    t.expect("screen.updates.go_back_body");
+    t.press("screen.updates.go_back");
+    assert!(
+        t.harness
+            .state()
+            .told
+            .iter()
+            .any(|v| v.get("host").and_then(Json::as_str) == Some("go_back"))
+    );
 }

@@ -328,6 +328,8 @@ pub enum Stage {
     Works,
     /// It did not, and the build before is back.
     Failed,
+    /// The person went back to the build before.
+    Chosen,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -350,6 +352,7 @@ impl Marker {
             "alive" => Stage::Alive,
             "works" => Stage::Works,
             "failed" => Stage::Failed,
+            "chosen" => Stage::Chosen,
             _ => return None,
         };
         Some(Self {
@@ -365,6 +368,7 @@ impl Marker {
             Stage::Alive => "alive",
             Stage::Works => "works",
             Stage::Failed => "failed",
+            Stage::Chosen => "chosen",
         };
         let int = |n: u64| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
         let v = Json::obj([
@@ -388,6 +392,8 @@ pub enum OnStart {
     GiveUp,
     /// This is the build from before, back in place: tell the engine.
     Report(u64),
+    /// The same, because the person chose to go back.
+    Left(u64),
 }
 
 /// Read the marker as a process of `build` starts, and count the start.
@@ -397,6 +403,9 @@ pub fn on_start(path: &Path, build: u64) -> OnStart {
     };
     if m.stage == Stage::Failed {
         return OnStart::Report(m.version);
+    }
+    if m.stage == Stage::Chosen {
+        return OnStart::Left(m.version);
     }
     if m.version != build {
         // The build from before started while a trial was still written: the
@@ -561,6 +570,23 @@ pub fn go_back(target: &Target, marker: &Path, version: u64) {
     if let Err(e) = failed.write(marker) {
         eprintln!("kibiina-app: could not note the failed update: {e}");
     }
+}
+
+/// The person chose to go back from the running build, `version`, to the one
+/// kept beside it.
+pub fn leave(target: &Target, marker: &Path, version: u64) -> io::Result<()> {
+    swap_back(target)?;
+    Marker {
+        version,
+        stage: Stage::Chosen,
+        tries: 0,
+    }
+    .write(marker)
+}
+
+/// Whether a build from before is kept and can be put back.
+pub fn can_leave(target: &Target) -> bool {
+    fs::symlink_metadata(target.previous()).is_ok() && target.can_replace()
 }
 
 #[cfg(test)]

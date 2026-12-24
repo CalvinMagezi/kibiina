@@ -44,6 +44,7 @@ impl App {
                 system_lang: Lang::En,
                 autostart_on: false,
                 may_autostart: true,
+                can_go_back: false,
                 has_tray: true,
                 home: home.to_path_buf(),
             }),
@@ -92,7 +93,8 @@ impl App {
                 | Effect::RestartEngine
                 | Effect::Install { .. }
                 | Effect::Healthy
-                | Effect::Reported => {}
+                | Effect::Reported
+                | Effect::GoBack => {}
             }
         }
     }

@@ -11,6 +11,7 @@ mod more;
 mod people;
 mod records;
 mod restore;
+mod updates;
 mod words;
 
 pub use files::Files;
@@ -19,6 +20,7 @@ pub use home::Home;
 pub use more::More;
 pub use people::People;
 pub use records::Records;
+pub use updates::Updates;
 pub use words::WordsShow;
 
 use eframe::egui::{self, Ui};

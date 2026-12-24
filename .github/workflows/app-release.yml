@@ -135,6 +135,7 @@ jobs:
           ./apps/desktop/package.sh --target x86_64-pc-windows-msvc --out dist
           (cd dist && sha256sum kibiina-app.exe > SHA256SUMS-windows)
       - name: Install and remove it as a person would
+        timeout-minutes: 10
         shell: pwsh
         run: ./scripts/windows-install-test.ps1 -Program dist/kibiina-app.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

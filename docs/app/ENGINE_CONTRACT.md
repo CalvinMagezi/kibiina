@@ -555,9 +555,9 @@ Write the checked files where the app installs them from.
 
 ### `update.failed`
 
-That version was installed and did not work. It is not offered again.
+That version was installed and did not work, or, with `chosen`, the person went back from it. It is not offered again.
 
-- Sends: `version` (number)
+- Sends: `version` (number), `chosen?` (true or false)
 - Gets: nothing
 
 ### `doctor.run`
