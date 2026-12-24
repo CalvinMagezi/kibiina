@@ -575,6 +575,7 @@
   "error.file.not_found": "The file or folder is not there.",
   "error.file.not_allowed": "The phone would not let the app use that file or folder.",
   "error.file.too_large": "This file is too big.",
+  "error.file.exists": "Something with that name is already there. Choose another name.",
   "error.clock.wrong": "The date or time on this phone is wrong. Set it and try again.",
   "error.confirm.needed": "This uses {bytes}. Go on?",
   "error.cancelled": "Stopped.",

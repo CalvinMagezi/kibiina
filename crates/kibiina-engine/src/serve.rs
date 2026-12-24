@@ -93,8 +93,11 @@ pub(crate) fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Shared {
     pub fn say(&self, line: &Json) {
+        // Built first and written once: not a write for every piece of it.
+        let mut text = line.to_string();
+        text.push('\n');
         let mut out = held(&self.out);
-        let _ = writeln!(out, "{line}").and_then(|()| out.flush());
+        let _ = out.write_all(text.as_bytes()).and_then(|()| out.flush());
     }
 
     pub fn event(&self, name: &str, params: Json) {

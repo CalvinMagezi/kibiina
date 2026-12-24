@@ -6,6 +6,7 @@
 //! crate ships.
 
 pub mod appread;
+pub mod engine;
 pub mod hubroad;
 pub mod readers;
 pub mod samples;

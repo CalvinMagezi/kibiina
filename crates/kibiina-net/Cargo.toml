@@ -21,6 +21,10 @@ kibiina-sync = { path = "../kibiina-sync" }
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["net"] }
 
+[features]
+# Lets the fuzzers reach the discovery door.
+fuzzing = []
+
 [dev-dependencies]
 kibiina-node = { path = "../kibiina-node" }
 

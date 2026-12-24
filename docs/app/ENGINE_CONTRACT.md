@@ -632,6 +632,7 @@ A report to share, with names and addresses removed. Shown before it is sent.
 - `file.not_found`: No such file or folder.
 - `file.not_allowed`: The system would not let the engine read or write there.
 - `file.too_large`: Larger than the engine takes.
+- `file.exists`: Something of that name is there; nothing is written over.
 - `clock.wrong`: This device's clock cannot be right.
 - `confirm.needed`: Ask the person, then send the command again with their answer. Carries `bytes`.
 - `update.off`: This build cannot update itself.
