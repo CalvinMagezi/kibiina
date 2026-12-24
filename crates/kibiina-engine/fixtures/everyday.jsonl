@@ -161,11 +161,11 @@
 {"v":1,"id":64,"cmd":"update.failed","params":{"version":352}}
 {"v":1,"re":64,"ok":true,"result":{}}
 {"v":1,"id":70,"cmd":"apps.list","params":{}}
-{"v":1,"re":70,"ok":true,"result":{"admin":true,"apps":[{"app":"dairy","state":"update","publisher":"0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000","can_go_back":true,"vouched":true,"version":2,"new_version":3,"bytes":4096},{"app":"stock","state":"new","publisher":"0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000","can_go_back":false,"vouched":true,"new_version":1,"bytes":20480}]}}
+{"v":1,"re":70,"ok":true,"result":{"admin":true,"apps":[{"app":"dairy","state":"update","publisher":"0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000","can_go_back":true,"vouched":true,"sealed":true,"version":2,"new_version":3,"bytes":4096},{"app":"stock","state":"new","publisher":"0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000","can_go_back":false,"vouched":true,"sealed":false,"new_version":1,"bytes":20480}]}}
 {"v":1,"id":71,"cmd":"apps.add_file","params":{"path":"/tmp/example/stock-1.kibapp"}}
 {"v":1,"event":"progress","params":{"for":71,"step":"check"}}
 {"v":1,"event":"progress","params":{"for":71,"step":"write"}}
-{"v":1,"re":71,"ok":true,"result":{"app":"stock","version":1,"publisher":"0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"}}
+{"v":1,"re":71,"ok":true,"result":{"app":"stock","version":1,"publisher":"0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000","sealed":true}}
 {"v":1,"id":72,"cmd":"apps.install","params":{"app":"stock","pin":"0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"}}
 {"v":1,"event":"progress","params":{"for":72,"step":"fetch"}}
 {"v":1,"re":72,"ok":true,"result":{"version":1}}

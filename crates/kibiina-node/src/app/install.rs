@@ -40,6 +40,9 @@ pub struct Checked {
     pub new_pin: bool,
 }
 
+/// Left in an app's folder once a sealed version has run.
+const SEALED_MARK: &str = "sealed";
+
 /// What the installer knows about the running version.
 #[derive(Debug, Clone)]
 pub struct Installed {
@@ -179,6 +182,12 @@ impl Installer {
         self.state_on_disk().ok()?.taken_out
     }
 
+    /// Whether a sealed version has run here (ADR-0068). It lasts until the
+    /// app is removed.
+    pub fn was_sealed(&self) -> bool {
+        self.dir.join(SEALED_MARK).exists()
+    }
+
     /// The highest version number this device has ever run.
     pub fn highest(&self) -> Result<u64, Refusal> {
         Ok(self.state()?.highest)
@@ -212,6 +221,11 @@ impl Installer {
             s.pin = self.pin();
             s.judge(&self.app, &opened, pin)?
         };
+        // Once sealed, always sealed here (ADR-0068): a publisher cannot
+        // quietly turn an app that could not send anything out into one that can.
+        if !opened.manifest.sealed() && self.was_sealed() {
+            return Err(Refusal::Unsealed);
+        }
         Ok(Checked {
             signed: signed.clone(),
             opened,
@@ -280,6 +294,19 @@ impl Installer {
             _ => false,
         };
         s.switch_to(&c.opened, c.new_pin, keep_older);
+        if c.opened.manifest.sealed() {
+            // Written before the state, so a crash between the two leaves the
+            // device stricter, never looser. No web page version is kept to
+            // go back to.
+            write_atomic(&self.dir.join(SEALED_MARK), b"sealed\n")
+                .map_err(|e| Refusal::Disk(format!("{e:?}")))?;
+            if self
+                .load(s.previous)
+                .is_some_and(|p| !p.opened.manifest.sealed())
+            {
+                s.previous = None;
+            }
+        }
         self.save_state(&s)?;
         // Neither of these is worth failing an update that has happened.
         let _ = write_atomic(

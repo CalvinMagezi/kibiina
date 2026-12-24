@@ -214,6 +214,8 @@ pub struct Offered {
     pub publisher: [u8; 32],
     /// Plain bytes of all its files.
     pub bytes: u64,
+    /// A sealed app (ADR-0068): it cannot reach the network.
+    pub sealed: bool,
 }
 
 /// Signature checks one member's releases may fail before the rest of theirs
@@ -443,6 +445,7 @@ impl Profile {
                 version: m.version,
                 publisher: opened.identity.fingerprint(),
                 bytes: m.total_bytes(),
+                sealed: m.sealed(),
             };
             let list = out.entry(m.app.clone()).or_default();
             match list.iter_mut().find(|x| x.publisher == offered.publisher) {

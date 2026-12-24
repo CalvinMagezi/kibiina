@@ -647,9 +647,12 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
             }
             let key = read_key(key_path)?;
             let entry = opt(a, "--entry").unwrap_or("index.html");
-            let promises = files
-                .iter()
-                .any(|(p, b)| p == entry && promises_to_confirm(b));
+            // A sealed app is a script; the shell itself says when it has
+            // started (ADR-0068).
+            let promises = entry.ends_with(".js")
+                || files
+                    .iter()
+                    .any(|(p, b)| p == entry && promises_to_confirm(b));
             let c = pack(
                 &key,
                 &PackInput {
@@ -817,6 +820,10 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
         }
         "serve" => {
             let inst = installer(home, a)?;
+            let now = inst.current().map_err(|x| x.to_string())?;
+            if now.is_some_and(|i| i.opened.manifest.sealed()) {
+                return Err("this app is sealed: it runs inside the Kibiina app, not in a browser. Open it from Kibiina".into());
+            }
             let apps = home.join("apps");
             let asked: Option<u16> = opt(a, "--port")
                 .map(|p| p.parse().map_err(|_| "--port is a number"))

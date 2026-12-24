@@ -40,6 +40,8 @@ pub enum Refusal {
     MissingFiles(usize),
     /// Another app's release.
     OtherApp { want: String, got: String },
+    /// A web page offered where a sealed app runs (ADR-0068).
+    Unsealed,
     /// Nothing to go back to.
     NothingBefore,
     /// Another app is served on that port.
@@ -68,6 +70,7 @@ impl Refusal {
             Self::FileMismatch(_) => "file-mismatch",
             Self::MissingFiles(_) => "missing-files",
             Self::OtherApp { .. } => "other-app",
+            Self::Unsealed => "unsealed",
             Self::NothingBefore => "nothing-before",
             Self::PortTaken(..) => "port-taken",
             Self::Road(_) => "road",
@@ -126,6 +129,10 @@ impl fmt::Display for Refusal {
             Self::FileMismatch(p) => write!(f, "the file {p} does not match the signed list"),
             Self::MissingFiles(n) => write!(f, "{n} file(s) have not arrived yet"),
             Self::OtherApp { want, got } => write!(f, "this is the app '{got}', not '{want}'"),
+            Self::Unsealed => write!(
+                f,
+                "this version is a web page, which could send your records out, and the version here cannot. It is not taken. Ask the publisher for a sealed build, or remove the app and add it again if you trust them"
+            ),
             Self::NothingBefore => write!(
                 f,
                 "there is no earlier version on this device to go back to"

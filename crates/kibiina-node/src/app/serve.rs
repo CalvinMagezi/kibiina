@@ -30,6 +30,7 @@ use std::time::Duration;
 use super::install::{Installed, Installer, Refusal};
 use super::page::{START_PATH, WORKER_PATH, remove_worker_script, start_script, worker_script};
 use super::sandbox::{self, Sandbox};
+use super::sealed;
 use super::trial::Opening;
 use crate::keep::write_atomic;
 
@@ -227,7 +228,7 @@ fn reply(
     head_only: bool,
 ) -> std::io::Result<()> {
     let mut out = format!(
-        "HTTP/1.1 {code} {why}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nCross-Origin-Resource-Policy: same-origin\r\nCache-Control: no-cache\r\n",
+        "HTTP/1.1 {code} {why}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: origin, same-origin\r\nCross-Origin-Resource-Policy: same-origin\r\nCache-Control: no-cache\r\n",
         body.len()
     );
     for (k, v) in extra {
@@ -453,10 +454,22 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
         Ok(i) => i,
         Err(e) => return fail(&mut conn, &e, head_only),
     };
+    let sealed = inst.opened.manifest.sealed();
+    if sealed && s.sandbox.is_none() {
+        // Without the box it has no way to draw or to reach its records.
+        return reply(
+            &mut conn,
+            503,
+            "Service Unavailable",
+            &[],
+            b"this app runs inside the Kibiina app",
+            head_only,
+        );
+    }
     // A person opening the first page (not the worker filling its cache, not a
     // browser guessing ahead). It may be the opening that goes back.
     let opening = method == "GET"
-        && (path.is_empty() || path == inst.opened.manifest.entry)
+        && (path.is_empty() || (path == inst.opened.manifest.entry && !sealed))
         && header("sec-fetch-mode").is_none_or(|m| m == "navigate")
         && header("x-kibiina-precache").is_none()
         && header("sec-purpose").is_none();
@@ -470,12 +483,34 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
             };
         }
     }
+    let release = kibiina_core::hex::encode(&inst.opened.id);
+    if sealed {
+        if let Some(made) = sealed::shell_file(&path, &release, &inst.opened.manifest.entry) {
+            let mut extra = vec![
+                ("Content-Type", made.kind.to_string()),
+                ("Content-Security-Policy", made.policy.to_string()),
+            ];
+            extra.extend(
+                sandbox::HEADERS
+                    .iter()
+                    .skip(1)
+                    .map(|(k, v)| (*k, v.to_string())),
+            );
+            return reply(
+                &mut conn,
+                200,
+                "OK",
+                &extra,
+                made.body.as_bytes(),
+                head_only,
+            );
+        }
+    }
     let rel = if path.is_empty() {
         inst.opened.manifest.entry.clone()
     } else {
         path
     };
-    let release = kibiina_core::hex::encode(&inst.opened.id);
     let made = match (rel.as_str(), s.sandbox.is_some()) {
         (START_PATH, false) => Some(start_script(&release)),
         (START_PATH, true) => Some(sandbox::start_script(&release)),
@@ -502,7 +537,16 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
                 ),
                 ("X-Kibiina-Release", release),
             ];
-            if s.sandbox.is_some() {
+            if sealed {
+                extra[0].1 = sealed::app_content_type(content_type(&rel)).to_string();
+                extra.push(("Content-Security-Policy", sealed::APP_CSP.to_string()));
+                extra.extend(
+                    sandbox::HEADERS
+                        .iter()
+                        .skip(1)
+                        .map(|(k, v)| (*k, v.to_string())),
+                );
+            } else if s.sandbox.is_some() {
                 // On every file: a picture can carry script too.
                 extra.extend(sandbox::HEADERS.map(|(k, v)| (k, v.to_string())));
             } else if content_type(&rel).starts_with("text/html")

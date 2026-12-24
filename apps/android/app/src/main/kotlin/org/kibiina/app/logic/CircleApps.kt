@@ -12,7 +12,11 @@ data class CircleApp(
     val version: Long?,
     val newVersion: Long?,
     val bytes: Long?,
+    val sealed: Boolean,
 ) {
+    /** What the person is told the app can do with their records (ADR-0068). */
+    val boxWords: String get() = if (sealed) "screen.apps.box" else "screen.apps.box_page"
+
     /** On this device, so it can be opened and has a button on Home. */
     val added: Boolean get() = version != null
 
@@ -28,6 +32,7 @@ data class CircleApp(
             version = o.longOrNull("version"),
             newVersion = o.longOrNull("new_version"),
             bytes = o.longOrNull("bytes"),
+            sealed = o.optBoolean("sealed"),
         )
 
         fun list(result: JSONObject): List<CircleApp> = result.optJSONArray("apps").objects().map(::of)

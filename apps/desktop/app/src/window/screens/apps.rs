@@ -17,6 +17,7 @@ struct Line {
     publisher: String,
     vouched: bool,
     can_go_back: bool,
+    sealed: bool,
     version: Option<u64>,
     bytes: u64,
 }
@@ -29,8 +30,18 @@ impl Line {
             publisher: text(v, "publisher"),
             vouched: flag(v, "vouched"),
             can_go_back: flag(v, "can_go_back"),
+            sealed: flag(v, "sealed"),
             version: v.get("version").map(|_| number(v, "version")),
             bytes: number(v, "bytes"),
+        }
+    }
+
+    /// What the person is told the app can do with their records (ADR-0068).
+    fn box_words(&self) -> &'static str {
+        if self.sealed {
+            "screen.apps.box"
+        } else {
+            "screen.apps.box_page"
         }
     }
 
@@ -221,7 +232,7 @@ impl OneApp {
         match app.state.as_str() {
             "new" if app.vouched => {
                 widgets::line(ui, &cx.say("screen.apps.vouched"));
-                widgets::line(ui, &cx.say("screen.apps.box"));
+                widgets::line(ui, &cx.say(app.box_words()));
                 if widgets::main_button(ui, &cx.say_with("screen.apps.add", &[("size", &size)])) {
                     self.act(cx, "install", "apps.install", None);
                 }
@@ -234,7 +245,7 @@ impl OneApp {
                         ui.monospace(four.join("  "));
                     }
                 });
-                widgets::line(ui, &cx.say("screen.apps.box"));
+                widgets::line(ui, &cx.say(app.box_words()));
                 if widgets::main_button(ui, &cx.say("screen.apps.codes_match")) {
                     let pin = Json::str(&app.publisher);
                     self.act(cx, "install", "apps.install", Some(("pin", pin)));

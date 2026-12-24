@@ -62,6 +62,7 @@ fn refusal(e: &Refusal) -> Failure {
         | Refusal::FileMismatch(_)
         | Refusal::SameNumberOtherRelease { .. } => "app.damaged",
         Refusal::OlderThanSeen { .. } | Refusal::WentBackFrom { .. } => "app.older",
+        Refusal::Unsealed => "app.unsealed",
         Refusal::MissingFiles(n) => {
             return Failure::with("app.waiting", "files", size(*n));
         }
@@ -134,6 +135,7 @@ struct Line {
     publisher: [u8; 32],
     vouched: bool,
     can_go_back: bool,
+    sealed: bool,
 }
 
 impl Line {
@@ -147,6 +149,7 @@ impl Line {
             ),
             ("can_go_back".into(), Json::Bool(self.can_go_back)),
             ("vouched".into(), Json::Bool(self.vouched)),
+            ("sealed".into(), Json::Bool(self.sealed)),
         ];
         if let Some(v) = self.version {
             out.push(("version".into(), uint(v)));
@@ -183,6 +186,7 @@ fn line(
                 publisher,
                 vouched: vouched(publisher),
                 can_go_back: false,
+                sealed: inst.was_sealed(),
             }));
         }
         if let Some(current) = inst.current().map_err(|e| refusal(&e))? {
@@ -207,6 +211,7 @@ fn line(
                     .map(|n| (n.version, n.bytes)),
                 publisher,
                 vouched: vouched(publisher),
+                sealed: current.opened.manifest.sealed(),
                 can_go_back: inst
                     .previous()
                     .map_err(|e| refusal(&e))?
@@ -235,6 +240,7 @@ fn line(
         publisher: offer.publisher,
         vouched: vouched(offer.publisher),
         can_go_back: false,
+        sealed: offer.sealed,
     }))
 }
 
@@ -465,6 +471,7 @@ pub(crate) fn add_file(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failur
             "publisher",
             Json::str(show_fingerprint(&opened.identity.fingerprint())),
         ),
+        ("sealed", Json::Bool(opened.manifest.sealed())),
     ]))
 }
 

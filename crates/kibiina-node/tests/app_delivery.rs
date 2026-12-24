@@ -810,3 +810,55 @@ fn an_admins_word_on_the_publisher_reaches_a_device_that_joins() {
     assert!(!r.circle_names_another);
     assert_eq!(inst.pin(), Some(pin_of(&k)));
 }
+
+#[test]
+fn a_sealed_app_is_never_replaced_by_a_web_page() {
+    // ADR-0068: a publisher cannot quietly turn an app that could not send
+    // anything out into one that can, and no page version is kept to go back to.
+    let t = Tmp::new("sealed");
+    let k = key(11);
+    let made = |version: u64, entry: &str| {
+        pack(
+            &k,
+            &PackInput {
+                app: "dairy",
+                version,
+                created_ms: 1_800_000_000_000 + version,
+                prev: None,
+                entry,
+                allow_secrets: &[],
+            },
+            app_files(version as usize),
+            &OsEntropy,
+        )
+        .unwrap()
+    };
+    let inst = Installer::open(&t.path("apps"), "dairy").unwrap();
+    inst.install_carried(&made(1, "index.html"), Some(pin_of(&k)))
+        .unwrap();
+    assert!(!inst.was_sealed());
+
+    inst.install_carried(&made(2, "app.js"), None).unwrap();
+    assert!(inst.was_sealed());
+    assert!(inst.previous().unwrap().is_none(), "no page to go back to");
+    assert_eq!(inst.rollback().unwrap_err(), Refusal::NothingBefore);
+
+    assert_eq!(
+        inst.install_carried(&made(3, "index.html"), None)
+            .unwrap_err(),
+        Refusal::Unsealed
+    );
+    assert_eq!(inst.current().unwrap().unwrap().opened.manifest.version, 2);
+
+    // Sealed follows sealed, and going back stays sealed.
+    inst.install_carried(&made(4, "app.js"), None).unwrap();
+    assert!(inst.rollback().is_ok());
+    assert!(inst.current().unwrap().unwrap().opened.manifest.sealed());
+
+    // Removing the app and adding it again is a new choice by the person.
+    inst.remove().unwrap();
+    let again = Installer::open(&t.path("apps"), "dairy").unwrap();
+    again
+        .install_carried(&made(5, "index.html"), Some(pin_of(&k)))
+        .unwrap();
+}

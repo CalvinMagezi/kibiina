@@ -197,13 +197,13 @@ class AppScreen(private val name: String, private var openNow: Boolean = false) 
         when {
             a.state == "new" && a.vouched -> {
                 page.body(words["screen.apps.vouched"])
-                page.body(words["screen.apps.box"])
+                page.body(words[a.boxWords])
                 page.main(words["screen.apps.add", "size" to Words.size(a.bytes ?: 0)]) { install(null) }
             }
             a.state == "new" || a.state == "unknown_publisher" -> {
                 page.body(words["screen.apps.compare"])
                 for (line in publisherLines(a.publisher)) page.heading(line)
-                page.body(words["screen.apps.box"])
+                page.body(words[a.boxWords])
                 page.main(words["screen.apps.codes_match"]) { install(a.publisher) }
             }
             a.state == "ready" -> {

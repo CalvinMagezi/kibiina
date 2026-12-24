@@ -78,6 +78,12 @@ pub struct Manifest {
 }
 
 impl Manifest {
+    /// A sealed app (ADR-0068): the entry is a script, not a page. The shell
+    /// runs it where it has no window, so it has no way to reach the network.
+    pub fn sealed(&self) -> bool {
+        self.entry.ends_with(".js")
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut e = Enc::new();
         e.array(if self.rule.is_some() { 9 } else { 8 })

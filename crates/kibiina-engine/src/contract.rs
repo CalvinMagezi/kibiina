@@ -272,6 +272,8 @@ const APP: &[Field] = &[
     opt("new_version", Type::Uint),
     opt("bytes", Type::Uint),
     req("vouched", Type::Bool),
+    // What runs, or what would be added, cannot reach the network (ADR-0068).
+    req("sealed", Type::Bool),
 ];
 
 macro_rules! commands {
@@ -497,7 +499,8 @@ pub const COMMANDS: &[Command] = commands! {
     "apps.remove" => [req("app", Type::Str), req("confirm", Type::Bool)] -> &[], [],
         "Take an app off this device. Its records stay in the circle.";
     "apps.add_file" => [req("path", Type::Str)]
-        -> &[req("app", Type::Str), req("version", Type::Uint), req("publisher", Type::Str)],
+        -> &[req("app", Type::Str), req("version", Type::Uint), req("publisher", Type::Str),
+             req("sealed", Type::Bool)],
         ["progress"],
         "Put a carried app file (`.kibapp`) into the circle. Installing is still each person's choice.";
     "apps.vouch" => [req("app", Type::Str)] -> &[], [],
@@ -608,6 +611,7 @@ pub const ERRORS: &[ErrorCode] = errors! {
     "app.other_publisher" => [], "Made by another publisher than the one trusted here.";
     "app.damaged" => [], "A signature or a file does not check out.";
     "app.older" => [], "Older than what this device already had.";
+    "app.unsealed" => [], "A web page offered where a sealed app runs.";
     "app.waiting" => ["files"], "Some files have not arrived yet.";
     "app.stopped" => [], "An admin stopped this version.";
     "app.withdrawn" => [], "An admin took this app away.";

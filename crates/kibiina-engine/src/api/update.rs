@@ -73,7 +73,9 @@ fn refused(r: Refusal) -> Failure {
             eprintln!("kibiina-engine: a damaged update: {why}");
             Failure::new("update.damaged")
         }
-        Refusal::FileMismatch(_) | Refusal::OtherApp { .. } => Failure::new("update.damaged"),
+        Refusal::FileMismatch(_) | Refusal::OtherApp { .. } | Refusal::Unsealed => {
+            Failure::new("update.damaged")
+        }
         Refusal::OlderThanSeen { .. }
         | Refusal::AlreadyCurrent
         | Refusal::WentBackFrom { .. }
