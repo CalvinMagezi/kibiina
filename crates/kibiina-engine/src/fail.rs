@@ -84,15 +84,6 @@ fn storage(why: &str) -> &'static str {
     }
 }
 
-/// A file the person asked to read could not be read. A folder given where a
-/// file is wanted is a file that is not there.
-pub(crate) fn reading(e: &io::Error) -> Failure {
-    match e.kind() {
-        io::ErrorKind::IsADirectory => Failure::new("file.not_found"),
-        _ => file(e),
-    }
-}
-
 /// A file the person named could not be read or written.
 pub(crate) fn file(e: &io::Error) -> Failure {
     match e.kind() {

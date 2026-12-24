@@ -45,11 +45,15 @@ fn count(p: &Profile) -> Result<usize, Failure> {
 
 /// A whole `.circle` file, within the size the engine takes.
 pub(crate) fn read_bundle(from: &Path) -> Result<Vec<u8>, Failure> {
-    let f = std::fs::File::open(from).map_err(|e| fail::reading(&e))?;
+    // Asked first: Windows says "not allowed" for opening a folder.
+    if from.is_dir() {
+        return Err(Failure::new("file.not_found"));
+    }
+    let f = std::fs::File::open(from).map_err(|e| fail::file(&e))?;
     let mut bytes = Vec::new();
     f.take(MAX_BUNDLE + 1)
         .read_to_end(&mut bytes)
-        .map_err(|e| fail::reading(&e))?;
+        .map_err(|e| fail::file(&e))?;
     if bytes.len() as u64 > MAX_BUNDLE {
         return Err(Failure::new("file.too_large"));
     }
@@ -59,6 +63,9 @@ pub(crate) fn read_bundle(from: &Path) -> Result<Vec<u8>, Failure> {
 pub(crate) fn export(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure> {
     let to = absolute(p, "to")?;
     let prof = circle(w)?;
+    if to.is_dir() {
+        return Err(Failure::new("file.exists"));
+    }
     cx.progress("write");
     let bytes = prof.export().map_err(|e| fail::of(&e))?;
     let records = count(prof)?;
