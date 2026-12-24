@@ -22,6 +22,7 @@ pub mod client;
 pub mod find;
 pub mod http;
 pub mod lan;
+pub mod pair;
 pub mod pq;
 pub mod roster;
 pub mod secrets;

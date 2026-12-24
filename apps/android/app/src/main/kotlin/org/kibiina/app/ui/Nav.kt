@@ -1,15 +1,20 @@
 package org.kibiina.app.ui
 
+import android.app.Activity
 import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.text.format.DateUtils
 import org.json.JSONObject
+import org.kibiina.app.EXTRA_SCANNED
+import org.kibiina.app.EXTRA_SCAN_KIND
 import org.kibiina.app.KibiinaApp
 import org.kibiina.app.MainActivity
+import org.kibiina.app.ScanActivity
 import org.kibiina.app.engine.Engine
 import org.kibiina.app.engine.EngineError
 import org.kibiina.app.engine.Reply
@@ -17,6 +22,7 @@ import org.kibiina.app.engine.State
 import org.kibiina.app.engine.Stopped
 import org.kibiina.app.logic.InviteFlow
 import org.kibiina.app.logic.JoinFlow
+import org.kibiina.app.logic.ScanKind
 import org.kibiina.app.logic.Task
 import org.kibiina.app.logic.Words
 import org.kibiina.app.screens.Setup
@@ -378,6 +384,33 @@ class Nav(val app: KibiinaApp) : Engine.Observer {
         render()
     }
 
+    /** False on a phone with no camera: then there is no button to scan with. */
+    val canScan: Boolean get() = app.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+
+    /** Point the camera at a code. [done] is not called when the person gives up. */
+    fun scan(kind: ScanKind, done: (String) -> Unit) {
+        val intent = Intent(app, ScanActivity::class.java).putExtra(EXTRA_SCAN_KIND, kind.name)
+        pick(intent) { result, data ->
+            val text = data?.getStringExtra(EXTRA_SCANNED)
+            if (result == Activity.RESULT_OK && text != null) done(text)
+        }
+    }
+
+    fun allowed(permission: String): Boolean = app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    /** What to do once the system's question is answered with a yes. */
+    private var onAllowed: Pair<String, () -> Unit>? = null
+
+    /** Ask for one permission, and go on with [then] if it is given. */
+    fun permission(name: String, then: () -> Unit) {
+        if (allowed(name)) {
+            then()
+            return
+        }
+        onAllowed = name to then
+        permissions(name)
+    }
+
     /** Ask the system for permissions, then redraw. */
     fun permissions(vararg names: String) {
         val a = activity ?: return
@@ -387,6 +420,10 @@ class Nav(val app: KibiinaApp) : Engine.Observer {
 
     fun answered() {
         awayForSystem = false
+        onAllowed?.let { (name, then) ->
+            onAllowed = null
+            if (allowed(name)) then()
+        }
         render()
     }
 

@@ -4,6 +4,8 @@
 //! a mistyped or cut-off code is caught before anything is done with it. The
 //! check is not security: invites carry only sealed keys and public values.
 
+use std::net::{IpAddr, SocketAddr};
+
 use kibiina_core::cbor::{Dec, Enc};
 use kibiina_core::crypto::Hasher;
 use kibiina_core::error::Error;
@@ -285,6 +287,89 @@ impl Invite {
     }
 }
 
+/// What a pairing QR code holds (ADR-0053): a one time secret, the key the
+/// inviting device answers with, and where it listens. No name and no circle,
+/// and short, so that a cheap camera reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ticket {
+    pub secret: [u8; 32],
+    pub inviter: [u8; 32],
+    pub addresses: Vec<SocketAddr>,
+}
+
+/// The most ways in one ticket lists.
+pub const MAX_TICKET_ADDRESSES: usize = 4;
+const TICKET_VERSION: u64 = 1;
+
+impl Ticket {
+    /// One group with no dashes: every character left is in the set QR packs
+    /// tightly once it is in capitals.
+    pub fn to_code(&self, hasher: &dyn Hasher) -> String {
+        let mut e = Enc::new();
+        e.array(4)
+            .uint(TICKET_VERSION)
+            .bytes(&self.secret)
+            .bytes(&self.inviter);
+        let n = self.addresses.len().min(MAX_TICKET_ADDRESSES);
+        e.array(n as u64);
+        for a in self.addresses.iter().take(n) {
+            e.array(2);
+            match a.ip() {
+                IpAddr::V4(v) => e.bytes(&v.octets()),
+                IpAddr::V6(v) => e.bytes(&v.octets()),
+            };
+            e.uint(u64::from(a.port()));
+        }
+        let mut all = e.finish();
+        let sum = check(hasher, "pair", &all);
+        all.extend_from_slice(&sum);
+        format!("kib1-pair-{}", base32_encode(&all))
+    }
+
+    pub fn from_code(hasher: &dyn Hasher, code: &str) -> Result<Self, Error> {
+        let body = unwrap_code(hasher, "pair", code)?;
+        let mut d = Dec::new(&body);
+        if d.array()? != 4 {
+            return Err(Error::BadEncoding("made by another version"));
+        }
+        if d.uint()? != TICKET_VERSION {
+            return Err(Error::BadEncoding("made by another version"));
+        }
+        let secret = d.bytes_exact::<32>()?;
+        let inviter = d.bytes_exact::<32>()?;
+        let n = d.array()?;
+        if n == 0 || n > MAX_TICKET_ADDRESSES as u64 {
+            return Err(Error::BadEncoding("ticket addresses"));
+        }
+        let mut addresses = Vec::new();
+        for _ in 0..n {
+            if d.array()? != 2 {
+                return Err(Error::BadEncoding("ticket address shape"));
+            }
+            let raw = d.bytes(16)?;
+            let ip = if let Ok(v4) = <[u8; 4]>::try_from(raw) {
+                IpAddr::from(v4)
+            } else {
+                IpAddr::from(
+                    <[u8; 16]>::try_from(raw)
+                        .map_err(|_| Error::BadEncoding("ticket address length"))?,
+                )
+            };
+            let port = u16::try_from(d.uint()?)
+                .ok()
+                .filter(|p| *p != 0)
+                .ok_or(Error::BadEncoding("ticket port"))?;
+            addresses.push(SocketAddr::new(ip, port));
+        }
+        d.end()?;
+        Ok(Self {
+            secret,
+            inviter,
+            addresses,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,6 +397,48 @@ mod tests {
         }
         assert!(base32_decode("abc!").is_none());
         assert!(base32_decode("b").is_none(), "non-zero padding bits");
+    }
+
+    #[test]
+    fn a_ticket_round_trips_and_stays_small_enough_for_a_cheap_camera() {
+        let h = Sha256Hasher;
+        let t = Ticket {
+            secret: [7; 32],
+            inviter: [9; 32],
+            addresses: vec![
+                "192.168.43.1:40123".parse().unwrap(),
+                "10.1.2.3:40123".parse().unwrap(),
+            ],
+        };
+        let code = t.to_code(&h);
+        assert!(code.starts_with("kib1-pair-"));
+        assert!(code.len() <= 160, "{}", code.len());
+        // Every character of the capitals is in QR's tight set.
+        assert!(
+            code.to_uppercase()
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+        );
+        assert_eq!(Ticket::from_code(&h, &code).unwrap(), t);
+        // As a scanner hands it over.
+        assert_eq!(Ticket::from_code(&h, &code.to_uppercase()).unwrap(), t);
+        assert!(JoinRequest::from_code(&h, &code).is_err());
+        assert!(Ticket::from_code(&h, &code[..code.len() - 3]).is_err());
+        let six = Ticket {
+            addresses: vec!["[fd00::1]:9".parse().unwrap()],
+            ..t.clone()
+        };
+        assert_eq!(Ticket::from_code(&h, &six.to_code(&h)).unwrap(), six);
+        // A later shape says so, and is not read as damage.
+        let mut e = Enc::new();
+        e.array(4).uint(2);
+        let mut body = e.finish();
+        body.extend_from_slice(&[0x40, 0x40, 0x80]);
+        let later = wrap(&h, "pair", body);
+        assert_eq!(
+            Ticket::from_code(&h, &later),
+            Err(Error::BadEncoding("made by another version"))
+        );
     }
 
     #[test]

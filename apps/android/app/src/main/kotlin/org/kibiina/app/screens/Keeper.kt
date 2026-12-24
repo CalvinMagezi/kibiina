@@ -7,6 +7,7 @@ import org.kibiina.app.logic.longOrNull
 import org.kibiina.app.logic.objects
 import org.kibiina.app.logic.strings
 import org.kibiina.app.logic.stringOrNull
+import org.kibiina.app.logic.ScanKind
 import org.kibiina.app.ui.Page
 import org.kibiina.app.ui.Screen
 import org.kibiina.app.ui.Sign
@@ -208,6 +209,14 @@ class LinkScreen : Screen() {
             page.secondary(words["screen.doctor.ask_keeper"], !working) { check() }
         }
         button = page.main(words["screen.common.continue"], line.text.isNotBlank() && !working) { set() }
+        if (nav.canScan) {
+            page.secondary(words["screen.link.scan"], !working) {
+                nav.scan(ScanKind.KEEPER) {
+                    line.text = it
+                    set()
+                }
+            }
+        }
     }
 
     private fun set() {

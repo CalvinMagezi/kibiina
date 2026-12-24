@@ -76,7 +76,7 @@ class FlowTest {
         val join = onMain { JoinFlow(engine).also { flow = it } }
         onMain { join.start("kibiina-example-ticket-not-real", "New phone") }
         until("both numbers are shown") { join.stage == JoinFlow.Stage.NUMBER }
-        assertEquals("482 913", onMain { join.checkNumber })
+        assertEquals("4829 1300 5521 0764", onMain { join.checkNumber })
         onMain { join.confirm(true) }
         until("the records arrive") { join.stage == JoinFlow.Stage.DONE }
         assertEquals("Example farm", onMain { join.circleName })
@@ -101,7 +101,7 @@ class FlowTest {
         val invite = onMain { InviteFlow(engine).also { flow = it } }
         onMain { invite.start() }
         until("someone asks to come in") { invite.stage == InviteFlow.Stage.ASKED }
-        assertEquals("482 913", onMain { invite.asked?.checkNumber })
+        assertEquals("4829 1300 5521 0764", onMain { invite.asked?.checkNumber })
         assertTrue(onMain { invite.qrRows.isNotEmpty() })
         onMain { invite.approve() }
         until("they are added") { invite.stage == InviteFlow.Stage.DONE }

@@ -8,6 +8,20 @@ You need: a device that is already in the circle, the new device, and one
 shared folder both can reach (Dropbox, Google Drive, OneDrive, iCloud, a shared
 drive or a USB disk). Whoever runs that folder sees only scrambled files.
 
+## In the same room: one code
+
+When both devices are on the same Wi-Fi, or one shares a hotspot with the
+other, no file is needed (ADR-0053).
+
+1. On the device that looks after the circle: `kibiina pair` (add `--role` for
+   another role). It shows a code to scan, and the same code as text.
+2. On the new device: `kibiina pair <the code> --label "Field phone"`.
+3. Both show the same number. Read it to each other and say `y` on both.
+
+The new device is in, with the records and the keeper's line. In the Android
+app, choose to join and point the camera at the code. Far apart, or no shared
+network: use the files below.
+
 ## The five steps
 
 **1. On the new device, get the command.**

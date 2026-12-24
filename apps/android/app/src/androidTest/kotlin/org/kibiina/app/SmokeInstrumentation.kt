@@ -10,6 +10,7 @@ import org.kibiina.app.engine.Reply
 import org.kibiina.app.logic.Device
 import org.kibiina.app.logic.Installed
 import org.kibiina.app.logic.Record
+import org.kibiina.app.logic.ScanKind
 import org.kibiina.app.screens.*
 import org.kibiina.app.system.Install
 import org.kibiina.app.ui.Screen
@@ -20,7 +21,7 @@ import java.util.concurrent.TimeUnit
 /**
  * The steps `scripts/android-emulator-test.sh` runs inside the app on an emulator, with nothing
  * but the platform: no test libraries. `step=make` makes a circle and a record, `step=check`
- * finds them again after the phone restarted. `step=walk` draws every screen on a real Android,
+ * finds them again after the phone restarted. `step=scan` opens the camera. `step=walk` draws every screen on a real Android,
  * so that one that cannot be drawn fails here; `-e shots 1` also saves a picture of each.
  * `step=install -e version N` hands `cache/next.apk`, build N, to Android's installer.
  */
@@ -43,8 +44,9 @@ class SmokeInstrumentation : Instrumentation() {
                 "make" -> make(app)
                 "check" -> check(app)
                 "walk" -> walk(app)
+                "scan" -> scan()
                 "install" -> install(app)
-                else -> error("say -e step make, check, walk or install")
+                else -> error("say -e step make, check, walk, scan or install")
             }
             finish(Activity.RESULT_OK, out)
         } catch (e: Throwable) {
@@ -171,6 +173,26 @@ class SmokeInstrumentation : Instrumentation() {
             app.nav.reset()
             activity.finish()
         }
+    }
+
+    /**
+     * The camera really opens and frames reach the reader, on a real Android. With
+     * `-e code <start>` the camera must also be looking at a code that starts so.
+     */
+    private fun scan() {
+        val wanted = arguments.getString("code")
+        val open = Intent(targetContext, ScanActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra(EXTRA_SCAN_KIND, ScanKind.PAIR.name)
+        val activity = startActivitySync(open) as ScanActivity
+        val end = System.currentTimeMillis() + 120_000
+        while (activity.frames < 5 || (wanted != null && !activity.isFinishing)) {
+            check(System.currentTimeMillis() < end) {
+                "the camera gave ${activity.frames} frames" + if (wanted != null) " and no code" else ""
+            }
+            Thread.sleep(200)
+        }
+        runOnMainSync { activity.finish() }
     }
 
     private fun save(to: File) {
