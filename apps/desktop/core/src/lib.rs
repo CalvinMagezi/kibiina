@@ -16,6 +16,8 @@ pub mod paths;
 pub mod prefs;
 pub mod relay;
 pub mod sentence;
+pub mod setup;
 pub mod supervisor;
 pub mod system;
+pub mod update;
 pub mod words;

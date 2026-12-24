@@ -228,19 +228,6 @@ class WordsScreen(private val startNew: Boolean = false) : Screen() {
     }
 }
 
-/** What version this is. Updates arrive by the keeper or a file (T12). */
-class UpdatesScreen : Screen() {
-    override val route = "updates"
-
-    override fun render(page: Page) {
-        page.back(words["screen.common.back"]) { nav.pop() }
-        page.title(words["screen.more.updates"])
-        page.body(words["screen.updates.version", "version" to versionName()])
-    }
-
-    private fun versionName(): String = nav.app.packageManager.getPackageInfo(nav.app.packageName, 0).versionName.orEmpty()
-}
-
 /** Each check the engine runs, with a fix where the app can give one. */
 class DoctorScreen : Screen() {
     override val route = "doctor"

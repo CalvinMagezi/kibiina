@@ -1,0 +1,193 @@
+name: app-release
+# Builds the app for people and puts the files on a DRAFT release (ADR-0057). Nothing here holds
+# a signing key: the owner downloads the files, signs them on their own offline machine with
+# scripts/app-release.sh, and publishes. See docs/app/UPDATES.md.
+#   git tag app-v1234 && git push origin app-v1234   makes a draft release
+#   Run workflow (Actions tab)                       a dry run: builds, publishes nothing
+#
+# Each system is its own road: none waits for another, and none is a required check. GitHub is
+# often short of Mac runners, and that must never hold back the Android or Windows files (and
+# nothing here may hold back the command's own release, release.yml).
+on:
+  push:
+    tags: ['app-v[0-9]*']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  prepare:
+    name: 'App release: number and draft'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write # makes the draft release, tags only
+    outputs:
+      build: ${{ steps.number.outputs.build }}
+      rust: ${{ steps.number.outputs.rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the build number counts commits, and the guard needs main
+      - name: The tagged commit is on main
+        if: github.ref_type == 'tag'
+        run: |
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "the tagged commit is not on main: merge it first, then tag" >&2
+            exit 1
+          fi
+      # A release built with no publisher in it could never update itself.
+      - name: The publisher is recorded
+        if: github.ref_type == 'tag'
+        run: |
+          if ! grep -qE '^[0-9a-fA-F ]{64,}$' release/publisher.pin; then
+            echo "record the publisher fingerprint in release/publisher.pin first (docs/app/UPDATES.md)" >&2
+            exit 1
+          fi
+      - name: The build number and compiler
+        id: number
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          build="$(./scripts/build-number.sh)"
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "app-v$build" ]; then
+            echo "tag this commit app-v$build, its build number, not $REF_NAME" >&2
+            exit 1
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          rust="$(cat release/rust-version)"
+          echo "rust=$rust" >> "$GITHUB_OUTPUT"
+      - name: Make the draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" --draft --prerelease --verify-tag --repo "$GITHUB_REPOSITORY" \
+            --title "Kibiina app $TAG" \
+            --notes "Unsigned builds. Before publishing: sign them offline with scripts/app-release.sh (docs/app/UPDATES.md). Do not hand these files to anyone as they are."
+
+  android:
+    name: 'App release: Android'
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write # uploads to the draft release, tags only
+    env:
+      NDK_VERSION: "27.3.13750724"
+      KIBIINA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: ${{ needs.prepare.outputs.rust }}
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - name: The Android NDK, one named version
+        run: |
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          [ -d "$ndk" ] || { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          echo "ndk=$ndk"
+      - name: Build the engine and the app, unsigned
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$NDK_VERSION"
+          ./scripts/build-android-engine.sh
+          ./scripts/gradle.sh --no-daemon -p apps/android :app:assembleRelease
+          mkdir -p dist
+          cp apps/android/app/build/outputs/apk/release/app-release-unsigned.apk dist/kibiina-unsigned.apk
+          (cd dist && sha256sum kibiina-unsigned.apk > SHA256SUMS-android)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-release-android
+          path: dist
+          if-no-files-found: error
+      - name: Put it on the draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY"
+
+  windows:
+    name: 'App release: Windows'
+    needs: prepare
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: write # uploads to the draft release, tags only
+    env:
+      KIBIINA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: ${{ needs.prepare.outputs.rust }}
+      - name: Build the app
+        shell: bash
+        run: |
+          ./apps/desktop/package.sh --target x86_64-pc-windows-msvc --out dist
+          (cd dist && sha256sum kibiina-app.exe > SHA256SUMS-windows)
+      - name: Install and remove it as a person would
+        shell: pwsh
+        run: ./scripts/windows-install-test.ps1 -Program dist/kibiina-app.exe
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-release-windows
+          path: dist
+          if-no-files-found: error
+      - name: Put it on the draft release
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist/kibiina-app.exe dist/SHA256SUMS-windows --repo "$GITHUB_REPOSITORY"
+
+  macos:
+    name: 'App release: macOS'
+    needs: prepare
+    runs-on: macos-15
+    timeout-minutes: 60
+    permissions:
+      contents: write # uploads to the draft release, tags only
+    env:
+      KIBIINA_BUILD_NUMBER: ${{ needs.prepare.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: ${{ needs.prepare.outputs.rust }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build the disk images and the app folders for updates
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            ./apps/desktop/package.sh --target "$target" --out dist
+          done
+          # An update replaces the app folder itself, so it travels as that folder.
+          for chip in apple-chip intel; do
+            mnt="$(mktemp -d)"
+            hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" "dist/Kibiina-$chip.dmg"
+            tar -C "$mnt" -cf "dist/Kibiina-$chip.app.tar" Kibiina.app
+            hdiutil detach -quiet "$mnt"
+          done
+          (cd dist && shasum -a 256 Kibiina-*.dmg Kibiina-*.app.tar > SHA256SUMS-macos)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-release-macos
+          path: dist
+          if-no-files-found: error
+      - name: Put them on the draft release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY"

@@ -96,6 +96,9 @@ them, so two admins who stop different versions both win.
 When what runs changes on a device (a stop, a step back), a page left open
 loses its key and cannot read or write until it is opened again.
 
+An admin's say covers circle apps only. It does not reach Kibiina's own builds
+(ADR-0057): they are not offered as apps, and their updates ignore it.
+
 ## What this does not protect against
 
 - **A publisher who means harm**, pinned by the person or the admin. The box

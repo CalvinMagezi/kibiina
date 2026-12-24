@@ -16,11 +16,13 @@ import org.kibiina.app.engine.Reply
 import org.kibiina.app.engine.State
 import org.kibiina.app.engine.Stopped
 import org.kibiina.app.logic.DeviceSecret
+import org.kibiina.app.logic.Installed
 import org.kibiina.app.logic.PhoneState
 import org.kibiina.app.logic.Words
 import org.kibiina.app.system.KeepService
 import org.kibiina.app.system.KeystoreSealer
 import org.kibiina.app.system.PhoneWatch
+import org.kibiina.app.system.ourBuild
 import org.kibiina.app.ui.Nav
 import java.io.File
 import java.security.SecureRandom
@@ -54,6 +56,18 @@ class KibiinaApp : Application() {
     /** The screens. Made when the first one is wanted: the service needs none. */
     val nav: Nav by lazy { Nav(this).also { it.locked = appLock } }
 
+    /** What Android last said about an install, or null. */
+    var installOutcome: Installed? = null
+
+    /** A version that will never install is put aside, so it is not offered again. */
+    fun installSaid(version: Long, outcome: Installed) {
+        installOutcome = outcome
+        if (outcome == Installed.BAD) {
+            engine.request("update.failed", JSONObject().put("version", version)) {}
+        }
+        nav.render()
+    }
+
     /** Where the engine keeps this device's records and keys. Never backed up. */
     val home: File get() = File(noBackupFilesDir, "home")
 
@@ -73,6 +87,7 @@ class KibiinaApp : Application() {
             launch = ::launchEngine,
             secret = secret::get,
             appVersion = packageManager.getPackageInfo(packageName, 0).versionName ?: "0",
+            appBuild = ourBuild(this),
             scheduler = scheduler,
             deliver = Executor { main.post(it) },
             log = ::keepLog,

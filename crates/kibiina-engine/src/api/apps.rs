@@ -23,6 +23,7 @@ use crate::json::Json;
 use crate::road::{self, Watched};
 use crate::schedule::Network;
 use crate::serve::{Message, Worker, held};
+use crate::update::is_own_release;
 
 /// The largest `.kibapp` file read: every file of a release at its limit, and
 /// room for the signatures and key changes.
@@ -82,19 +83,11 @@ fn circle(w: &mut Worker) -> Result<&mut Profile, Failure> {
     w.profile()
 }
 
-/// The release names of Kibiina's own builds (ADR-0057). They travel through a
-/// circle like any release, but they are not apps to run inside it.
-// Once the packaging work is in, use `update::is_own_release` instead.
-const OUR_BUILDS: [&str; 4] = [
-    "kibiina-android",
-    "kibiina-windows-x86-64",
-    "kibiina-macos-apple-chip",
-    "kibiina-macos-intel",
-];
-
 fn app_name(p: &Json) -> Result<String, Failure> {
     let name = text(p, "app");
-    if OUR_BUILDS.contains(&name) {
+    // Our own builds travel through a circle like any release (ADR-0057), but
+    // they are not apps to run inside it.
+    if is_own_release(name) {
         return Err(Failure::new("app.unknown"));
     }
     check_app_name(name)
@@ -251,7 +244,7 @@ pub(crate) fn list(w: &mut Worker) -> Result<Json, Failure> {
     let choices = prof.app_choices().map_err(|e| fail::of(&e))?;
     let mut all = folders(prof);
     all.extend(offers.keys().cloned());
-    all.retain(|app| !OUR_BUILDS.contains(&app.as_str()));
+    all.retain(|app| !is_own_release(app));
     let mut apps = Vec::new();
     for app in all {
         let none = Vec::new();

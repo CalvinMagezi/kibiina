@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import org.kibiina.app.freeBytes
 import org.kibiina.app.logic.looksLikeApp
 import java.io.File
@@ -36,11 +37,18 @@ fun incomingFile(intent: Intent): Uri? {
     return uri?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT }
 }
 
+/** The name the other app gave the file, when it says. */
+fun incomingName(context: Context, from: Uri): String? = runCatching {
+    context.contentResolver.query(from, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        if (it.moveToFirst()) it.getString(0) else null
+    }
+}.getOrNull()
+
 /** Copy it into the app's cache, so the engine can read it by path. Off the main thread. */
-fun copyIncoming(context: Context, from: Uri): File {
+fun copyIncoming(context: Context, from: Uri, name: String = "in.circle"): File {
     val folder = File(context.cacheDir, "incoming")
     folder.mkdirs()
-    val to = File(folder, "in.circle")
+    val to = File(folder, name)
     val room = minOf(MOST, freeBytes(folder) - SPARE)
     var copied = 0L
     try {

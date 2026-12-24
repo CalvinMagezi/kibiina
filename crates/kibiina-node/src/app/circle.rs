@@ -39,6 +39,16 @@ const MAGIC: &str = "kibiina-app-entry/1";
 /// Entries are at most 1 MiB (spec 03). A release leaves room for the signatures.
 const MAX_PAYLOAD: usize = 900 << 10;
 
+type Candidates = Vec<(Checked, Vec<BlobRef>)>;
+
+/// The releases of the highest version a device would take, with the file
+/// references each was carried with, and why others were passed over.
+struct Found {
+    /// The version, and each copy of it with its file references.
+    newest: Option<(u64, Candidates)>,
+    reasons: Vec<String>,
+}
+
 /// A release found in the circle.
 #[derive(Debug, Clone)]
 pub struct Offer {
@@ -160,15 +170,12 @@ pub struct Offered {
     pub bytes: u64,
 }
 
-/// The newest valid release, with every copy of it the circle carries.
-struct Found {
-    version: u64,
-    candidates: Vec<(Checked, Vec<BlobRef>)>,
-}
-
 /// Signature checks one member's releases may fail before the rest of theirs
 /// are not looked at (G-238). An honest device never fails one.
 const BAD_SIGNATURES_PER_AUTHOR: usize = 4;
+/// Copies of one release from one member that are tried. An honest device
+/// writes a fresh one after a key change, so the newest are kept (G-659).
+const COPIES_PER_AUTHOR: usize = 4;
 
 /// Say each reason once, with how often, so junk cannot fill the screen.
 fn tally(reasons: &[String]) -> Vec<String> {
@@ -360,6 +367,34 @@ impl Profile {
         store: Option<&dyn BlindStore>,
         pin: Option<[u8; 32]>,
     ) -> Result<UpdateReport, Refusal> {
+        self.app_settle(inst)?;
+        let stopped = self.app_stopped(inst)?;
+        self.app_take(inst, store.as_slice(), pin, &stopped)
+    }
+
+    /// The update of Kibiina's own builds (ADR-0057): several places to look
+    /// for the pieces, tried in order, so put the ones that cost no data first.
+    /// An admin's say on circle apps does not reach these builds.
+    pub fn app_update_over(
+        &self,
+        inst: &Installer,
+        stores: &[&dyn BlindStore],
+        pin: Option<[u8; 32]>,
+    ) -> Result<UpdateReport, Refusal> {
+        self.app_take(inst, stores, pin, &BTreeSet::new())
+    }
+
+    fn app_take(
+        &self,
+        inst: &Installer,
+        stores: &[&dyn BlindStore],
+        pin: Option<[u8; 32]>,
+        stopped: &BTreeSet<u64>,
+    ) -> Result<UpdateReport, Refusal> {
+        let Found {
+            newest,
+            mut reasons,
+        } = self.app_newest(inst, pin, stopped)?;
         let mut report = UpdateReport {
             outcome: Outcome::UpToDate,
             fetched_bytes: 0,
@@ -367,18 +402,25 @@ impl Profile {
             passed_over: Vec::new(),
             missed: false,
         };
-        let mut reasons = Vec::new();
-        let Some(found) = self.app_newest(inst, pin, &mut reasons)? else {
+        let Some((_, candidates)) = newest else {
             report.passed_over = tally(&reasons);
             return Ok(report);
         };
-        let candidates = found.candidates;
         // The same release may be in the circle more than once, carried by
-        // different devices. One with wrong references must not block another.
+        // different devices. One with wrong references must not block another,
+        // and nor must one that points at pieces no place holds (G-658).
         let mut last = None;
+        let mut waiting: Option<(usize, UpdateReport)> = None;
         for (checked, blobs) in candidates {
-            match self.app_fetch(inst, store, &checked, &blobs, &mut report) {
+            match self.app_fetch(inst, stores, &checked, &blobs, &mut report) {
                 Ok(()) => {
+                    if let Outcome::Waiting { files, .. } = report.outcome {
+                        if waiting.as_ref().is_none_or(|(n, _)| files < *n) {
+                            waiting = Some((files, report.clone()));
+                        }
+                        report.outcome = Outcome::UpToDate;
+                        continue;
+                    }
                     report.passed_over = tally(&reasons);
                     return Ok(report);
                 }
@@ -392,22 +434,79 @@ impl Profile {
                 }
             }
         }
-        Err(last.unwrap_or(Refusal::MissingFiles(0)))
+        match waiting {
+            // A place that could not be read may be why the pieces were not
+            // found: that is what the person needs to hear.
+            Some((_, mut waiting)) if !matches!(last, Some(Refusal::Road(_))) => {
+                waiting.passed_over = tally(&reasons);
+                Ok(waiting)
+            }
+            _ => Err(last.unwrap_or(Refusal::MissingFiles(0))),
+        }
+    }
+
+    /// The newest release in the circle that this device would take, without
+    /// fetching anything: its number, and the plain bytes of the files not here
+    /// yet. `None` when there is nothing newer.
+    pub fn app_peek(
+        &self,
+        inst: &Installer,
+        pin: Option<[u8; 32]>,
+    ) -> Result<Option<(u64, u64)>, Refusal> {
+        let next = self.app_first(inst, pin, &BTreeSet::new())?;
+        Ok(next.map(|n| (n.version, n.bytes)))
+    }
+
+    /// [`Profile::app_peek`] for a circle app: never a version an admin stopped.
+    pub fn app_next(
+        &self,
+        inst: &Installer,
+        pin: Option<[u8; 32]>,
+    ) -> Result<Option<Next>, Refusal> {
+        self.app_settle(inst)?;
+        self.app_first(inst, pin, &self.app_stopped(inst)?)
+    }
+
+    fn app_first(
+        &self,
+        inst: &Installer,
+        pin: Option<[u8; 32]>,
+        stopped: &BTreeSet<u64>,
+    ) -> Result<Option<Next>, Refusal> {
+        let found = self.app_newest(inst, pin, stopped)?;
+        Ok(found.newest.and_then(|(version, c)| {
+            let (checked, _) = c.first()?;
+            Some(Next {
+                version,
+                bytes: inst.missing(checked).iter().map(|f| f.size).sum(),
+                publisher: checked.opened.identity.fingerprint(),
+            })
+        }))
+    }
+
+    /// The versions of this app that the circle's admins stopped.
+    fn app_stopped(&self, inst: &Installer) -> Result<BTreeSet<u64>, Refusal> {
+        let mut choices = self
+            .app_choices()
+            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
+        Ok(choices
+            .remove(inst.app())
+            .map(|c| c.stopped)
+            .unwrap_or_default())
     }
 
     /// The publisher's key changes applied, and a version an admin stopped
     /// gone back from. Both only ever narrow what may run.
     pub fn app_settle(&self, inst: &Installer) -> Result<(), Refusal> {
-        let damaged = |e: Error| Refusal::Damaged(format!("{e:?}"));
-        inst.apply_changes(&self.app_changes().map_err(damaged)?)?;
-        let choices = self.app_choices().map_err(damaged)?;
-        let Some(chosen) = choices.get(inst.app()) else {
-            return Ok(());
+        let changes = self
+            .app_changes()
+            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
+        inst.apply_changes(&changes)?;
+        let stopped = self.app_stopped(inst)?;
+        let is_stopped = |i: Option<super::install::Installed>| {
+            i.is_some_and(|i| stopped.contains(&i.opened.manifest.version))
         };
-        let stopped = |i: Option<super::install::Installed>| {
-            i.is_some_and(|i| chosen.stopped.contains(&i.opened.manifest.version))
-        };
-        if stopped(inst.current()?) && !stopped(inst.previous()?) {
+        if is_stopped(inst.current()?) && !is_stopped(inst.previous()?) {
             match inst.rollback() {
                 Ok(_) | Err(Refusal::NothingBefore) => {}
                 Err(e) => return Err(e),
@@ -416,47 +515,24 @@ impl Profile {
         Ok(())
     }
 
-    /// What an update would take, without fetching or changing anything a
-    /// person would see. `None` when there is nothing newer.
-    pub fn app_next(
-        &self,
-        inst: &Installer,
-        pin: Option<[u8; 32]>,
-    ) -> Result<Option<Next>, Refusal> {
-        let mut reasons = Vec::new();
-        let Some(found) = self.app_newest(inst, pin, &mut reasons)? else {
-            return Ok(None);
-        };
-        Ok(found.candidates.first().map(|(c, _)| Next {
-            version: found.version,
-            bytes: inst.missing(c).iter().map(|f| f.size).sum(),
-            publisher: c.opened.identity.fingerprint(),
-        }))
-    }
-
-    /// Choose among the releases the circle carries. Changes nothing on the
-    /// device except by [`Profile::app_settle`].
+    /// The releases of the highest version this device would take, leaving out
+    /// the `stopped` ones.
     fn app_newest(
         &self,
         inst: &Installer,
         pin: Option<[u8; 32]>,
-        reasons: &mut Vec<String>,
-    ) -> Result<Option<Found>, Refusal> {
+        stopped: &BTreeSet<u64>,
+    ) -> Result<Found, Refusal> {
         // A key change comes first: it decides which releases count.
-        self.app_settle(inst)?;
         let changes = self
             .app_changes()
             .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
+        inst.apply_changes(&changes)?;
         let pin = pin.map(|p| follow(p, inst.app(), &changes).pin);
-        let stopped = self
-            .app_choices()
-            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?
-            .remove(inst.app())
-            .map(|c| c.stopped)
-            .unwrap_or_default();
         let (offers, unreadable) = self
             .app_offers()
             .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
+        let mut reasons = Vec::new();
         if unreadable > 0 {
             reasons.push(format!("{unreadable} entries that are not valid releases"));
         }
@@ -466,7 +542,10 @@ impl Profile {
         let mut no_pin = false;
         let mut bad: BTreeMap<DeviceId, usize> = BTreeMap::new();
         let mut checked_before: BTreeMap<Vec<u8>, Result<Checked, Refusal>> = BTreeMap::new();
-        let mut found: BTreeMap<u64, Vec<(Checked, Vec<BlobRef>)>> = BTreeMap::new();
+        let mut found: BTreeMap<u64, Candidates> = BTreeMap::new();
+        let mut ids: BTreeMap<u64, [u8; 32]> = BTreeMap::new();
+        let mut two_releases: BTreeSet<u64> = BTreeSet::new();
+        let mut copies: BTreeMap<(DeviceId, u64), usize> = BTreeMap::new();
         for o in offers.into_iter().rev() {
             // Cheap checks before the costly ones: which app, then whose keys.
             // Both are read unchecked here and checked again with the
@@ -504,10 +583,17 @@ impl Profile {
                         c.opened.manifest.version
                     ));
                 }
-                Ok(c) => found
-                    .entry(c.opened.manifest.version)
-                    .or_default()
-                    .push((c, o.blobs)),
+                Ok(c) => {
+                    let version = c.opened.manifest.version;
+                    if *ids.entry(version).or_insert(c.opened.id) != c.opened.id {
+                        two_releases.insert(version);
+                    }
+                    let n = copies.entry((o.author, version)).or_default();
+                    *n += 1;
+                    if *n <= COPIES_PER_AUTHOR {
+                        found.entry(version).or_default().push((c, o.blobs));
+                    }
+                }
                 Err(Refusal::AlreadyCurrent | Refusal::OlderThanSeen { .. }) => {}
                 Err(Refusal::NoPin) => no_pin = true,
                 Err(other) => {
@@ -523,27 +609,34 @@ impl Profile {
             // against: say so, never "up to date".
             return Err(Refusal::NoPin);
         }
-        let Some((version, candidates)) = found.into_iter().next_back() else {
-            return Ok(None);
+        let Some((version, mut candidates)) = found.into_iter().next_back() else {
+            return Ok(Found {
+                newest: None,
+                reasons,
+            });
         };
         // Two different releases under one number: the publisher made a mistake
         // or its key is in two hands. Take neither and say so.
-        let first = candidates[0].0.opened.id;
-        if candidates.iter().any(|(c, _)| c.opened.id != first) {
+        if two_releases.contains(&version) {
             reasons.push(Refusal::SameNumberOtherRelease { version }.to_string());
-            return Ok(None);
+            return Ok(Found {
+                newest: None,
+                reasons,
+            });
         }
-        Ok(Some(Found {
-            version,
-            candidates,
-        }))
+        // Oldest copy first: a copy made to mislead is made after the real one.
+        candidates.reverse();
+        Ok(Found {
+            newest: Some((version, candidates)),
+            reasons,
+        })
     }
 
     /// Fetch what is missing for one candidate and switch to it if all is here.
     fn app_fetch(
         &self,
         inst: &Installer,
-        store: Option<&dyn BlindStore>,
+        stores: &[&dyn BlindStore],
         checked: &Checked,
         blobs: &[BlobRef],
         report: &mut UpdateReport,
@@ -570,12 +663,10 @@ impl Profile {
             let bytes = if blob.chunks.is_empty() {
                 Vec::new()
             } else {
-                match self
-                    .keep_pieces(blob, store.as_slice())
-                    .map_err(|e| match e {
-                        Error::Storage(why) => Refusal::Road(why),
-                        other => Refusal::Damaged(format!("{other:?}")),
-                    })? {
+                match self.keep_pieces(blob, stores).map_err(|e| match e {
+                    Error::Storage(why) => Refusal::Road(why),
+                    other => Refusal::Damaged(format!("{other:?}")),
+                })? {
                     Some(p) => self
                         .blob_open(blob, &p)
                         .map_err(|e| Refusal::Damaged(format!("{e:?}")))?,
@@ -604,3 +695,7 @@ impl Profile {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "circle_tests.rs"]
+mod tests;

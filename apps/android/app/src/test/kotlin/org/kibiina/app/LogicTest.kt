@@ -13,8 +13,14 @@ import org.kibiina.app.logic.PhoneState
 import org.kibiina.app.logic.Sealer
 import org.kibiina.app.logic.Seen
 import org.kibiina.app.logic.Words
+import org.kibiina.app.logic.Installed
+import org.kibiina.app.logic.apkFits
 import org.kibiina.app.logic.folderPath
+import org.kibiina.app.logic.installed
+import org.kibiina.app.logic.isUpdateFile
 import org.kibiina.app.logic.timedNotices
+import org.kibiina.app.logic.updateState
+import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 
@@ -145,5 +151,35 @@ class LogicTest {
         assertNull(folderPath(own, "primary:a/../..", primary))
         assertNull(folderPath(own, "home:notes", primary))
         assertNull(folderPath("com.example.cloud.documents", "primary:a", primary))
+    }
+
+    @Test
+    fun onlyTheSignedNewerBuildOfThisAppIsHandedToAndroid() {
+        assertTrue(apkFits("org.kibiina.app", 10, "org.kibiina.app", 12, 12))
+        assertFalse(apkFits("org.kibiina.app", 10, "org.example.other", 12, 12))
+        assertFalse(apkFits("org.kibiina.app", 10, null, 12, 12))
+        assertFalse(apkFits("org.kibiina.app", 10, "org.kibiina.app", 10, 10))
+        assertFalse(apkFits("org.kibiina.app", 10, "org.kibiina.app", 11, 12))
+    }
+
+    @Test
+    fun whatAndroidAnswersDecidesWhatIsDone() {
+        assertEquals(Installed.ASK, installed(-1))
+        assertEquals(Installed.DECLINED, installed(3))
+        assertEquals(Installed.SPACE, installed(6))
+        for (bad in listOf(4, 5, 7)) assertEquals(Installed.BAD, installed(bad))
+        assertEquals(Installed.FAILED, installed(1))
+    }
+
+    @Test
+    fun theUpdateStateIsReadAndFilesAreToldApart() {
+        val found = updateState(JSONObject("""{"state":"found","build":3,"version":4,"bytes":9}"""))
+        assertTrue(found.newer)
+        assertEquals(4L, found.version)
+        assertFalse(updateState(JSONObject("""{"state":"none","build":3}""")).newer)
+        assertTrue(isUpdateFile("Kibiina-1060.KIBAPP"))
+        assertFalse(isUpdateFile("farm.circle"))
+        assertFalse(isUpdateFile("milk-log-2.kibapp"))
+        assertFalse(isUpdateFile(null))
     }
 }

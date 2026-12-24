@@ -14,6 +14,8 @@ on:
       - 'Cargo.lock'
       - 'scripts/build-android-engine.sh'
       - 'scripts/package.sh'
+      - 'scripts/build-number.sh'
+      - 'scripts/windows-install-test.ps1'
       - 'scripts/android-emulator-test.sh'
       - 'scripts/gradle.sh'
       - '.github/workflows/app.yml'
@@ -25,6 +27,8 @@ on:
       - 'Cargo.lock'
       - 'scripts/build-android-engine.sh'
       - 'scripts/package.sh'
+      - 'scripts/build-number.sh'
+      - 'scripts/windows-install-test.ps1'
       - 'scripts/android-emulator-test.sh'
       - 'scripts/gradle.sh'
       - '.github/workflows/app.yml'
@@ -64,9 +68,9 @@ jobs:
             # The checkout is the pull request merged into its base: its first parent is the base.
             files="$(git diff --name-only HEAD^1 HEAD)"
             shared='^(Cargo\.lock|\.github/workflows/app\.yml|apps/(strings|design)/)'
-            droid='^apps/android/|^scripts/(build-android-engine|android-emulator-test|gradle)\.sh$'
+            droid='^apps/android/|^scripts/(build-android-engine|android-emulator-test|gradle|build-number)\.sh$'
             grep -qE "$shared|$droid" <<<"$files" || android=false
-            grep -qE "$shared|^apps/desktop/|^scripts/package\.sh$" <<<"$files" || desktop=false
+            grep -qE "$shared|^apps/desktop/|^scripts/(package\.sh|build-number\.sh|windows-install-test\.ps1)$" <<<"$files" || desktop=false
           fi
           echo "android=$android" >> "$GITHUB_OUTPUT"
           echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
@@ -86,6 +90,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The build number counts the commits.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -99,9 +105,10 @@ jobs:
       - name: Build the engine for arm64 and 32-bit arm (16 KB pages, checked)
         run: ./scripts/build-android-engine.sh
       - name: Build the app
-        env:
-          KIBIINA_BUILD_NUMBER: ${{ github.run_number }}
-        run: ./scripts/gradle.sh --no-daemon -p apps/android :app:assembleLab
+        run: |
+          KIBIINA_BUILD_NUMBER="$(./scripts/build-number.sh)"
+          export KIBIINA_BUILD_NUMBER
+          ./scripts/gradle.sh --no-daemon -p apps/android :app:assembleLab
       # What is installed must be the very bytes that passed the 16 KB check, for both processors.
       - name: The APK holds the checked engine
         run: |
@@ -220,7 +227,13 @@ jobs:
           sudo udevadm trigger --name-match=kvm
       - name: Build the engine and the app for the emulator
         run: KIBIINA_ABIS=x86_64 ./scripts/build-android-engine.sh
-      - run: ./scripts/gradle.sh --no-daemon -p apps/android -Pkibiina.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
+      # Two builds: 1 is installed, and updates itself to 2 through Android's installer.
+      - name: The app as build 2, to update to, then as build 1
+        run: |
+          gradle() { ./scripts/gradle.sh --no-daemon -p apps/android -Pkibiina.abis=x86_64 "$@"; }
+          KIBIINA_BUILD_NUMBER=2 gradle :app:assembleDebug
+          cp apps/android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/app-next.apk"
+          gradle :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Start the emulator
         timeout-minutes: 15
         run: |
@@ -242,7 +255,7 @@ jobs:
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
           out=apps/android/app/build/outputs/apk
-          ./scripts/android-emulator-test.sh "$out/debug/app-debug.apk" "$out/androidTest/debug/app-debug-androidTest.apk"
+          ./scripts/android-emulator-test.sh "$out/debug/app-debug.apk" "$out/androidTest/debug/app-debug-androidTest.apk" "$RUNNER_TEMP/app-next.apk" 2
 
   # One Mac runner makes all three downloads: GitHub is often short of them.
   macos:
@@ -258,6 +271,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -304,9 +318,19 @@ jobs:
       # After the command's uploads, so a fault in the app never holds it back.
       - name: Build the desktop app, one disk image a chip
         run: |
+          KIBIINA_BUILD_NUMBER="$(./scripts/build-number.sh)"
+          export KIBIINA_BUILD_NUMBER
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
             ./apps/desktop/package.sh --target "$target" --out dist/app
           done
+          # What an update asks of a new build before putting it in place (ADR-0057), asked of
+          # the packed app as a person gets it.
+          mnt="$(mktemp -d)"
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" dist/app/Kibiina-apple-chip.dmg
+          cp -R "$mnt/Kibiina.app" "$RUNNER_TEMP/Kibiina.app"
+          hdiutil detach -quiet "$mnt"
+          "$RUNNER_TEMP/Kibiina.app/Contents/MacOS/kibiina-app" --self-check |
+            grep -qx "kibiina-app self-check ok build=$KIBIINA_BUILD_NUMBER"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kibiina-app-macos
@@ -331,6 +355,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: stable
@@ -357,8 +382,20 @@ jobs:
           retention-days: 30
       # After the command's upload, so a fault in the app never holds it back.
       - name: Build the desktop app
+        id: app
         shell: bash
-        run: ./apps/desktop/package.sh --target x86_64-pc-windows-msvc --out dist-app
+        run: |
+          KIBIINA_BUILD_NUMBER="$(./scripts/build-number.sh)"
+          export KIBIINA_BUILD_NUMBER
+          echo "build=$KIBIINA_BUILD_NUMBER" >> "$GITHUB_OUTPUT"
+          ./apps/desktop/package.sh --target x86_64-pc-windows-msvc --out dist-app
+      # The same file under its installer name, run for real: it installs itself, Windows reads
+      # its shortcut and lists it, and it removes itself again, leaving the records.
+      - name: Install and remove it as a person would
+        shell: pwsh
+        env:
+          KIBIINA_BUILD_NUMBER: ${{ steps.app.outputs.build }}
+        run: ./scripts/windows-install-test.ps1 -Program dist-app/kibiina-app.exe
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: kibiina-app-windows-x86_64
