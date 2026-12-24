@@ -17,7 +17,7 @@ use crate::road;
 use crate::serve::{App, Worker, held};
 
 /// What this engine can do, for `engine.hello`.
-pub const FEATURES: &[&str] = &["records", "files", "long_code", "updates"];
+pub const FEATURES: &[&str] = &["records", "files", "long_code", "pairing", "updates"];
 
 pub(crate) fn hello(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
     if super::number(p, "protocol") != u64::try_from(PROTOCOL).ok() {
@@ -144,6 +144,7 @@ fn empty(w: &mut Worker) -> Result<(), Failure> {
     let _front = w.hold_front();
     w.close();
     super::keeper::halt(w);
+    super::pair::forget(&w.shared);
     home::delete_own(&w.home()).map_err(|e| fail::file(&e))?;
     w.shared.generation.fetch_add(1, Ordering::SeqCst);
     w.shared.update_state(|s| {

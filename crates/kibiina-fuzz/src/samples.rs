@@ -14,6 +14,7 @@ use kibiina_core::membership::Control;
 use kibiina_core::role::Role;
 use kibiina_core::seal::LABEL_ENTRY_ID;
 use kibiina_crypto::Suite;
+use kibiina_net::pair::Msg;
 use kibiina_node::app::{KeyChange, PackInput, ReleaseKey, SpareKey, pack};
 use kibiina_node::blob::seal_blob;
 use kibiina_node::bundle::encode_bundle;
@@ -311,6 +312,32 @@ pub fn samples() -> Vec<Sample> {
         "get",
         b"GET /list?after=0 HTTP/1.1\r\nHost: hub.example\r\n\r\n".to_vec(),
     ));
+    let ticket = kibiina_node::code::Ticket {
+        secret: [0x5a; 32],
+        inviter: [0xa5; 32],
+        addresses: vec![
+            std::net::SocketAddr::from(([192, 0, 2, 7], 40123)),
+            std::net::SocketAddr::from(([0xfd00u16, 0, 0, 0, 0, 0, 0, 7], 40123)),
+        ],
+    }
+    .to_code(h);
+    out.push(s("ticket_text", "code", ticket.clone().into_bytes()));
+    let ticket_body = {
+        let t = ticket.strip_prefix("kib1-pair-").unwrap();
+        let all = kibiina_node::code::base32_decode(t).unwrap();
+        all[..all.len() - 4].to_vec()
+    };
+    out.push(s("ticket_body", "ticket", ticket_body));
+    for (name, m) in [
+        ("request", Msg::Request(req.to_code(h))),
+        ("yes", Msg::Confirm(true)),
+        ("head", Msg::Head(12)),
+        ("part", Msg::Part(vec![7; 12])),
+    ] {
+        out.push(s("pair_msg", name, m.encode()));
+    }
+    out.push(s("qr", "ticket", ticket.to_uppercase().into_bytes()));
+    out.push(s("qr", "line", b"khub://00ff@192.0.2.7:8787".to_vec()));
     out.push(s(
         "engine_line",
         "request",

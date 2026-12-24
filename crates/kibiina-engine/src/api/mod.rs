@@ -3,6 +3,7 @@
 pub(crate) mod circle;
 pub(crate) mod files;
 pub(crate) mod keeper;
+pub(crate) mod pair;
 pub(crate) mod people;
 pub(crate) mod records;
 pub(crate) mod status;
@@ -147,7 +148,14 @@ pub(crate) fn run(w: &mut Worker, cx: &Cx, cmd: &str, p: &Json) -> Result<Json, 
         "link.check" => keeper::link_check(w),
         "invite.check_code" => people::check_code(p),
         "invite.with_code" => people::with_code(w, p),
-        "join.state" => Ok(Json::obj([("waiting", Json::Bool(false))])),
+        "invite.start" => pair::invite_start(w, cx, p),
+        "invite.approve" => pair::invite_approve(w, cx, p),
+        "invite.refuse" => pair::invite_refuse(w, p),
+        "invite.cancel" => pair::invite_cancel(w, p),
+        "join.start" => pair::join_start(w, cx, p),
+        "join.confirm" => pair::join_confirm(w, p),
+        "join.state" => pair::join_state(w),
+        "join.cancel" => pair::join_cancel(w),
         "join.request_code" => people::request_code(w, p),
         "join.with_invite" => people::with_invite(w, cx, p),
         "devices.list" => people::list(w),

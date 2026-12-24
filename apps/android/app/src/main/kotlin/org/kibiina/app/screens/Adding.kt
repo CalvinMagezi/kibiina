@@ -11,6 +11,7 @@ import org.kibiina.app.logic.InviteFlow
 import org.kibiina.app.logic.JoinFlow
 import org.kibiina.app.logic.MOST_ADMINS
 import org.kibiina.app.logic.OFFERED_ROLES
+import org.kibiina.app.logic.ScanKind
 import org.kibiina.app.ui.Page
 import org.kibiina.app.ui.Screen
 import org.kibiina.app.ui.Sign
@@ -33,12 +34,19 @@ class JoinScreen(private val deviceName: String) : Screen() {
         }
         val byFile = if ("pairing" in nav.features) "screen.invite.by_file" else "screen.join_file.title"
         page.secondary(words[byFile]) { nav.push(JoinFileScreen(deviceName)) }
-        if ("pairing" in nav.features) {
-            button = page.main(words["screen.common.continue"], code.text.isNotBlank()) {
-                nav.join.start(code.text.trim(), deviceName)
-                nav.reset(JoinProgressScreen())
-            }
+        if ("pairing" !in nav.features) return
+        if (nav.canScan) {
+            // Scanning is the way in; a pasted code is for a phone that cannot.
+            button = page.secondary(words["screen.common.continue"], code.text.isNotBlank()) { join(code.text) }
+            page.main(words["screen.scan.title"]) { nav.scan(ScanKind.PAIR) { join(it) } }
+        } else {
+            button = page.main(words["screen.common.continue"], code.text.isNotBlank()) { join(code.text) }
         }
+    }
+
+    private fun join(ticket: String) {
+        nav.join.start(ticket.trim(), deviceName)
+        nav.reset(JoinProgressScreen())
     }
 }
 

@@ -32,6 +32,9 @@ use snow::{Builder, HandshakeState, StatelessTransportState};
 
 pub const PATTERN: &str = "Noise_IKpsk0_25519_ChaChaPoly_SHA256";
 const PROLOGUE: &[u8] = b"kibiina-hub-channel/1";
+/// The pairing road (ADR-0053). Another prologue, so a handshake made for one
+/// road never completes on the other.
+pub const PAIR_PROLOGUE: &[u8] = b"kibiina-pair/1";
 /// One sealed frame holds at most this many plaintext bytes (Noise allows
 /// 65,535 bytes a message, and 16 of them are the tag).
 pub const MAX_PLAIN: usize = 65_535 - 16;
@@ -57,9 +60,9 @@ impl std::error::Error for ChannelError {}
 
 pub use crate::hubkey::public_of;
 
-fn builder<'a>(secret: &'a [u8; 32], psk: &'a [u8; 32]) -> Builder<'a> {
+fn builder<'a>(prologue: &'a [u8], secret: &'a [u8; 32], psk: &'a [u8; 32]) -> Builder<'a> {
     Builder::new(PATTERN.parse().expect("the pattern name is valid"))
-        .prologue(PROLOGUE)
+        .prologue(prologue)
         .expect("a prologue can be set")
         .psk(0, psk)
         .expect("psk slot 0 exists in IKpsk0")
@@ -77,7 +80,17 @@ impl Initiator {
         hub_public: &[u8; 32],
         psk: &[u8; 32],
     ) -> Result<(Self, Vec<u8>), ChannelError> {
-        let mut hs = builder(local_secret, psk)
+        Self::start_for(PROLOGUE, local_secret, hub_public, psk)
+    }
+
+    /// The same, for another road (see [`PAIR_PROLOGUE`]).
+    pub fn start_for(
+        prologue: &[u8],
+        local_secret: &[u8; 32],
+        hub_public: &[u8; 32],
+        psk: &[u8; 32],
+    ) -> Result<(Self, Vec<u8>), ChannelError> {
+        let mut hs = builder(prologue, local_secret, psk)
             .remote_public_key(hub_public)
             .map_err(|_| ChannelError::Handshake)?
             .build_initiator()
@@ -106,7 +119,16 @@ pub struct Responder(HandshakeState);
 
 impl Responder {
     pub fn new(hub_secret: &[u8; 32], psk: &[u8; 32]) -> Result<Self, ChannelError> {
-        builder(hub_secret, psk)
+        Self::new_for(PROLOGUE, hub_secret, psk)
+    }
+
+    /// The same, for another road (see [`PAIR_PROLOGUE`]).
+    pub fn new_for(
+        prologue: &[u8],
+        secret: &[u8; 32],
+        psk: &[u8; 32],
+    ) -> Result<Self, ChannelError> {
+        builder(prologue, secret, psk)
             .build_responder()
             .map(Self)
             .map_err(|_| ChannelError::Handshake)
@@ -276,6 +298,13 @@ mod tests {
         // cannot even read the first message.
         let r = connect(&hub, &imposter_pub, &dev, &PSK, &PSK);
         assert_eq!(r.err(), Some(ChannelError::Handshake));
+    }
+
+    #[test]
+    fn the_two_roads_do_not_mix() {
+        let (hub, hub_pub, dev, _) = pair();
+        let (_, first) = Initiator::start_for(PAIR_PROLOGUE, &dev, &hub_pub, &PSK).unwrap();
+        assert!(Responder::new(&hub, &PSK).unwrap().read(&first).is_err());
     }
 
     #[test]

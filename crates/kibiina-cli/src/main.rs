@@ -8,6 +8,7 @@ mod doctor;
 mod fetch;
 mod friendly;
 mod kept;
+mod pair;
 mod setup;
 
 use std::path::{Path, PathBuf};
@@ -51,6 +52,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "join",
         "join with an invite: join <invite code or @file> [--folder F]",
+        "",
+    ),
+    (
+        "pair",
+        "add a device in the same room by a code it scans: pair [--role R]; on the new device: pair <code> --label <name>",
         "",
     ),
     (
@@ -758,6 +764,16 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         let options = kibiina_engine::serve::Options::new(&home, VERSION);
         return kibiina_engine::serve::serve(options, std::io::stdin().lock(), std::io::stdout())
             .map_err(|x| format!("the engine stopped: {x}"));
+    }
+    if cmd == "pair" {
+        // The engine's work, so it opens the home the engine's way (ADR-0053).
+        return match a.positional.first() {
+            Some(code) => pair::scan(&home, VERSION, code, &a.label),
+            None => {
+                Role::parse(&a.role).ok_or("the role is admin, writer, contributor or reader")?;
+                pair::show(&home, VERSION, &a.role)
+            }
+        };
     }
     if cmd == "app" && app::needs_no_circle(a) {
         return app::run_offline(&home, a);

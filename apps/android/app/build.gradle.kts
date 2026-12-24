@@ -99,7 +99,7 @@ val copyWords = tasks.register<CopyWords>("copyWords") {
     folder.set("strings")
 }
 val copyLicences = tasks.register<CopyWords>("copyLicences") {
-    words.from(repo.resolve("LICENSE-APACHE"), repo.resolve("LICENSE-MIT"))
+    words.from(repo.resolve("LICENSE-APACHE"), repo.resolve("LICENSE-MIT"), rootProject.file("licences/LICENSE-ZXing-notice"))
     folder.set("licences")
 }
 val makeColours = tasks.register<MakeColours>("makeColours") {
@@ -122,7 +122,10 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-    // Tests only; nothing here ships in the app (docs/app/DEPENDENCIES.md).
+    // Reads a QR code from a camera frame, offline (ADR-0053, docs/app/DEPENDENCIES.md).
+    implementation("com.google.zxing:core:3.5.3")
+
+    // Tests only; these do not ship in the app.
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
 }

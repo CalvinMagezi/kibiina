@@ -31,3 +31,6 @@
 {"v":1,"re":12,"ok":false,"error":{"code":"code.other_version","params":{}}}
 {"v":1,"id":13,"cmd":"link.set","params":{"link":"not a link"}}
 {"v":1,"re":13,"ok":false,"error":{"code":"code.damaged","params":{}}}
+{"v":1,"id":14,"cmd":"invite.start","params":{"role":"writer"}}
+{"v":1,"re":14,"ok":true,"result":{"invite_id":"inv1","ticket":"kibiina-example-ticket-not-real","qr_rows":["1111111010101","1000001011001","1011101000111","1000001010001","1111111010101"],"expires_ms":1798000600000}}
+{"v":1,"event":"pair.ended","params":{"for":14,"invite_id":"inv1","why":"expired"}}

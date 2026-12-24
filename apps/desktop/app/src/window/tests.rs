@@ -395,7 +395,7 @@ fn joining_by_file_reads_and_writes_the_two_codes() {
     t.press("screen.common.continue");
     t.press("screen.join_file.title");
     t.press("screen.join_file.step_request");
-    assert!(t.sees("482 913"));
+    assert!(t.sees("4829 1300 5521 0764"));
     t.picks.borrow_mut().push_back(request.clone());
     t.press("screen.join_file.share_request");
     assert_eq!(
@@ -423,7 +423,7 @@ fn joining_by_pasted_code_compares_the_numbers() {
     t.press("screen.scan.paste");
     t.write_in("screen.scan.paste", "kibiina-example-ticket-not-real");
     t.press("screen.common.continue");
-    assert!(t.sees("482 913"));
+    assert!(t.sees("4829 1300 5521 0764"));
     t.press("screen.check_number.match");
     assert_eq!(
         t.last("join.confirm").get("same").and_then(Json::as_bool),
@@ -440,7 +440,7 @@ fn a_pairing_code_shows_and_asks_before_letting_anyone_in() {
     t.press("screen.invite.show");
     // The engine says someone took the code.
     t.expect("screen.check_number.title");
-    assert!(t.sees("482 913"));
+    assert!(t.sees("4829 1300 5521 0764"));
     assert!(!t.asked("invite.approve"));
     t.press("screen.check_number.match");
     assert!(t.asked("invite.approve"));

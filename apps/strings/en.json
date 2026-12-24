@@ -130,6 +130,7 @@
   "screen.scan.cannot": "Cannot scan?",
   "screen.scan.dark": "It is dark. Turn on the torch.",
   "screen.scan.wrong_code": "This is not a code from this app.",
+  "screen.scan.no_camera": "The camera cannot be used now. Paste the code or use a file.",
   "screen.scan.paste": "Paste the code",
   "screen.scan.file": "Open a file",
   "screen.check_number.title": "Do the numbers match?",
