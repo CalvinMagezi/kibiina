@@ -14,6 +14,7 @@ kibiina-core = { path = "../kibiina-core" }
 kibiina-crypto = { path = "../kibiina-crypto", features = ["channel"] }
 kibiina-engine = { path = "../kibiina-engine" }
 kibiina-net = { path = "../kibiina-net", features = ["fuzzing"] }
+kibiina-qr = { path = "../kibiina-qr" }
 kibiina-node = { path = "../kibiina-node", features = ["fuzzing"] }
 kibiina-sync = { path = "../kibiina-sync", features = ["fuzzing"] }
 kibiina-testkit = { path = "../kibiina-testkit" }

@@ -7,7 +7,7 @@
 {"v":1,"re":2,"ok":true,"result":{"has_circle":false,"device_id":"d100000000000000000000000000000000000000000000000000000000000000","safe":false,"reasons":[],"unsent":0,"copies":0,"places":0,"words_checked":false,"data_today_bytes":0,"paused":false,"keeper":{"linked":false,"reachable":false}}}
 {"v":1,"id":3,"cmd":"join.start","params":{"ticket":"kibiina-example-ticket-not-real","device_name":"New phone"}}
 {"v":1,"event":"progress","params":{"for":3,"step":"connect"}}
-{"v":1,"event":"pair.check_number","params":{"for":3,"check_number":"482 913"}}
+{"v":1,"event":"pair.check_number","params":{"for":3,"check_number":"4829 1300 5521 0764"}}
 {"wait":"join.confirm"}
 {"v":1,"event":"progress","params":{"for":3,"step":"wait_approval"}}
 {"v":1,"event":"progress","params":{"for":3,"step":"fetch","done":1,"total":3,"bytes":4096}}
@@ -16,9 +16,9 @@
 {"v":1,"id":4,"cmd":"join.confirm","params":{"target":3,"same":true}}
 {"v":1,"re":4,"ok":true,"result":{}}
 {"v":1,"id":5,"cmd":"join.state","params":{}}
-{"v":1,"re":5,"ok":true,"result":{"waiting":true,"check_number":"482 913"}}
+{"v":1,"re":5,"ok":true,"result":{"waiting":true,"check_number":"4829 1300 5521 0764"}}
 {"v":1,"id":6,"cmd":"join.request_code","params":{"device_name":"New phone"}}
-{"v":1,"re":6,"ok":true,"result":{"join_code":"kib1-req-example-not-real","check_number":"482 913"}}
+{"v":1,"re":6,"ok":true,"result":{"join_code":"kib1-req-example-not-real","check_number":"4829 1300 5521 0764"}}
 {"v":1,"id":7,"cmd":"join.with_invite","params":{"invite_code":"kib1-inv-example-not-real"}}
 {"v":1,"event":"progress","params":{"for":7,"step":"fetch"}}
 {"v":1,"re":7,"ok":true,"result":{"circle_name":"Example farm"}}

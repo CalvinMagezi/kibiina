@@ -10,6 +10,8 @@
    device goes through the engine, where `scripts/privacy-test.py` watches it.
    The one web view is the box a circle app runs in (ADR-0058), which may only
    reach the engine's server on the same phone.
+4. The desktop app's lock file still knows what our own crates depend on. It
+   has its own lock, and only the optional app build would notice (G-548).
 
 Run with: python3 -I scripts/lint-app.py             the command's own rules
           python3 -I scripts/lint-app.py --desktop   the desktop app's crates
@@ -80,6 +82,38 @@ def check_crates(root, lock, lists):
     return problems
 
 
+def own_needs(manifest):
+    """Our own crates that a crate cannot be built without."""
+    text = manifest.read_text(encoding="utf-8")
+    sections = re.findall(r"^\[dependencies\]\n(.*?)(?=^\[|\Z)", text, re.M | re.S)
+    lines = "".join(sections).splitlines()
+    return [
+        line.split("=")[0].split(".")[0].strip()
+        for line in lines
+        if line.startswith("kibiina-") and "optional = true" not in line
+    ]
+
+
+def check_desktop_lock(root):
+    lock = root / "apps/desktop/Cargo.lock"
+    if not lock.exists():
+        return []
+    problems = []
+    for block in lock.read_text(encoding="utf-8").split("[[package]]")[1:]:
+        found = NAME.search(block)
+        manifest = root / "crates" / (found[1] if found else "") / "Cargo.toml"
+        if not manifest.is_file():
+            continue
+        has = set(re.findall(r'^ "([^" ]+)', block, re.M))
+        for need in own_needs(manifest):
+            if need not in has:
+                problems.append(
+                    f"apps/desktop/Cargo.lock: {found[1]} now needs {need}. "
+                    "Run `cargo metadata` in apps/desktop and commit the lock file"
+                )
+    return problems
+
+
 def code_lines(path):
     """The lines of a workflow or script that are not comments."""
     for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -113,6 +147,7 @@ def check_box(text):
 
 def check(root):
     problems = check_crates(root, "Cargo.lock", [ROOT_LIST]) + check_network(root)
+    problems += check_desktop_lock(root)
     manifest = (root / "Cargo.toml").read_text(encoding="utf-8")
     members = re.search(r"^members\s*=\s*\[(.*?)\]", manifest, re.M | re.S)
     if members and "apps" in members.group(1):

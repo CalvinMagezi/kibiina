@@ -66,11 +66,26 @@ struct Engine {
 
 impl Engine {
     fn start(home: &Path) -> Self {
-        let mut options = Options::new(home, "0.0.0-test");
-        options.argon_for_tests = Some(TEST_ONLY_WEAK);
-        // Any free port, on this machine only.
-        options.keeper_listen_for_tests = Some("127.0.0.1:0".into());
-        Self::with(options)
+        Self::with(options(home))
+    }
+
+    /// A command whose reply may arrive among events of one still running.
+    fn ok_between(&mut self, cmd: &str, params: &str) -> Json {
+        let id = self.send(cmd, params);
+        loop {
+            let v = self.line();
+            if let Some(name) = v.get("event").and_then(Json::as_str) {
+                let params = v.get("params").cloned().unwrap();
+                self.events.push((name.to_string(), params));
+                continue;
+            }
+            if v.get("re").and_then(Json::as_int) == Some(id) {
+                return v
+                    .get("result")
+                    .cloned()
+                    .unwrap_or_else(|| panic!("{cmd}: {v}"));
+            }
+        }
     }
 
     fn with(options: Options) -> Self {
@@ -203,6 +218,18 @@ impl Engine {
         self.to = None;
         self.thread.take().unwrap().join().unwrap();
     }
+}
+
+#[path = "support/pairing.rs"]
+mod pairing;
+
+fn options(home: &Path) -> Options {
+    let mut options = Options::new(home, "0.0.0-test");
+    options.argon_for_tests = Some(TEST_ONLY_WEAK);
+    // Any free port, on this machine only.
+    options.keeper_listen_for_tests = Some("127.0.0.1:0".into());
+    options.pair_listen_for_tests = Some(([127, 0, 0, 1], 0).into());
+    options
 }
 
 fn str_of<'a>(v: &'a Json, key: &str) -> &'a str {
@@ -772,16 +799,7 @@ fn every_fixture_request_gets_an_answer_the_contract_allows() {
     );
 }
 
-const NOT_BUILT: &[&str] = &[
-    "invite.approve",
-    "invite.cancel",
-    "invite.refuse",
-    "invite.start",
-    "join.cancel",
-    "join.confirm",
-    "join.start",
-    "records.photo",
-];
+const NOT_BUILT: &[&str] = &["records.photo"];
 
 #[test]
 fn a_carried_file_and_the_words_bring_a_blank_device_back() {

@@ -1,0 +1,12 @@
+[package]
+name = "kibiina-qr"
+description = "Kibiina: a small QR code maker, for pairing and the keeper link. No dependencies (ADR-0053)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

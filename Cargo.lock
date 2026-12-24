@@ -910,6 +910,7 @@ dependencies = [
  "kibiina-engine",
  "kibiina-net",
  "kibiina-node",
+ "kibiina-qr",
  "kibiina-sync",
  "rpassword",
  "rustix",
@@ -955,6 +956,7 @@ dependencies = [
  "kibiina-crypto",
  "kibiina-net",
  "kibiina-node",
+ "kibiina-qr",
  "kibiina-sync",
  "kibiina-testkit",
  "rustix",
@@ -970,6 +972,7 @@ dependencies = [
  "kibiina-engine",
  "kibiina-net",
  "kibiina-node",
+ "kibiina-qr",
  "kibiina-sync",
  "kibiina-testkit",
  "proptest",
@@ -1010,6 +1013,10 @@ dependencies = [
  "kibiina-sync",
  "kibiina-testkit",
 ]
+
+[[package]]
+name = "kibiina-qr"
+version = "0.0.0"
 
 [[package]]
 name = "kibiina-release"

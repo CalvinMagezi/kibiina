@@ -198,11 +198,11 @@ Make new words. The old card stops working.
 
 ### `invite.start`
 
-Show a pairing code. Join requests arrive as `pair.request` events.
+Show a pairing code. `qr_rows` is its picture, one string a row, `1` dark, to be drawn with four light modules around it. Join requests arrive as `pair.request` events.
 
 - Sends: `role` (`admin`, `writer`, `contributor`, `reader`)
 - Gets: `invite_id` (string), `ticket*` (string), `qr_rows*` (list of strings), `expires_ms` (number)
-- Meanwhile: `pair.request`
+- Meanwhile: `pair.request`, `pair.ended`
 
 ### `invite.approve`
 
@@ -663,6 +663,7 @@ Stop serving an app.
 - `data.used`: Data used with a keeper. Carries `today_bytes` (number), `total_bytes` (number).
 - `peer.seen`: A device was heard from. Carries `device_id` (string), `ms` (number).
 - `pair.request`: Someone scanned this device's pairing code. Carries `for` (number), `invite_id` (string), `request_id` (string), `device_name` (string), `check_number` (string).
+- `pair.ended`: A pairing code is finished without anyone joining. Carries `for` (number), `invite_id` (string), `why` (`expired`, `too_many`, `wrong_number`, `refused`).
 - `pair.check_number`: Show this number; the other screen shows it too. Carries `for` (number), `check_number` (string).
 - `attention.raised`: Something a person should know. Carries `code` (string), `device_id?` (string), `device_name?` (string), `days?` (number), `count?` (number).
 - `attention.cleared`: It is over. Carries `code` (string).

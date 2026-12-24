@@ -1,0 +1,4 @@
+The camera scan uses ZXing core 3.5.3 (com.google.zxing:core).
+Copyright the ZXing authors. https://github.com/zxing/zxing
+Licensed under the Apache License, Version 2.0, shown in this list as APACHE.
+The library is used as published, with no changes.

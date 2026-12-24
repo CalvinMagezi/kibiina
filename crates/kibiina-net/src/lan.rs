@@ -114,6 +114,30 @@ fn pick(faces: &[Face], routed4: Option<IpAddr>, routed6: Option<IpAddr>) -> Opt
     })
 }
 
+/// The addresses a pairing code lists (ADR-0053), most likely first: what a
+/// device in the same room can reach. At most `most`.
+pub fn room_addresses(most: usize) -> Vec<IpAddr> {
+    in_the_room(&faces(), best_address(), most)
+}
+
+fn in_the_room(faces: &[Face], best: Option<IpAddr>, most: usize) -> Vec<IpAddr> {
+    let mut out: Vec<IpAddr> = best.filter(|ip| is_near(*ip)).into_iter().collect();
+    let usable = faces
+        .iter()
+        .filter(|f| !is_virtual(&f.name) && !is_mobile_data(&f.name));
+    // Link-local addresses need a card number that means nothing elsewhere.
+    let (v4, v6): (Vec<&Face>, Vec<&Face>) = usable
+        .filter(|f| is_near(f.ip) && !matches!(f.ip, IpAddr::V6(v) if v.is_unicast_link_local()))
+        .partition(|f| f.ip.is_ipv4());
+    for f in v4.into_iter().chain(v6) {
+        if !out.contains(&f.ip) {
+            out.push(f.ip);
+        }
+    }
+    out.truncate(most);
+    out
+}
+
 /// Where a search for a hub goes on the networks this machine is on: the
 /// broadcast address of each, and the all-nodes IPv6 group of each link. Every
 /// IPv6 device is in that group already, so nobody has to join anything.
@@ -262,6 +286,24 @@ mod tests {
             .iter()
             .any(|f| matches!(f.ip, IpAddr::V6(v) if v.is_unicast_link_local()));
         assert!(!has_one || listed, "{:?}", faces());
+    }
+
+    #[test]
+    fn a_pairing_code_lists_only_what_the_room_can_reach() {
+        let f = [
+            face("docker0", "172.17.0.1", None, 2),
+            face("rmnet_data0", "10.20.30.40", None, 3),
+            face("wlan0", "fe80::5", None, 4),
+            face("wlan0", "fd00::5", None, 4),
+            face("ap0", "192.168.43.1", None, 5),
+            face("eth0", "203.0.113.7", None, 6),
+        ];
+        let got = in_the_room(&f, ip("10.20.30.40"), 4);
+        let got: Vec<String> = got.iter().map(ToString::to_string).collect();
+        // A carrier's address first only because the system routes by it;
+        // nothing else of the carrier's, the container or the internet.
+        assert_eq!(got, ["10.20.30.40", "192.168.43.1", "fd00::5"]);
+        assert_eq!(in_the_room(&f, None, 1).len(), 1);
     }
 
     #[test]

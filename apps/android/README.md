@@ -3,10 +3,10 @@
 Kotlin, Android 8 (API 26) and later, arm64 and armv7, target SDK 35. The engine
 is the `kibiina` command shipped as `jniLibs/<abi>/libkibiina.so` and run as a
 child process (`docs/app/ENGINE_CONTRACT.md`). The shell (T6, ADR-0054) and the
-screens of `apps/design` (T9) are built. Scanning a code with the camera is not
-(it comes with pairing, G-540), and what the engine does not offer yet is
-hidden or says so (G-501, G-610 to G-614). Allowed libraries:
-`docs/app/DEPENDENCIES.md`.
+screens of `apps/design` (T9) are built, with a camera screen that reads the
+pairing code and the keeper's line (`ScanActivity`, ADR-0053). What the engine
+does not offer yet is hidden or says so (G-501, G-610 to G-614). Allowed
+libraries: `docs/app/DEPENDENCIES.md`.
 
 | Folder under `app/src/main/kotlin/org/kibiina/app` | What |
 |---|---|

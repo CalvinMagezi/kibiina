@@ -38,7 +38,7 @@ Allowed:
 | Kotlin standard library and coroutines | The language |
 | The smallest set of AndroidX that the screens need (core, activity, lifecycle) | Back gesture, edge to edge, lifecycle |
 | Jetpack Compose, only if T6 shows the APK stays under its size target | Screens |
-| ZXing core, only if T5 chooses it over our own QR reader | Offline QR reading |
+| ZXing core (`com.google.zxing:core`, Apache-2.0) | Reads a QR code from the camera, offline (ADR-0053). About 230 KB of the download. Without it a phone could only paste a code |
 
 Tests only, never in the app: JUnit 4 and `org.json` (the platform has its own
 `org.json`, but unit tests run without a phone).

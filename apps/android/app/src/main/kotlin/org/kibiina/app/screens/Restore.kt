@@ -9,6 +9,7 @@ import org.kibiina.app.files.FolderAccess
 import org.kibiina.app.files.keepCarried
 import org.kibiina.app.files.returnCarried
 import org.kibiina.app.logic.Task
+import org.kibiina.app.logic.ScanKind
 import org.kibiina.app.ui.Page
 import org.kibiina.app.ui.Screen
 import org.kibiina.app.ui.Sign
@@ -67,6 +68,11 @@ class RestoreFromScreen(private val eight: List<String>, private val deviceName:
                 start("keeper", link = line.text.trim())
             }
             return
+        }
+        if (nav.canScan) {
+            page.choice(words["screen.restore_from.scan_address"], "") {
+                nav.scan(ScanKind.KEEPER) { start("keeper", link = it) }
+            }
         }
         page.choice(words["screen.restore_from.type_address"], "") {
             typing = true

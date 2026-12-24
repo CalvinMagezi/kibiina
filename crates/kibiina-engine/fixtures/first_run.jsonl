@@ -20,7 +20,7 @@
 {"v":1,"re":7,"ok":true,"result":{"id":"e100000000000000000000000000000000000000000000000000000000000000"}}
 {"v":1,"id":8,"cmd":"invite.start","params":{"role":"writer"}}
 {"v":1,"re":8,"ok":true,"result":{"invite_id":"inv1","ticket":"kibiina-example-ticket-not-real","qr_rows":["1111111010101","1000001011001","1011101000111","1000001010001","1111111010101"],"expires_ms":1798000600000}}
-{"v":1,"event":"pair.request","params":{"for":8,"invite_id":"inv1","request_id":"req1","device_name":"Manager phone","check_number":"482 913"}}
+{"v":1,"event":"pair.request","params":{"for":8,"invite_id":"inv1","request_id":"req1","device_name":"Manager phone","check_number":"4829 1300 5521 0764"}}
 {"v":1,"id":9,"cmd":"invite.approve","params":{"request_id":"req1"}}
 {"v":1,"event":"progress","params":{"for":9,"step":"send"}}
 {"v":1,"event":"attention.raised","params":{"code":"device_added"}}

@@ -52,6 +52,7 @@ says it supersedes the old one.
 | 0050 | Our own Kibiina app for Android, Windows and macOS | accepted |
 | 0051 | The engine as a service: one owner of a home, JSON lines, cancel, back off, a sealed device key | proposed |
 | 0052 | A hub that changed its address is found again, with no typing | proposed, amends 0021 and 0023 |
+| 0053 | Pairing by a scanned code: a short lived secret on screen, two people's yes, then keys and records over the room's network | proposed |
 | 0054 | The Android shell: supervised engine, sealed device secret, staying alive | proposed |
 | 0055 | The desktop shell: tray and window processes, engine inside, the system key store | proposed |
 | 0056 | A hub on the open internet: a post-quantum hello, a waiting room, and one command to run it | proposed, builds 0043's later step |

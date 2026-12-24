@@ -65,6 +65,12 @@ step make
 say "draw every screen"
 step walk
 
+say "the camera opens and hands frames to the reader"
+adb shell pm grant "$app" android.permission.CAMERA
+step scan
+# The later steps start from an app that was never given it.
+adb shell pm revoke "$app" android.permission.CAMERA
+
 say "open the app: the service and engine start"
 adb shell am start -W -n "$app/.MainActivity"
 wait_for "the service runs" 60 service_up

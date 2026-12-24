@@ -46,6 +46,16 @@ says(desktop, "gui is not in", desktop=True)
 desktop["apps/desktop/deps-allowed.txt"] = "## window\ngui\n"
 assert lint.check_desktop(tree(desktop)) == []
 assert lint.check_desktop(tree({})) == []
+# The desktop lock falls behind when one of our crates gains another of ours.
+stale = {
+    "crates/kibiina-engine/Cargo.toml": '[dependencies]\nkibiina-qr = { path = "../kibiina-qr" }\n'
+    'kibiina-net = { path = "../kibiina-net", optional = true }\n\n[dev-dependencies]\nkibiina-sim.path = "x"\n',
+    "apps/desktop/Cargo.lock": '[[package]]\nname = "kibiina-engine"\ndependencies = [\n "sha2",\n]\n',
+    "apps/desktop/deps-allowed.txt": "## hashing\nsha2\n",
+}
+says(stale, "kibiina-engine now needs kibiina-qr")
+stale["apps/desktop/Cargo.lock"] = stale["apps/desktop/Cargo.lock"].replace(' "sha2",', ' "kibiina-qr",')
+assert lint.check(tree(stale)) == []
 
 kotlin = "apps/android/app/src/main/kotlin/A.kt"
 says({kotlin: "import java.net.Socket\n"}, "use no network")

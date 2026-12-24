@@ -31,7 +31,7 @@
 {"v":1,"re":12,"ok":true,"result":{"words":["abstract","absorb","absent","above","about","able","ability","abandon"]}}
 {"v":1,"id":13,"cmd":"invite.start","params":{"role":"writer"}}
 {"v":1,"re":13,"ok":true,"result":{"invite_id":"inv1","ticket":"kibiina-example-ticket-not-real","qr_rows":["1111111010101","1000001011001","1011101000111","1000001010001","1111111010101"],"expires_ms":1798000600000}}
-{"v":1,"event":"pair.request","params":{"for":13,"invite_id":"inv1","request_id":"req1","device_name":"New phone","check_number":"482 913"}}
+{"v":1,"event":"pair.request","params":{"for":13,"invite_id":"inv1","request_id":"req1","device_name":"New phone","check_number":"4829 1300 5521 0764"}}
 {"v":1,"id":14,"cmd":"invite.approve","params":{"request_id":"req1"}}
 {"v":1,"event":"progress","params":{"for":14,"step":"send"}}
 {"v":1,"re":14,"ok":true,"result":{"device_id":"d200000000000000000000000000000000000000000000000000000000000000"}}
@@ -40,8 +40,8 @@
 {"v":1,"id":16,"cmd":"invite.cancel","params":{"invite_id":"inv1"}}
 {"v":1,"re":16,"ok":true,"result":{}}
 {"v":1,"id":17,"cmd":"invite.check_code","params":{"join_code":"kib1-req-example-not-real"}}
-{"v":1,"re":17,"ok":true,"result":{"check_number":"482 913","device_name":"New phone"}}
-{"v":1,"id":18,"cmd":"invite.with_code","params":{"join_code":"kib1-req-example-not-real","role":"writer","check_number":"482 913"}}
+{"v":1,"re":17,"ok":true,"result":{"check_number":"4829 1300 5521 0764","device_name":"New phone"}}
+{"v":1,"id":18,"cmd":"invite.with_code","params":{"join_code":"kib1-req-example-not-real","role":"writer","check_number":"4829 1300 5521 0764"}}
 {"v":1,"re":18,"ok":true,"result":{"invite_code":"kib1-inv-example-not-real","device_id":"d200000000000000000000000000000000000000000000000000000000000000"}}
 {"v":1,"id":19,"cmd":"join.start","params":{"ticket":"kibiina-example-ticket-not-real","device_name":"New phone"}}
 {"v":1,"re":19,"ok":false,"error":{"code":"circle.exists","params":{}}}

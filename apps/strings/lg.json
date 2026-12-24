@@ -130,6 +130,7 @@
   "screen.scan.cannot": "Tosobola kusoma koodi?",
   "screen.scan.dark": "Waliwo ekizikiza. Koleeza ttaala.",
   "screen.scan.wrong_code": "Eno si koodi ya app eno.",
+  "screen.scan.no_camera": "Kamera tesobola kukozesebwa kati. Paatinga koodi oba kozesa fayiro.",
   "screen.scan.paste": "Paatinga koodi",
   "screen.scan.file": "Ggulawo fayiro",
   "screen.check_number.title": "Ennamba zikwatagana?",

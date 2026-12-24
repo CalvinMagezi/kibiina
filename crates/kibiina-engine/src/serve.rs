@@ -35,6 +35,10 @@ pub struct Options {
     pub update_pin_for_tests: Option<[u8; 32]>,
     /// Where the keeper listens instead of the usual port, for tests only.
     pub keeper_listen_for_tests: Option<String>,
+    /// Where pairing listens instead of every network, for tests only.
+    pub pair_listen_for_tests: Option<std::net::SocketAddr>,
+    /// How long a pairing code lasts instead of ten minutes, for tests only.
+    pub code_life_for_tests: Option<Duration>,
 }
 
 impl Options {
@@ -45,6 +49,8 @@ impl Options {
             argon_for_tests: None,
             update_pin_for_tests: None,
             keeper_listen_for_tests: None,
+            pair_listen_for_tests: None,
+            code_life_for_tests: None,
         }
     }
 }
@@ -88,6 +94,11 @@ pub(crate) struct Shared {
     pub apps: Mutex<BTreeMap<String, api::apps::Open>>,
     /// The front worker, for a circle app's calls. Set once the workers run.
     pub front: Mutex<Option<Sender<Message>>>,
+    /// The pairing code being shown, and the join under way (ADR-0053).
+    pub pairing: Mutex<Option<Arc<api::pair::Inviting>>>,
+    pub joining: Mutex<Option<Arc<api::pair::Joining>>>,
+    pub pair_listen: Option<std::net::SocketAddr>,
+    pub code_life: Option<Duration>,
 }
 
 /// A lock that a panic in another thread does not take away.
@@ -175,6 +186,8 @@ const LONG: &[&str] = &[
     "words.test",
     "words.new",
     "restore.start",
+    "invite.approve",
+    "join.start",
     "invite.with_code",
     "join.with_invite",
     "devices.remove",
@@ -434,6 +447,10 @@ pub fn serve(
         keeper_listen: options.keeper_listen_for_tests,
         apps: Mutex::new(BTreeMap::new()),
         front: Mutex::new(None),
+        pairing: Mutex::new(None),
+        joining: Mutex::new(None),
+        pair_listen: options.pair_listen_for_tests,
+        code_life: options.code_life_for_tests,
     });
     shared.event(
         "engine.ready",
@@ -557,6 +574,7 @@ pub fn serve(
     for w in workers.into_iter().flatten() {
         let _ = w.join();
     }
+    api::pair::forget(&shared);
     drop(held(&shared.keeper).take());
     held(&shared.apps).clear();
     if let Some(id) = shutdown {

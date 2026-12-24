@@ -80,6 +80,7 @@ farmer's relative on a cheap phone, not for engineers.
 | `crates/kibiina-sync` | Blind stores, sealed segments, the folder road (push and pull) |
 | `crates/kibiina-net` | The hub (a blind store served over HTTP, `docs/HUB.md`), its client and finding a hub that moved (ADR-0052). `std` plus the Noise channel of ADR-0023 and `if-addrs`, no TLS (ADR-0021) |
 | `crates/kibiina-node` | What one device does: keys, profile, invites, bundles, sync. The CLI is a thin layer over it |
+| `crates/kibiina-qr` | Draws a QR code, for pairing and the keeper link (ADR-0053). No dependencies |
 | `crates/kibiina-testkit` | Shared test helpers with throwaway keys |
 | `crates/kibiina-backup` | The recovery phrase (word list, encoding) and the health rules |
 | `crates/kibiina-sim` | Deterministic simulator and scenario list read from the test plan |
