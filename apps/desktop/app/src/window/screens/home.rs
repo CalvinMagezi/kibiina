@@ -10,6 +10,7 @@ use super::super::app::{Answer, Cx, Screen, Tab};
 use super::super::format::{self, now_ms};
 use super::super::theme::{self, Palette};
 use super::super::widgets;
+use super::apps::{self, OneApp};
 use super::files::FreeSpace;
 use super::keeper::Keeper;
 use super::more::Doctor;
@@ -19,20 +20,31 @@ use super::{Job, People, Updates, no_params};
 #[derive(Default)]
 pub struct Home {
     send: Job,
+    /// Circle apps added on this computer, one button each.
+    apps: Vec<String>,
 }
 
 impl Screen for Home {
     fn enter(&mut self, cx: &mut Cx) {
         cx.refresh_status();
+        cx.ask("apps", "apps.list", no_params());
     }
 
-    fn reply(&mut self, cx: &mut Cx, _: &'static str, answer: Answer) {
+    fn reply(&mut self, cx: &mut Cx, what: &'static str, answer: Answer) {
+        if what == "apps" {
+            // With no list there are no buttons; the Apps screen says why.
+            self.apps = answer.map(|v| apps::added(&v)).unwrap_or_default();
+            return;
+        }
         self.send.end(answer);
         cx.refresh_status();
     }
 
-    fn event(&mut self, _: &mut Cx, name: &str, params: &Json) {
+    fn event(&mut self, cx: &mut Cx, name: &str, params: &Json) {
         self.send.event(name, params);
+        if name == "records.changed" && !cx.waiting("apps") {
+            cx.ask("apps", "apps.list", no_params());
+        }
     }
 
     fn ui(&mut self, cx: &mut Cx, ui: &mut Ui) {
@@ -81,6 +93,12 @@ impl Screen for Home {
             cx.push(Problems);
         }
         self.send.show(cx, ui);
+        for name in &self.apps {
+            let open = cx.say_with("screen.apps.open_named", &[("name", name)]);
+            if widgets::quiet_button(ui, &open) {
+                cx.push(OneApp::opening(name.clone()));
+            }
+        }
         if status.reasons.contains("update_ready")
             && widgets::quiet_button(ui, &cx.say("screen.more.updates"))
         {

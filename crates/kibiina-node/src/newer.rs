@@ -20,7 +20,7 @@ const OURS: [&str; 3] = ["kibiina.", "keep.", "app."];
 /// Every kind of record Kibiina writes. Spelled out here, not taken from the
 /// modules that write them: the browser build leaves those out, and it must
 /// still not call their records newer. A test keeps the two lists the same.
-const KNOWN: [&str; 8] = [
+const KNOWN: [&str; 9] = [
     "keep.file",
     "keep.gone",
     "keep.big",
@@ -29,6 +29,7 @@ const KNOWN: [&str; 8] = [
     KIND_RELEASE,
     "app.key",
     "app.pin",
+    "app.choice",
 ];
 const KIND_RELEASE: &str = "app.release";
 
@@ -163,7 +164,7 @@ mod tests {
     #[cfg(all(feature = "native", feature = "pq-checkpoint"))]
     #[test]
     fn every_kind_this_build_writes_is_one_it_knows() {
-        use crate::app::{KIND_KEY_CHANGE, KIND_PIN, KIND_RELEASE as RELEASE};
+        use crate::app::{KIND_CHOICE, KIND_KEY_CHANGE, KIND_PIN, KIND_RELEASE as RELEASE};
         use crate::keep::{KIND_FILE, KIND_GONE};
         use crate::keep_big::KIND_BIG;
         use crate::keep_history::{KIND_OVER, KIND_RETIRED};
@@ -176,6 +177,7 @@ mod tests {
             RELEASE,
             KIND_KEY_CHANGE,
             KIND_PIN,
+            KIND_CHOICE,
         ] {
             assert!(known(kind), "{kind}");
         }

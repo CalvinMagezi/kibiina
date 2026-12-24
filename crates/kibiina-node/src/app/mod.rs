@@ -3,6 +3,7 @@
 //! trusts, keeps the old version beside the new, and runs the checked files
 //! from its own storage. See `docs/APP_DELIVERY.md`.
 
+pub mod choice;
 pub mod circle;
 #[cfg(all(feature = "fuzzing", feature = "native"))]
 pub(crate) use circle::{decode as entry_decode, decode_pin, encode as entry_encode, encode_pin};
@@ -10,12 +11,14 @@ pub mod install;
 pub mod keyfile;
 mod pack;
 pub mod page;
+pub mod sandbox;
 pub mod secrets;
 pub mod serve;
 pub mod trial;
 
+pub use choice::{Choice, Chosen, KIND_CHOICE};
 pub use circle::{
-    CirclePin, KIND_KEY_CHANGE, KIND_PIN, KIND_RELEASE, Offer, Outcome, UpdateReport,
+    CirclePin, KIND_KEY_CHANGE, KIND_PIN, KIND_RELEASE, Next, Offer, Offered, Outcome, UpdateReport,
 };
 pub use install::{Applied, Checked, Installed, Installer, Moved, Refusal, Switched};
 pub use kibiina_release::keys::{Followed, Identity, KeyChange, ReleaseKey, SpareKey, follow};
@@ -25,8 +28,9 @@ pub use kibiina_release::release::{
 // The format and the rules live in their own crate, shared with the browser
 // guard (ADR-0061). The old paths still work.
 pub use kibiina_release::rule::{Approval, Rule};
-pub use kibiina_release::{file_hash, keys, release, rule};
+pub use kibiina_release::{check_app_name, file_hash, keys, release, rule};
 pub use pack::{PackInput, pack};
+pub use sandbox::{Bridge, Sandbox};
 pub use secrets::find_secrets;
 pub use trial::{Opening, promises_to_confirm};
 

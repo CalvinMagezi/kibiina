@@ -46,5 +46,10 @@
   "error.disk.full": "Kompyuta eno ejjudde. Funa {needed_bytes} oddemu ogezeeko. Bye wawandiise biterekeddwa.",
   "error.file.not_allowed": "Kompyuta egaanye app okukozesa fayiro oba folda eyo.",
   "error.clock.wrong": "Olunaku oba essaawa ku kompyuta eno nkyamu. Gitereeze oddemu ogezeeko.",
-  "check.in_circle": "Kompyuta eno eri mu kibiina"
+  "check.in_circle": "Kompyuta eno eri mu kibiina",
+  "screen.apps.remove": "Giggye ku kompyuta eno",
+  "screen.apps.shortcut": "Giteeke ku lutimbe",
+  "screen.apps.problem_body": "Puloguramu ku kompyuta eno eyonoonese. Giggyeko ogiddizeeko. Ebiwandiiko byo biri bulungi.",
+  "screen.apps.stop_body": "Buli kyuma kijja kuddayo ku eyasooka. Kino tekisobola kuzzibwawo.",
+  "error.app.none_before": "Tewali eyasooka ku kompyuta eno."
 }

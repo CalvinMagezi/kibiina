@@ -12,11 +12,14 @@ import android.window.OnBackInvokedDispatcher
 import org.json.JSONObject
 import org.kibiina.app.files.TooBig
 import org.kibiina.app.files.copyIncoming
+import org.kibiina.app.files.holdsApp
 import org.kibiina.app.files.incomingFile
 import org.kibiina.app.files.incomingName
+import org.kibiina.app.logic.isAppName
 import org.kibiina.app.logic.isUpdateFile
-import org.kibiina.app.screens.UpdatesScreen
+import org.kibiina.app.screens.AppsScreen
 import org.kibiina.app.screens.CarryInScreen
+import org.kibiina.app.screens.UpdatesScreen
 import org.kibiina.app.system.KeepService
 import org.kibiina.app.ui.Nav
 import org.kibiina.app.ui.Page
@@ -27,6 +30,9 @@ import kotlin.concurrent.thread
 private val NOTIFIED = setOf("home", "invite", "people", "updates", "words")
 
 private const val CONFIRM = 1
+
+/** A home screen shortcut to one circle app says `open-app:<name>`. */
+const val SHORTCUT = "open-app:"
 
 /** What a notification says to open. */
 const val EXTRA_OPEN = "open"
@@ -59,7 +65,9 @@ class MainActivity : Activity() {
         takeFile(intent)
     }
 
-    private fun notified(intent: Intent?): String? = intent?.getStringExtra(EXTRA_OPEN)?.takeIf { it in NOTIFIED }
+    private fun notified(intent: Intent?): String? = intent?.getStringExtra(EXTRA_OPEN)?.takeIf {
+        it in NOTIFIED || (it.startsWith(SHORTCUT) && isAppName(it.removePrefix(SHORTCUT)))
+    }
 
     override fun onStart() {
         super.onStart()
@@ -195,11 +203,17 @@ class MainActivity : Activity() {
             // A newer version of the app travels like any file (ADR-0057).
             val update = isUpdateFile(incomingName(context, uri))
             val copy = runCatching { copyIncoming(context, uri, if (update) "in.kibapp" else "in.circle") }
+            // A circle app is handed over the same way (ADR-0058). Read here, off the main thread.
+            val isApp = !update && copy.map(::holdsApp).getOrDefault(false)
             app.onMain {
                 val failed = copy.exceptionOrNull()
                 val problem = failed?.let { app.words().error(if (it is TooBig) "file.too_large" else "file.not_found") }
                 val file = copy.getOrNull()
-                val screen = if (update && file != null) UpdatesScreen(file) else CarryInScreen(file, problem)
+                val screen = when {
+                    update && file != null -> UpdatesScreen(file)
+                    isApp -> AppsScreen(file)
+                    else -> CarryInScreen(file, problem)
+                }
                 nav.openWhenReady(screen)
             }
         }

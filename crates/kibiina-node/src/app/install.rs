@@ -100,6 +100,13 @@ impl Installer {
         &self.app
     }
 
+    /// Take the app off this device, pin and all. Its records stay in the
+    /// circle. Adding it again is a first install.
+    pub fn remove(self) -> Result<(), Refusal> {
+        fs::remove_dir_all(&self.dir)?;
+        Ok(())
+    }
+
     pub(super) fn dir(&self) -> &Path {
         &self.dir
     }

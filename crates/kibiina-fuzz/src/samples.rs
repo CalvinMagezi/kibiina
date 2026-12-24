@@ -15,6 +15,7 @@ use kibiina_core::role::Role;
 use kibiina_core::seal::LABEL_ENTRY_ID;
 use kibiina_crypto::Suite;
 use kibiina_net::pair::Msg;
+use kibiina_node::app::Choice;
 use kibiina_node::app::{KeyChange, PackInput, ReleaseKey, SpareKey, pack};
 use kibiina_node::blob::seal_blob;
 use kibiina_node::bundle::encode_bundle;
@@ -635,6 +636,17 @@ pub fn samples() -> Vec<Sample> {
         "quoted",
         format!("\"{}\"\n", c.to_uppercase()).into_bytes(),
     ));
+    let choice = |publisher, stopped: &[u64]| {
+        Choice {
+            app: "milk-log".into(),
+            publisher,
+            stopped: stopped.iter().copied().collect(),
+        }
+        .encode()
+    };
+    out.push(s("app_choice", "vouched", choice(Some([7; 32]), &[])));
+    out.push(s("app_choice", "stopped", choice(Some([7; 32]), &[2, 5])));
+    out.push(s("app_choice", "withdrawn", choice(None, &[])));
     let _ = EntryId([0; 32]);
     out
 }

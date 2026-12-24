@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -72,6 +73,9 @@ class KibiinaApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The box a circle app runs in has its own process. It must not start a second engine,
+        // watch the phone or touch the records: its activity needs nothing from here.
+        if (processName().endsWith(APPS_PROCESS)) return
         prefs = getSharedPreferences("app", Context.MODE_PRIVATE)
         val secret = DeviceSecret(
             blob = File(noBackupFilesDir, "device-secret"),
@@ -126,6 +130,12 @@ class KibiinaApp : Application() {
         })
     }
 
+    private fun processName(): String = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        getProcessName()
+    } else {
+        File("/proc/self/cmdline").readText().trimEnd('\u0000')
+    }
+
     private fun launchEngine(): Process {
         val program = File(applicationInfo.nativeLibraryDir, "libkibiina.so")
         val builder = ProcessBuilder(program.path, "engine", "run", "--home", home.path)
@@ -176,6 +186,13 @@ class KibiinaApp : Application() {
             prefs.edit().putBoolean(APP_LOCK, on).apply()
         }
 
+    /** The circle apps on this device, so that Home can draw their buttons without asking. */
+    var addedApps: List<String>
+        get() = prefs.getStringSet(ADDED_APPS, null).orEmpty().sorted()
+        set(names) {
+            if (names.sorted() != addedApps) prefs.edit().putStringSet(ADDED_APPS, names.toSet()).apply()
+        }
+
     /**
      * The engine deleted its records and keys. What the app itself kept about the circle goes
      * too: drafts of notes, shrunk pictures and files on their way in or out.
@@ -183,7 +200,7 @@ class KibiinaApp : Application() {
     fun forgetCircle() {
         val edit = prefs.edit()
         prefs.all.keys.filter { it.startsWith("draft_") }.forEach(edit::remove)
-        listOf("circle_since", "unsent_since", "keeper_away_since", "shown_notices").forEach(edit::remove)
+        listOf("circle_since", "unsent_since", "keeper_away_since", "shown_notices", ADDED_APPS).forEach(edit::remove)
         edit.apply()
         listOf(
             File(filesDir, "pictures"),
@@ -233,6 +250,8 @@ class KibiinaApp : Application() {
         private const val HAS_CIRCLE = "has_circle"
         private const val LANGUAGE = "language"
         private const val APP_LOCK = "app_lock"
+        private const val APPS_PROCESS = ":apps"
+        private const val ADDED_APPS = "added_apps"
 
         fun of(context: Context) = context.applicationContext as KibiinaApp
     }

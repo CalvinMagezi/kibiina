@@ -46,5 +46,10 @@
   "error.disk.full": "This computer is full. Free {needed_bytes} and try again. What you typed is kept.",
   "error.file.not_allowed": "The computer would not let the app use that file or folder.",
   "error.clock.wrong": "The date or time on this computer is wrong. Set it and try again.",
-  "check.in_circle": "This computer is in a circle"
+  "check.in_circle": "This computer is in a circle",
+  "screen.apps.remove": "Remove from this computer",
+  "screen.apps.shortcut": "Put it on the home screen",
+  "screen.apps.problem_body": "The app on this computer is damaged. Remove it and add it again. Your records are safe.",
+  "screen.apps.stop_body": "Every device goes back to the version before. This cannot be undone.",
+  "error.app.none_before": "There is no version before this one on this computer."
 }

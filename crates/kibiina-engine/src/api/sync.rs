@@ -107,6 +107,8 @@ pub(crate) fn round(
     // Counted and said however the round ends: a link that broke, or a round
     // that was stopped, may have moved bytes and let records in first (G-511).
     if theirs(prof) > before_theirs {
+        // An admin may have stopped or withdrawn an app (ADR-0058).
+        super::apps::settle_all(prof, &shared.apps);
         shared.event("records.changed", nothing());
         shared.event("files.changed", nothing());
     }

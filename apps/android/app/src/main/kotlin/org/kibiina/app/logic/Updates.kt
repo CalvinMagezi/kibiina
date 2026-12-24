@@ -36,5 +36,9 @@ fun installed(status: Int): Installed = when (status) {
     else -> Installed.FAILED
 }
 
-/** A carried update is named so, and anything else handed over is a saved file. */
-fun isUpdateFile(name: String?): Boolean = name?.lowercase()?.endsWith(".kibapp") == true
+/**
+ * A carried update of this app is named so. A circle app also ends in `.kibapp` (ADR-0058), and
+ * anything else handed over is a saved file.
+ */
+fun isUpdateFile(name: String?): Boolean =
+    name?.lowercase()?.let { it.startsWith("kibiina-") && it.endsWith(".kibapp") } == true

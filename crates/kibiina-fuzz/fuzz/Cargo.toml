@@ -259,6 +259,13 @@ test = false
 doc = false
 
 [[bin]]
+name = "app_choice"
+path = "fuzz_targets/app_choice.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "engine_line"
 path = "fuzz_targets/engine_line.rs"
 test = false

@@ -1,5 +1,6 @@
 //! One file for each part of `apps/design/screens`.
 
+mod apps;
 mod carry;
 mod files;
 mod first_run;

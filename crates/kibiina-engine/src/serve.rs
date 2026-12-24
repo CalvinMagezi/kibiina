@@ -90,6 +90,10 @@ pub(crate) struct Shared {
     /// This device keeping for the circle, while it does.
     pub keeper: Mutex<Option<api::keeper::Running>>,
     pub keeper_listen: Option<String>,
+    /// Circle apps being served (ADR-0058).
+    pub apps: Mutex<BTreeMap<String, api::apps::Open>>,
+    /// The front worker, for a circle app's calls. Set once the workers run.
+    pub front: Mutex<Option<Sender<Message>>>,
     /// The pairing code being shown, and the join under way (ADR-0053).
     pub pairing: Mutex<Option<Arc<api::pair::Inviting>>>,
     pub joining: Mutex<Option<Arc<api::pair::Joining>>>,
@@ -155,6 +159,13 @@ pub(crate) enum Message {
     Run(Box<JobBox>),
     /// Something changed: sync soon.
     Nudge,
+    /// A circle app's page asked for something (the front worker only).
+    Bridge {
+        app: String,
+        call: String,
+        body: Json,
+        reply: Sender<(u16, String)>,
+    },
     /// Let go of the database and stay away: the other worker is about to
     /// remove its files.
     Release {
@@ -200,6 +211,9 @@ const LONG: &[&str] = &[
     "transfer.import",
     "transfer.readable",
     "doctor.run",
+    "apps.install",
+    "apps.update",
+    "apps.add_file",
 ];
 
 /// Commands that work while the device key is still locked.
@@ -342,6 +356,14 @@ fn front(mut w: Worker, jobs: &Receiver<Message>) {
         match m {
             Message::Run(job) => w.run(job.0),
             Message::Nudge => {}
+            Message::Bridge {
+                app,
+                call,
+                body,
+                reply,
+            } => {
+                let _ = reply.send(api::apps::bridge(&mut w, &app, &call, &body));
+            }
             Message::Release { closed, resume } => {
                 w.close();
                 let _ = closed.send(());
@@ -373,7 +395,7 @@ fn back(mut w: Worker, jobs: &Receiver<Message>) {
                 due = due.min(Instant::now() + SOON);
             }
             // Only ever sent to the front worker.
-            Ok(Message::Release { .. }) => {}
+            Ok(Message::Release { .. } | Message::Bridge { .. }) => {}
             Ok(Message::Stop) | Err(RecvTimeoutError::Disconnected) => break,
             Err(RecvTimeoutError::Timeout) => {
                 w.shared.quiet_stop.store(false, Ordering::SeqCst);
@@ -423,6 +445,8 @@ pub fn serve(
         keeper_ok_ms: AtomicU64::new(0),
         keeper: Mutex::new(None),
         keeper_listen: options.keeper_listen_for_tests,
+        apps: Mutex::new(BTreeMap::new()),
+        front: Mutex::new(None),
         pairing: Mutex::new(None),
         joining: Mutex::new(None),
         pair_listen: options.pair_listen_for_tests,
@@ -438,6 +462,7 @@ pub fn serve(
     );
     let (front_tx, front_rx) = channel();
     let (back_tx, back_rx) = channel();
+    *held(&shared.front) = Some(front_tx.clone());
     let workers = lock.is_ok().then(|| {
         // A profile does not move between threads, so each worker makes its
         // own inside its thread.
@@ -542,6 +567,8 @@ pub fn serve(
         }
     }
     shared.quiet_stop.store(true, Ordering::SeqCst);
+    // Circle apps go first: their calls wait on the front worker.
+    held(&shared.apps).clear();
     let _ = front_tx.send(Message::Stop);
     let _ = back_tx.send(Message::Stop);
     for w in workers.into_iter().flatten() {
@@ -549,6 +576,7 @@ pub fn serve(
     }
     api::pair::forget(&shared);
     drop(held(&shared.keeper).take());
+    held(&shared.apps).clear();
     if let Some(id) = shutdown {
         shared.say(&contract::reply(id, Json::Obj(Vec::new())));
     }

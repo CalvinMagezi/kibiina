@@ -7,6 +7,7 @@
 //! tested without a screen.
 
 pub mod autostart;
+pub mod browser;
 pub mod client;
 pub mod engine;
 pub mod instance;

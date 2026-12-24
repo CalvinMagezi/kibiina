@@ -51,6 +51,7 @@
         android:label="@string/app_name"
         android:requestLegacyExternalStorage="true"
         android:theme="@style/Theme.Kibiina"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:usesCleartextTraffic="false"
         tools:targetApi="33">
         <activity
@@ -76,6 +77,20 @@
             </intent-filter>
         </activity>
 
+        <!-- The box a circle app runs in, in a process of its own (ADR-0058). -->
+        <activity
+            android:name=".box.AppViewActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|uiMode|fontScale|locale|layoutDirection|navigation"
+            android:exported="false"
+            android:process=":apps"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- The web view must not report to anyone: no usage counts, no address checks. -->
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
+        <meta-data
+            android:name="android.webkit.WebView.EnableSafeBrowsing"
+            android:value="false" />
         <!-- Portrait, so that a turn of the phone does not restart the camera. -->
         <activity
             android:name=".ScanActivity"

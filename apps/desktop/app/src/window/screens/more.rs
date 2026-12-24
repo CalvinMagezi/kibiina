@@ -7,6 +7,7 @@ use kibiina_engine::json::Json;
 use super::super::app::{Answer, Cx, Screen, Tab};
 use super::super::format;
 use super::super::widgets;
+use super::apps::Apps;
 use super::carry::Carry;
 use super::files::FreeSpace;
 use super::first_run::languages;
@@ -19,6 +20,9 @@ pub struct More;
 impl Screen for More {
     fn ui(&mut self, cx: &mut Cx, ui: &mut Ui) {
         widgets::title(ui, &cx.say("screen.more.title"));
+        if widgets::quiet_button(ui, &cx.say("screen.more.apps")) {
+            cx.push(Apps::default());
+        }
         for (group, rows) in [
             (
                 "screen.more.group_data",

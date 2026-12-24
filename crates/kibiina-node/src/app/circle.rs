@@ -195,6 +195,27 @@ pub struct UpdateReport {
     pub circle_names_another: bool,
 }
 
+/// A newer release this device could take, checked but not yet fetched.
+#[derive(Debug, Clone)]
+pub struct Next {
+    pub version: u64,
+    /// Plain bytes of the files this device does not hold yet.
+    pub bytes: u64,
+    /// The publisher's fingerprint.
+    pub publisher: [u8; 32],
+}
+
+/// One publisher's newest release of one app, as the circle carries it. The
+/// signatures verify. Whether this device trusts the publisher is another
+/// matter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Offered {
+    pub version: u64,
+    pub publisher: [u8; 32],
+    /// Plain bytes of all its files.
+    pub bytes: u64,
+}
+
 /// Signature checks one member's releases may fail before the rest of theirs
 /// are not looked at (G-238). An honest device never fails one.
 const BAD_SIGNATURES_PER_AUTHOR: usize = 4;
@@ -401,6 +422,38 @@ impl Profile {
         Ok((out, unreadable))
     }
 
+    /// Every app the circle carries, with each publisher's newest release.
+    pub fn app_publishers(&self) -> Result<BTreeMap<String, Vec<Offered>>, Error> {
+        let (offers, _) = self.app_offers()?;
+        let mut seen = BTreeSet::new();
+        let mut bad: BTreeMap<DeviceId, usize> = BTreeMap::new();
+        let mut out: BTreeMap<String, Vec<Offered>> = BTreeMap::new();
+        for o in offers {
+            if bad.get(&o.author).copied().unwrap_or(0) >= BAD_SIGNATURES_PER_AUTHOR
+                || !seen.insert(o.release.encode())
+            {
+                continue;
+            }
+            let Ok(Some(opened)) = o.release.open() else {
+                *bad.entry(o.author).or_default() += 1;
+                continue;
+            };
+            let m = &opened.manifest;
+            let offered = Offered {
+                version: m.version,
+                publisher: opened.identity.fingerprint(),
+                bytes: m.total_bytes(),
+            };
+            let list = out.entry(m.app.clone()).or_default();
+            match list.iter_mut().find(|x| x.publisher == offered.publisher) {
+                Some(x) if x.version < offered.version => *x = offered,
+                Some(_) => {}
+                None => list.push(offered),
+            }
+        }
+        Ok(out)
+    }
+
     /// Send the file pieces held here to the store (same pieces as `keep`).
     pub fn app_send_chunks(&self, store: &dyn BlindStore) -> Result<SentPieces, Error> {
         self.keep_send_chunks(store)
@@ -410,6 +463,8 @@ impl Profile {
     /// files this device does not already hold. Nothing changes on this device
     /// until every file is here and has been checked, and then it changes in one
     /// step. `pin` is used only on the first install (see [`Installer::check`]).
+    /// A version an admin stopped is never taken, and a device that runs one
+    /// goes back first (ADR-0058).
     pub fn app_update(
         &self,
         inst: &Installer,
@@ -429,18 +484,21 @@ impl Profile {
         pin: Option<[u8; 32]>,
         ask: &mut dyn FnMut(&Needed) -> bool,
     ) -> Result<UpdateReport, Refusal> {
-        self.app_update_from(inst, store.as_slice(), pin, ask)
+        self.app_settle(inst)?;
+        let stopped = self.app_stopped(inst)?;
+        self.app_update_from(inst, store.as_slice(), pin, &stopped, ask)
     }
 
-    /// [`Profile::app_update`] with several places to look for the pieces, tried
-    /// in order: put the ones that cost no data first.
+    /// The update of Kibiina's own builds (ADR-0057): several places to look
+    /// for the pieces, tried in order, so put the ones that cost no data first.
+    /// An admin's say on circle apps does not reach these builds.
     pub fn app_update_over(
         &self,
         inst: &Installer,
         stores: &[&dyn BlindStore],
         pin: Option<[u8; 32]>,
     ) -> Result<UpdateReport, Refusal> {
-        self.app_update_from(inst, stores, pin, &mut |_| true)
+        self.app_update_from(inst, stores, pin, &BTreeSet::new(), &mut |_| true)
     }
 
     fn app_update_from(
@@ -448,6 +506,7 @@ impl Profile {
         inst: &Installer,
         stores: &[&dyn BlindStore],
         pin: Option<[u8; 32]>,
+        stopped: &BTreeSet<u64>,
         ask: &mut dyn FnMut(&Needed) -> bool,
     ) -> Result<UpdateReport, Refusal> {
         let Found {
@@ -455,7 +514,7 @@ impl Profile {
             mut reasons,
             pin_from_circle,
             circle_names_another,
-        } = self.app_newest(inst, pin)?;
+        } = self.app_newest(inst, pin, stopped)?;
         let mut report = UpdateReport {
             outcome: Outcome::UpToDate,
             fetched_bytes: 0,
@@ -516,16 +575,76 @@ impl Profile {
         inst: &Installer,
         pin: Option<[u8; 32]>,
     ) -> Result<Option<(u64, u64)>, Refusal> {
-        let found = self.app_newest(inst, pin)?;
+        let next = self.app_first(inst, pin, &BTreeSet::new())?;
+        Ok(next.map(|n| (n.version, n.bytes)))
+    }
+
+    /// [`Profile::app_peek`] for a circle app: never a version an admin stopped.
+    pub fn app_next(
+        &self,
+        inst: &Installer,
+        pin: Option<[u8; 32]>,
+    ) -> Result<Option<Next>, Refusal> {
+        self.app_settle(inst)?;
+        self.app_first(inst, pin, &self.app_stopped(inst)?)
+    }
+
+    fn app_first(
+        &self,
+        inst: &Installer,
+        pin: Option<[u8; 32]>,
+        stopped: &BTreeSet<u64>,
+    ) -> Result<Option<Next>, Refusal> {
+        let found = self.app_newest(inst, pin, stopped)?;
         Ok(found.newest.and_then(|(version, c)| {
             let (checked, _) = c.first()?;
-            let bytes = inst.missing(checked).iter().map(|f| f.size).sum();
-            Some((version, bytes))
+            Some(Next {
+                version,
+                bytes: inst.missing(checked).iter().map(|f| f.size).sum(),
+                publisher: checked.opened.identity.fingerprint(),
+            })
         }))
     }
 
-    /// The releases of the highest version this device would take.
-    fn app_newest(&self, inst: &Installer, pin: Option<[u8; 32]>) -> Result<Found, Refusal> {
+    /// The versions of this app that the circle's admins stopped.
+    fn app_stopped(&self, inst: &Installer) -> Result<BTreeSet<u64>, Refusal> {
+        let mut choices = self
+            .app_choices()
+            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
+        Ok(choices
+            .remove(inst.app())
+            .map(|c| c.stopped)
+            .unwrap_or_default())
+    }
+
+    /// The publisher's key changes applied, and a version an admin stopped
+    /// gone back from. Both only ever narrow what may run.
+    pub fn app_settle(&self, inst: &Installer) -> Result<(), Refusal> {
+        let changes = self
+            .app_changes()
+            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
+        inst.apply_changes(&changes)?;
+        let stopped = self.app_stopped(inst)?;
+        let is_stopped = |i: Option<super::install::Installed>| {
+            i.is_some_and(|i| stopped.contains(&i.opened.manifest.version))
+        };
+        if is_stopped(inst.current()?) && !is_stopped(inst.previous()?) {
+            match inst.rollback() {
+                Ok(_) | Err(Refusal::NothingBefore) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
+    /// The releases of the highest version this device would take, leaving out
+    /// the `stopped` ones.
+    fn app_newest(
+        &self,
+        inst: &Installer,
+        pin: Option<[u8; 32]>,
+        stopped: &BTreeSet<u64>,
+    ) -> Result<Found, Refusal> {
         // A key change comes first: it decides which releases count.
         let changes = self
             .app_changes()
@@ -596,6 +715,12 @@ impl Profile {
                 .or_insert_with(|| inst.check(&o.release, pin))
                 .clone();
             match result {
+                Ok(c) if stopped.contains(&c.opened.manifest.version) => {
+                    reasons.push(format!(
+                        "version {} was stopped by the circle's admin",
+                        c.opened.manifest.version
+                    ));
+                }
                 Ok(c) => {
                     let version = c.opened.manifest.version;
                     if *ids.entry(version).or_insert(c.opened.id) != c.opened.id {

@@ -179,6 +179,7 @@ class LogicTest {
         assertFalse(updateState(JSONObject("""{"state":"none","build":3}""")).newer)
         assertTrue(isUpdateFile("Kibiina-1060.KIBAPP"))
         assertFalse(isUpdateFile("farm.circle"))
+        assertFalse(isUpdateFile("milk-log-2.kibapp"))
         assertFalse(isUpdateFile(null))
     }
 }

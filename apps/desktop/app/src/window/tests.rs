@@ -23,8 +23,9 @@ use super::app::App;
 use super::picker::Picker;
 use super::{fonts, theme};
 
-/// Answers the system's file windows from a list.
-struct Picks(Rc<RefCell<VecDeque<PathBuf>>>);
+/// Answers the system's file windows from a list, and keeps what the browser
+/// was asked to open.
+struct Picks(Rc<RefCell<VecDeque<PathBuf>>>, Rc<RefCell<Vec<String>>>);
 
 impl Picker for Picks {
     fn folder(&mut self, _: &str) -> Option<PathBuf> {
@@ -37,6 +38,11 @@ impl Picker for Picks {
 
     fn save_file(&mut self, _: &str, _: &str) -> Option<PathBuf> {
         self.0.borrow_mut().pop_front()
+    }
+
+    fn browse(&mut self, url: &str) -> bool {
+        self.1.borrow_mut().push(url.to_string());
+        true
     }
 }
 
@@ -112,6 +118,7 @@ impl World {
 struct Test {
     harness: Harness<'static, World>,
     picks: Rc<RefCell<VecDeque<PathBuf>>>,
+    browsed: Rc<RefCell<Vec<String>>>,
 }
 
 fn prefs(extra: &str) -> String {
@@ -146,8 +153,9 @@ impl Test {
 
     fn with(engine: Side, prefs: String) -> Self {
         let picks = Rc::new(RefCell::new(VecDeque::new()));
+        let browsed = Rc::new(RefCell::new(Vec::new()));
         let world = World {
-            app: App::new(1000, Box::new(Picks(picks.clone()))),
+            app: App::new(1000, Box::new(Picks(picks.clone(), browsed.clone()))),
             engine,
             heard: Vec::new(),
             prefs,
@@ -170,7 +178,11 @@ impl Test {
                 },
                 world,
             );
-        let mut test = Self { harness, picks };
+        let mut test = Self {
+            harness,
+            picks,
+            browsed,
+        };
         test.settle();
         test
     }
@@ -509,6 +521,7 @@ fn every_row_of_more_opens_and_goes_back() {
     let mut t = Test::new("everyday", prefs(""));
     t.press("screen.nav.more");
     for (row, then) in [
+        ("screen.more.apps", "screen.apps.add_file"),
         ("screen.more.language", "screen.keep_running.start_at_login"),
         ("screen.more.data", "screen.data.wifi_only"),
         ("screen.more.keeper", "screen.keeper.show_code"),
@@ -666,6 +679,51 @@ fn closing_the_window_says_once_that_the_app_stays() {
     assert!(t.harness.state().app.closing);
 }
 
+#[test]
+fn a_circle_app_opens_in_the_browser_from_home() {
+    let mut t = Test::new("everyday", prefs(""));
+    let open = words::say(
+        words::Lang::En,
+        "screen.apps.open_named",
+        &[("name", "dairy")],
+    );
+    t.press_text(&open);
+    assert_eq!(
+        t.last("apps.open").get("app").and_then(Json::as_str),
+        Some("dairy")
+    );
+    let browsed = t.browsed.borrow().clone();
+    assert_eq!(browsed.len(), 1);
+    assert!(browsed[0].starts_with("http://127.0.0.1:"));
+    // And Home is shown again.
+    t.expect("screen.nav.more");
+    t.press_text(&open);
+    assert_eq!(t.browsed.borrow().len(), 2);
+}
+
+#[test]
+fn an_app_is_added_and_removed_only_after_asking() {
+    let mut t = Test::new("everyday", prefs(""));
+    t.press("screen.nav.more");
+    t.press("screen.more.apps");
+    t.press_text("stock");
+    t.expect("screen.apps.vouched");
+    let add = words::say(words::Lang::En, "screen.apps.add", &[("size", "20.5 KB")]);
+    t.press_text(&add);
+    // Vouched by an admin: no code is typed or sent.
+    assert!(t.last("apps.install").get("pin").is_none());
+    t.press("screen.common.back");
+    t.press_text("dairy");
+    t.press("screen.apps.remove");
+    t.expect("screen.apps.remove_title");
+    assert!(!t.asked("apps.remove"));
+    t.answer("screen.apps.remove");
+    assert_eq!(
+        t.last("apps.remove").get("confirm").and_then(Json::as_bool),
+        Some(true)
+    );
+}
+
 /// The eight words the engine made, from its answer to `circle.create`.
 fn made_words(t: &Test) -> Vec<String> {
     let result = t
@@ -792,6 +850,7 @@ fn a_first_week_on_the_real_engine() {
 fn every_key_on_a_screen_has_words() {
     let sources = [
         include_str!("app.rs"),
+        include_str!("screens/apps.rs"),
         include_str!("screens/carry.rs"),
         include_str!("screens/files.rs"),
         include_str!("screens/first_run.rs"),

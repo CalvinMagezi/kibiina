@@ -8,6 +8,8 @@
    desktop app out.
 3. The apps open no network connection of their own. Everything that leaves a
    device goes through the engine, where `scripts/privacy-test.py` watches it.
+   The one web view is the box a circle app runs in (ADR-0058), which may only
+   reach the engine's server on the same phone.
 4. The desktop app's lock file still knows what our own crates depend on. It
    has its own lock, and only the optional app build would notice (G-548).
 
@@ -33,6 +35,17 @@ NETWORK = (
     ("apps/desktop/core/src", "*.rs",
      re.compile(r"std::net\b|\bTcpStream\b|\bTcpListener\b|\bUdpSocket\b|\breqwest\b|\bureq\b|\bhyper\b")),
 )
+
+
+# The box for circle apps, and what must stay in it: without these lines the
+# page could load any address.
+BOX = "apps/android/app/src/main/kotlin/org/kibiina/app/box/AppViewActivity.kt"
+BOX_KEEPS = (
+    "if (mayLoad(origin, request.url.toString())) null else refused()",
+    "!samePage(origin, request.url.toString())",
+)
+BOX_NEVER = re.compile(r"\bjava\.net\.(?!URI\b)|HttpURLConnection|SocketChannel|DownloadManager|okhttp"
+                       r"|\bCronet|addJavascriptInterface")
 
 
 def allowed(path):
@@ -112,10 +125,23 @@ def check_network(root):
     problems = []
     for folder, files, pattern in NETWORK:
         for path in sorted((root / folder).rglob(files)):
-            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            where = path.relative_to(root)
+            text = path.read_text(encoding="utf-8")
+            if where.as_posix() == BOX:
+                problems += check_box(text)
+                continue
+            for n, line in enumerate(text.splitlines(), 1):
                 if not line.lstrip().startswith(("//", "*")) and pattern.search(line):
-                    where = path.relative_to(root)
                     problems.append(f"{where}:{n}: the apps use no network, the engine does")
+    return problems
+
+
+def check_box(text):
+    """The box may hold a web view, and nothing else that reaches a network."""
+    problems = [f"{BOX}: it must keep `{line}`" for line in BOX_KEEPS if line not in text]
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.lstrip().startswith(("//", "*")) and BOX_NEVER.search(line):
+            problems.append(f"{BOX}:{n}: the box only shows the engine's page")
     return problems
 
 

@@ -144,6 +144,7 @@ fn empty(w: &mut Worker) -> Result<(), Failure> {
     let _front = w.hold_front();
     w.close();
     super::keeper::halt(w);
+    held(&w.shared.apps).clear();
     super::pair::forget(&w.shared);
     home::delete_own(&w.home()).map_err(|e| fail::file(&e))?;
     w.shared.generation.fetch_add(1, Ordering::SeqCst);

@@ -57,6 +57,7 @@ says it supersedes the old one.
 | 0055 | The desktop shell: tray and window processes, engine inside, the system key store | proposed |
 | 0056 | A hub on the open internet: a post-quantum hello, a waiting room, and one command to run it | proposed, builds 0043's later step |
 | 0057 | Installers, and updates only our publisher can make | proposed, carries out T12, builds on 0033, 0044 and 0060 |
+| 0058 | Circle apps inside the Kibiina app: a box, a records bridge, admin vouch and stop | proposed, adds to 0033 to 0035 and 0048 |
 | 0059 | Private files on Windows: a list of their own, set with the tools Windows ships | accepted |
 | 0060 | The publisher key file is locked with a passphrase | accepted |
 | 0061 | A guard worker in the browser that only runs whole, signed releases | proposed, amends 0015 and 0034 |
