@@ -15,7 +15,6 @@ import org.kibiina.app.logic.closed
 import org.kibiina.app.logic.correction
 import org.kibiina.app.logic.freshness
 import org.kibiina.app.logic.lastAdmin
-import org.kibiina.app.logic.notSent
 import org.kibiina.app.logic.oddDate
 import org.kibiina.app.logic.problems
 import org.kibiina.app.logic.sampleSize
@@ -117,14 +116,6 @@ class RecordRulesTest {
     fun aRecordWithNothingToShowIsSaidToBeClosed() {
         assertTrue(closed(record("a", text = "")))
         assertTrue(!closed(record("a")))
-    }
-
-    @Test
-    fun theNewestOwnRecordsAreTheOnesNotSent() {
-        val all = listOf(record("3", "other"), record("2"), record("1"))
-        assertEquals(setOf("2"), notSent(all, "me", 1))
-        assertEquals(setOf("2", "1"), notSent(all, "me", 9))
-        assertTrue(notSent(all, "me", 0).isEmpty())
     }
 
     @Test

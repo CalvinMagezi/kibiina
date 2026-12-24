@@ -294,10 +294,10 @@ Get the records back on a blank device from the eight words. A carried file is r
 
 ### `records.list`
 
-Records, newest first, up to 100 a page. Kept files are not records. `photo_path` is a small picture, when there is one.
+Records, newest first, up to 100 a page. Kept files are not records. `photo_path` is a small picture, when there is one. `sent` is false while a record of this device has reached no shared place.
 
 - Sends: `before?` (string), `limit?` (number), `query?*` (string), `author_id?` (string)
-- Gets: `records` (list of objects of `id` (string), `author_id` (string), `author_name` (string), `ms` (number), `kind` (string), `text*` (string), `data?*` (string), `photo_path?` (string)), `next?` (string), `total` (number)
+- Gets: `records` (list of objects of `id` (string), `author_id` (string), `author_name` (string), `ms` (number), `kind` (string), `text*` (string), `data?*` (string), `photo_path?` (string), `sent?` (true or false)), `next?` (string), `total` (number)
 
 ### `records.photo`
 

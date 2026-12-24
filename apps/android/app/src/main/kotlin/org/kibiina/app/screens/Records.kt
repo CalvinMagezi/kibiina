@@ -8,7 +8,6 @@ import org.kibiina.app.logic.Devices
 import org.kibiina.app.logic.Record
 import org.kibiina.app.logic.closed
 import org.kibiina.app.logic.correction
-import org.kibiina.app.logic.notSent
 import org.kibiina.app.logic.objects
 import org.kibiina.app.logic.oddDate
 import org.kibiina.app.logic.stringOrNull
@@ -31,6 +30,7 @@ fun recordOf(o: JSONObject) = Record(
     kind = o.optString("kind"),
     text = o.optString("text"),
     photoPath = o.stringOrNull("photo_path"),
+    sent = o.optBoolean("sent", true),
 )
 
 class RecordsScreen : TabScreen(1) {
@@ -120,8 +120,6 @@ class RecordsScreen : TabScreen(1) {
             }
             return
         }
-        val me = nav.status?.optString("device_id").orEmpty()
-        val waiting = notSent(records, me, nav.status?.optLong("unsent") ?: 0)
         val now = System.currentTimeMillis()
         for (r in records) {
             val removed = people.firstOrNull { it.id == r.authorId }?.removed == true
@@ -129,14 +127,14 @@ class RecordsScreen : TabScreen(1) {
             val notes = buildList {
                 add("$who, ${nav.time(r.ms)}")
                 if (oddDate(r.ms, now)) add(words["screen.records.odd_date"])
-                if (r.id in waiting) add(words["screen.records.not_sent"])
+                if (!r.sent) add(words["screen.records.not_sent"])
             }.joinToString("\n")
             val title = when {
                 closed(r) -> words["screen.records.closed_one"]
                 r.photoPath != null -> "▣  " + r.text.lineSequence().first().take(120)
                 else -> r.text.lineSequence().first().take(120)
             }
-            val sign = if (r.id in waiting) Sign.WAIT else if (closed(r)) Sign.WARN else null
+            val sign = if (!r.sent) Sign.WAIT else if (closed(r)) Sign.WARN else null
             page.item(title, notes, sign, if (closed(r)) null else ({ nav.push(RecordScreen(r)) }))
         }
         next?.let { id -> page.secondary(words["screen.records.more"]) { load(id) } }

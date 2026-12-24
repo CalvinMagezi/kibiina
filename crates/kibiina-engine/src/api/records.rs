@@ -64,6 +64,7 @@ pub(crate) fn list(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
                 ("ms".into(), uint(n.ms)),
                 ("kind".into(), Json::str(n.kind)),
                 ("text".into(), Json::str(words)),
+                ("sent".into(), Json::Bool(n.sent)),
             ];
             if let Some(data) = data {
                 record.push(("data".into(), Json::str(data)));

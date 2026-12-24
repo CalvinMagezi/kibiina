@@ -214,6 +214,7 @@ const RECORD: &[Field] = &[
     secret(req("text", Type::Str)),
     secret(opt("data", Type::Str)),
     opt("photo_path", Type::Str),
+    opt("sent", Type::Bool),
 ];
 
 const KEPT_FILE: &[Field] = &[
@@ -377,7 +378,7 @@ pub const COMMANDS: &[Command] = commands! {
     "records.list" => [opt("before", Type::Str), opt("limit", Type::Uint), secret(opt("query", Type::Str)),
                        opt("author_id", Type::Str)]
         -> &[req("records", Type::List(RECORD)), opt("next", Type::Str), req("total", Type::Uint)], [],
-        "Records, newest first, up to 100 a page. Kept files are not records. `photo_path` is a small picture, when there is one.";
+        "Records, newest first, up to 100 a page. Kept files are not records. `photo_path` is a small picture, when there is one. `sent` is false while a record of this device has reached no shared place.";
     "records.photo" => [req("id", Type::Str)] -> &[req("path", Type::Str)], ["progress"],
         "Get the full photo of a record, from a keeper if it is not here.";
     "records.add" => [secret(req("text", Type::Str)), opt("kind", Type::Str), opt("photo_path", Type::Str),

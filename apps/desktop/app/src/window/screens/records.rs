@@ -26,6 +26,8 @@ struct Record {
     text: String,
     /// The record has a picture: the engine gives its tiny copy.
     picture: bool,
+    /// False while this computer's record has not left it.
+    sent: bool,
 }
 
 impl Record {
@@ -37,6 +39,7 @@ impl Record {
             ms: number(v, "ms"),
             text: text(v, "text"),
             picture: v.get("photo_path").is_some(),
+            sent: v.get("sent").and_then(Json::as_bool).unwrap_or(true),
         }
     }
 
@@ -88,26 +91,6 @@ impl Records {
             "records"
         };
         cx.ask(what, "records.list", Json::Obj(fields));
-    }
-
-    /// This computer's records that have not left it. The engine counts them
-    /// but does not mark them (G-610), so they are taken to be its newest, as
-    /// on the phone. A filtered list cannot say which those are.
-    fn waiting_to_go(&self, cx: &Cx) -> Vec<&str> {
-        let Some(status) = &cx.status else {
-            return Vec::new();
-        };
-        let me = status.device_id.as_str();
-        let others = self.author.as_ref().is_some_and(|(id, _)| id != me);
-        if !self.query.trim().is_empty() || others {
-            return Vec::new();
-        }
-        self.records
-            .iter()
-            .filter(|r| r.author_id == me)
-            .take(usize::try_from(status.unsent).unwrap_or(usize::MAX))
-            .map(|r| r.id.as_str())
-            .collect()
     }
 
     fn reload(&mut self, cx: &mut Cx) {
@@ -228,7 +211,6 @@ impl Screen for Records {
             }
             return;
         }
-        let waiting = self.waiting_to_go(cx);
         let mut open = None;
         for record in &self.records {
             let mut preview: String = record.text.chars().take(PREVIEW).collect();
@@ -239,7 +221,7 @@ impl Screen for Records {
             if record.picture {
                 byline = format!("{byline}. {}", cx.say("screen.add_photo.untitled"));
             }
-            if waiting.contains(&record.id.as_str()) {
+            if !record.sent {
                 byline = format!("{byline}. {}", cx.say("screen.records.not_sent"));
             }
             if widgets::choice(ui, &preview, &byline, false) {

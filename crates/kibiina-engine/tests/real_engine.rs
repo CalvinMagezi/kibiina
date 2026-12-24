@@ -390,7 +390,10 @@ fn one_circle_from_start_to_a_second_device_and_back() {
         "{names}"
     );
     b.ok("records.add", r#"{"text":"Bought two bags of maize bran"}"#);
+    // Marked as still on this phone until a shared place holds it (G-610).
+    let newest_sent = |page: &Json| list(page, "records")[0].get("sent").and_then(Json::as_bool);
     b.ok("sync.now", "{}");
+    assert_eq!(newest_sent(&b.ok("records.list", "{}")), Some(true));
     a.ok("sync.now", "{}");
     assert_eq!(int_of(&a.ok("records.list", "{}"), "total"), 3);
 

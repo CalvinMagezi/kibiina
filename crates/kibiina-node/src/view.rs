@@ -15,6 +15,8 @@ pub struct Note {
     pub kind: String,
     /// `None` when this device does not hold the key yet.
     pub text: Option<String>,
+    /// False while this device's own record has reached no shared place.
+    pub sent: bool,
 }
 
 /// What to show.
@@ -106,6 +108,7 @@ impl Profile {
             None => entries.len(),
         };
         let start = end.saturating_sub(limit);
+        let (me, through) = (self.device_id(), self.sent_through()?);
         let notes = entries[start..end]
             .iter()
             .rev()
@@ -115,6 +118,7 @@ impl Profile {
                 ms: e.header.hlc.wall_ms,
                 kind: e.header.kind.clone(),
                 text: text_of(&e.id),
+                sent: e.header.author != me || e.header.seq <= through,
             })
             .collect();
         Ok(Notes {
@@ -127,6 +131,7 @@ impl Profile {
     /// One record, when it counts.
     pub fn note(&self, id: &EntryId) -> Result<Option<Note>, Error> {
         let c = self.need_circle()?;
+        let (me, through) = (self.device_id(), self.sent_through()?);
         let (_, entries) = c.newest_valid(1, |e| e.id == *id && is_note(e));
         Ok(entries.first().map(|e| Note {
             id: e.id,
@@ -137,6 +142,7 @@ impl Profile {
                 .log()
                 .payload(&e.id)
                 .map(|p| String::from_utf8_lossy(p).into_owned()),
+            sent: e.header.author != me || e.header.seq <= through,
         }))
     }
 
