@@ -591,6 +591,11 @@ fn files_can_be_carried_and_read_without_kibiina() {
         ),
         "file.not_found"
     );
+    // A folder where a file is wanted is the person's slip, not an engine fault.
+    let folder = format!(r#"{{"from":{}}}"#, q(&dir));
+    assert_eq!(b.code("transfer.import", &folder), "file.not_found");
+    let folder = format!(r#"{{"to":{}}}"#, q(&dir));
+    assert_eq!(a.code("transfer.export", &folder), "file.exists");
     let readable = dir.join("readable");
     let r = b.ok(
         "transfer.readable",

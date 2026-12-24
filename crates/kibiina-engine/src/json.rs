@@ -139,19 +139,28 @@ impl fmt::Display for Json {
 /// escaped, and so are the two Unicode line ends some readers split on.
 fn write_str(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
     f.write_str("\"")?;
-    for c in s.chars() {
-        match c {
-            '"' => f.write_str("\\\"")?,
-            '\\' => f.write_str("\\\\")?,
-            '\n' => f.write_str("\\n")?,
-            '\r' => f.write_str("\\r")?,
-            '\t' => f.write_str("\\t")?,
-            c if (c as u32) < 0x20 || c == '\u{2028}' || c == '\u{2029}' => {
-                write!(f, "\\u{:04x}", c as u32)?;
-            }
-            c => write!(f, "{c}")?,
+    // Plain text goes out a run at a time. A list of a few thousand records is
+    // mostly plain text, and one call a letter is slow on a small phone.
+    let mut plain = 0;
+    for (at, c) in s.char_indices() {
+        let short = match c {
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            '\n' => "\\n",
+            '\r' => "\\r",
+            '\t' => "\\t",
+            c if (c as u32) < 0x20 || c == '\u{2028}' || c == '\u{2029}' => "",
+            _ => continue,
+        };
+        f.write_str(&s[plain..at])?;
+        if short.is_empty() {
+            write!(f, "\\u{:04x}", c as u32)?;
+        } else {
+            f.write_str(short)?;
         }
+        plain = at + c.len_utf8();
     }
+    f.write_str(&s[plain..])?;
     f.write_str("\"")
 }
 
