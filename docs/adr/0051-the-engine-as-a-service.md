@@ -40,7 +40,7 @@ that two programs both think they hold).
    place with XChaCha20-Poly1305 (ADR-0006), which a quantum computer does not
    break at that size. From then on the file is useless without that key, also
    to the command line. If the key store loses the key, the eight words bring
-   the circle back. What is not sealed is G-500.
+   the circle back. The circle keys in `state.db` are sealed with the same key; what still is not sealed is G-500.
 7. **Logic both sides need lives in `kibiina-node`** (people, reading records,
    the sealed key). The loop, the back off, the health codes and the pipe live in
    the engine. The command moves onto the engine in slices, so that each change

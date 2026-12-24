@@ -34,6 +34,7 @@ use kibiina_sync::{BlindStore, DirBlindStore, Keys, StoreError, SyncReport};
 use crate::code::{Invite, JoinRequest};
 use crate::newer::own_kind;
 use crate::recover::Turn;
+use crate::sealed_keys;
 use crate::snapshot::{
     self, Mark, NoteVerifier, OpenReport, SNAPSHOT_KEY, Snapshot, chain_start, chain_step,
 };
@@ -173,6 +174,8 @@ pub struct Profile {
     pub(crate) label: String,
     pub(crate) circle: Option<Circle>,
     pub(crate) keys: Keys,
+    /// Seals the circle keys in the database (G-500), when an app holds one.
+    wrap: Option<[u8; 32]>,
     /// The key each rotation sealed to this device held, by the rotation's entry.
     /// What a record is sealed under comes from here, so that it is always a key
     /// a valid rotation gave (ADR-0030). Rebuilt when the profile opens.
@@ -222,7 +225,15 @@ impl Profile {
         let store = SqliteStore::open(&db_path)?;
         // SQLite may have made the -wal and -shm files just now.
         make_private(&db_path)?;
-        Self::from_parts(seed, secret, Box::new(store), dir.to_path_buf(), label)
+        let wrap = wrap.copied();
+        Self::from_wrapped(
+            seed,
+            secret,
+            Box::new(store),
+            dir.to_path_buf(),
+            label,
+            wrap,
+        )
     }
 
     /// Make a new device's secrets: a signing seed and an agreement secret.
@@ -239,7 +250,19 @@ impl Profile {
         dir: PathBuf,
         label: &str,
     ) -> Result<Self, Error> {
+        Self::from_wrapped(seed, secret, store, dir, label, None)
+    }
+
+    fn from_wrapped(
+        seed: [u8; 32],
+        secret: [u8; 32],
+        store: Box<dyn Persist>,
+        dir: PathBuf,
+        label: &str,
+        wrap: Option<[u8; 32]>,
+    ) -> Result<Self, Error> {
         let mut p = Self {
+            wrap,
             dir,
             store,
             device: Device::from_secrets(seed, secret),
@@ -288,6 +311,7 @@ impl Profile {
 
     /// The circle keys kept in the database.
     fn load_keys(&mut self) -> Result<(), Error> {
+        let mut sealed_now = false;
         for (k, v) in self.store.kv_prefix("key/")? {
             // "key/3" is the first key of epoch 3, "key/3.1" a second one (ADR-0030).
             let name = &k["key/".len()..];
@@ -296,11 +320,18 @@ impl Profile {
                 .next()
                 .and_then(|n| n.parse().ok())
                 .ok_or(Error::BadEncoding("key name"))?;
-            self.keys.insert(
-                Epoch(epoch),
-                v.try_into()
-                    .map_err(|_| Error::BadEncoding("stored key length"))?,
-            );
+            let (key, plain) = sealed_keys::read(self.wrap.as_ref(), &k, &v)?;
+            // A key kept before this build, or before the phone gave one.
+            if plain && self.wrap.is_some() {
+                let value = sealed_keys::store_as(self.wrap.as_ref(), &k, &key);
+                self.store.kv_set(&k, &value)?;
+                sealed_now = true;
+            }
+            self.keys.insert(Epoch(epoch), key);
+        }
+        if sealed_now {
+            // So the plain copy does not linger in the write-ahead log.
+            self.store.flush()?;
         }
         Ok(())
     }
@@ -650,7 +681,8 @@ impl Profile {
         } else {
             format!("key/{}.{n}", epoch.0)
         };
-        self.store.kv_set(&name, &key)?;
+        let value = sealed_keys::store_as(self.wrap.as_ref(), &name, &key);
+        self.store.kv_set(&name, &value)?;
         if let Some(c) = self.circle.as_mut() {
             c.add_epoch_key(&Suite::default().aead, epoch, key);
         }

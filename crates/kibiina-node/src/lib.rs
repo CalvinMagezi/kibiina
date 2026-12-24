@@ -38,6 +38,7 @@ pub mod recover;
 #[cfg(feature = "native")]
 mod reissue;
 pub mod road;
+mod sealed_keys;
 pub mod snapshot;
 #[cfg(feature = "native")]
 mod view;
