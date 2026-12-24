@@ -246,6 +246,14 @@ pub(crate) fn now(w: &mut Worker, cx: &Cx) -> Result<Json, Failure> {
     if !w.has_circle()? {
         return Err(Failure::new("circle.none"));
     }
+    if let Some((sent, received)) = super::keeper::own_round(w)? {
+        let _ = status::attention(w);
+        w.shared.event("status.changed", nothing());
+        return Ok(Json::obj([
+            ("sent", uint(sent)),
+            ("received", uint(received)),
+        ]));
+    }
     cx.progress("connect");
     let said = std::cell::Cell::new("connect");
     let r = round(w, cx.stop, &|s| {

@@ -888,6 +888,41 @@ fn a_keeper_passes_records_between_devices_and_brings_one_back() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The door of a running keeper follows the circle at once, not at its next
+/// round: a device let in a moment ago is answered, one just removed is not,
+/// and "Sync now" works on the keeper itself (G-680, G-681).
+#[test]
+fn a_keeper_follows_its_circle_at_once_and_can_sync_itself() {
+    let dir = scratch("keeper-follows");
+    let (mut a, mut b) = (Engine::start(&dir.join("a")), Engine::start(&dir.join("b")));
+    found(&mut a);
+    let started = a.ok("keeper.start", r#"{"lan":true}"#);
+    let link = Json::str(str_of(&started, "link")).to_string();
+    a.ok("records.add", r#"{"text":"from the keeper"}"#);
+    a.ok("sync.now", "{}");
+
+    join(&mut a, &mut b, "writer");
+    let linked = b.ok("link.set", &format!(r#"{{"link":{link}}}"#));
+    assert_eq!(linked.get("reachable"), Some(&Json::Bool(true)), "{linked}");
+
+    let id = list(&a.ok("devices.list", "{}"), "devices")
+        .iter()
+        .find(|d| d.get("me") == Some(&Json::Bool(false)))
+        .map(|d| str_of(d, "device_id").to_string())
+        .unwrap();
+    a.ok(
+        "devices.remove",
+        &format!(r#"{{"device_id":"{id}","confirm":true}}"#),
+    );
+    assert_eq!(
+        b.ok("link.check", "{}").get("reachable"),
+        Some(&Json::Bool(false))
+    );
+    a.stop();
+    b.stop();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The two workers open a blank home at the same moment: one makes the key and
 /// the database, the other finds them (G-580).
 #[test]
