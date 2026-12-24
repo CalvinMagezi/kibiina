@@ -19,7 +19,7 @@ use kibiina_node::app::{
     read_folder, show_fingerprint,
 };
 
-use super::{Args, friendly, hub};
+use super::{Args, fetch, friendly, hub};
 
 const MISSED: &str =
     "Note: at least one release between the one you had and this one never reached this device.";
@@ -41,7 +41,7 @@ fn verb(a: &Args) -> &str {
 
 /// The verbs that run with no circle on this device.
 pub fn needs_no_circle(a: &Args) -> bool {
-    !matches!(verb(a), "put" | "update")
+    !matches!(verb(a), "put" | "update" | "share-publisher")
 }
 
 /// The bytes of a key file, or of a release, but never more than `max`.
@@ -860,6 +860,7 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
             );
             println!("kibiina app install <file> [--pin FP]    (from a file, any road)");
             println!("kibiina app update --app NAME [--pin FP] (from the circle)");
+            println!("kibiina app share-publisher --app NAME   (admin: so joiners need no --pin)");
             println!("kibiina app status | rollback | clean | serve --app NAME [--port N]");
             Ok(())
         }
@@ -891,6 +892,21 @@ pub fn run_circle(p: &mut Profile, home: &Path, a: &Args) -> Result<(), String> 
             );
             Ok(())
         }
+        "share-publisher" => {
+            let inst = installer(home, a)?;
+            let pin = p.app_share_pin(&inst).map_err(e)?;
+            println!(
+                "The circle now knows that {} is published by {}.",
+                inst.app(),
+                show_fingerprint(&pin)
+            );
+            println!(
+                "Run `kibiina sync`. Devices that have not installed {} can then run `kibiina app update --app {}` with no --pin.",
+                inst.app(),
+                inst.app()
+            );
+            Ok(())
+        }
         "update" => {
             let inst = installer(home, a)?;
             let mut roads = hub::roads(p, home).unwrap_or_default();
@@ -906,7 +922,14 @@ pub fn run_circle(p: &mut Profile, home: &Path, a: &Args) -> Result<(), String> 
             let mut roads = roads.iter().peekable();
             let r = loop {
                 let road = roads.next();
-                let result = p.app_update(&inst, road.map(|r| r.store.as_ref()), pin);
+                // Only a road that costs data is worth a word about size.
+                let paid = road.is_some_and(|r| r.stats.is_some());
+                let result = p.app_update_asking(
+                    &inst,
+                    road.map(|r| r.store.as_ref()),
+                    pin,
+                    &mut |needed| !paid || fetch::agree(needed, a.yes),
+                );
                 let more = roads.peek().is_some()
                     && matches!(
                         result,
@@ -920,6 +943,20 @@ pub fn run_circle(p: &mut Profile, home: &Path, a: &Args) -> Result<(), String> 
                     break result.map_err(|x| x.to_string())?;
                 }
             };
+            if r.pin_from_circle {
+                if let Some(pin) = inst.pin() {
+                    println!(
+                        "Publisher {}, as given by the person looking after this circle.",
+                        show_fingerprint(&pin)
+                    );
+                }
+            }
+            if r.circle_names_another {
+                println!(
+                    "Warning: the person looking after this circle names another publisher for {}. Ask them before you trust this app.",
+                    inst.app()
+                );
+            }
             match r.outcome {
                 Outcome::UpToDate => println!("Up to date."),
                 Outcome::Updated { from, to } => println!(
@@ -928,6 +965,10 @@ pub fn run_circle(p: &mut Profile, home: &Path, a: &Args) -> Result<(), String> 
                     from.map_or(String::new(), |f| format!(" (was {f})")),
                     r.fetched_bytes,
                     r.reused_bytes
+                ),
+                Outcome::Declined { version } => println!(
+                    "Version {version} is there. Nothing was fetched. When you are ready: kibiina app update --app {} --yes",
+                    inst.app()
                 ),
                 Outcome::Waiting { version, files } => println!(
                     "Version {version} is known but {files} file(s) have not arrived. Run `kibiina sync` and try again. Nothing was changed."

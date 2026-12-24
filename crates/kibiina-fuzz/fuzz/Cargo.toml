@@ -313,3 +313,45 @@ path = "fuzz_targets/qr.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "app_manifest"
+path = "fuzz_targets/app_manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "app_release"
+path = "fuzz_targets/app_release.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "app_file"
+path = "fuzz_targets/app_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "app_key_change"
+path = "fuzz_targets/app_key_change.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "app_entry"
+path = "fuzz_targets/app_entry.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "app_pin"
+path = "fuzz_targets/app_pin.rs"
+test = false
+doc = false
+bench = false

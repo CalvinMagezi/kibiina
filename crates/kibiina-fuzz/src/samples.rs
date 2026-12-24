@@ -16,6 +16,7 @@ use kibiina_core::seal::LABEL_ENTRY_ID;
 use kibiina_crypto::Suite;
 use kibiina_net::pair::Msg;
 use kibiina_node::app::Choice;
+use kibiina_node::app::{KeyChange, PackInput, ReleaseKey, SpareKey, pack};
 use kibiina_node::blob::seal_blob;
 use kibiina_node::bundle::encode_bundle;
 use kibiina_node::checkpoint::Checkpoint;
@@ -257,6 +258,7 @@ pub fn samples() -> Vec<Sample> {
         encode_bundle(&vec![(name_text, sealed)]),
     ));
     out.push(s("bundle", "empty", encode_bundle(&vec![])));
+    app_samples(&mut out);
 
     let req = JoinRequest {
         device: did(1),
@@ -294,6 +296,12 @@ pub fn samples() -> Vec<Sample> {
     ));
     out.push(s("hub_url", "v6", b"http://[fd00::1]:8787".to_vec()));
     out.push(s("hub_url", "name", b"http://hub.example".to_vec()));
+    // The public key before the @ is not a token (G-317).
+    out.push(s(
+        "hub_url",
+        "secure",
+        b"khub://abc12eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee4@8:7/".to_vec(),
+    ));
     out.push(s(
         "hub_head",
         "put",
@@ -677,4 +685,69 @@ pub fn vector_values(dir: &Path) -> Vec<(String, Vec<u8>)> {
         }
     }
     out
+}
+
+/// One small release, a change of its publisher's key, and the entry that
+/// carries it, all from fixed keys.
+fn app_samples(out: &mut Vec<Sample>) {
+    let entropy = TestEntropy::new(91);
+    let spare = SpareKey::from_seed([11; 32]);
+    let key = ReleaseKey::new([10; 32], spare.keys_hash(), Vec::new());
+    let change = KeyChange::sign(
+        &spare,
+        key.identity().keys_hash(),
+        [12; 32],
+        &[("dairy".to_string(), 3)],
+        &entropy,
+    )
+    .expect("a key change signs");
+    let input = PackInput {
+        app: "dairy",
+        version: 4,
+        created_ms: 1,
+        prev: Some([13; 32]),
+        entry: "index.html",
+        allow_secrets: &[],
+    };
+    let after = ReleaseKey::from_spare(&spare, [12; 32], vec![change.clone()]);
+    let carried = pack(
+        &after,
+        &input,
+        vec![
+            ("index.html".into(), b"<p>milk</p>".to_vec()),
+            ("app.js".into(), Vec::new()),
+        ],
+        &entropy,
+    )
+    .expect("a release packs");
+    let blob = kibiina_node::blob::BlobRef {
+        epoch: Epoch(0),
+        size: 11,
+        content: [5; 32],
+        chunks: vec![[6; 32]],
+    };
+    let empty = kibiina_node::blob::BlobRef {
+        epoch: Epoch(0),
+        size: 0,
+        content: [7; 32],
+        chunks: Vec::new(),
+    };
+    out.push(s(
+        "app_manifest",
+        "two-files",
+        carried.release.manifest_bytes.clone(),
+    ));
+    out.push(s("app_release", "signed", carried.release.encode()));
+    out.push(s("app_file", "after-a-key-change", carried.encode()));
+    out.push(s("app_key_change", "one-app", change.encode()));
+    out.push(s(
+        "app_entry",
+        "two-files",
+        kibiina_node::fuzzing::app_entry_encode(&carried.release, &[empty, blob]),
+    ));
+    out.push(s(
+        "app_pin",
+        "one-app",
+        kibiina_node::fuzzing::app_pin_encode("dairy", &[7; 32]),
+    ));
 }

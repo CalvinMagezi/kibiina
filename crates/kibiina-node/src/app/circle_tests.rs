@@ -88,6 +88,29 @@ fn update(p: &Profile, t: &Tmp, store: &MemBlindStore) -> UpdateReport {
 }
 
 #[test]
+fn either_way_an_admin_names_a_publisher_counts_once_and_a_withdrawal_wins() {
+    let t = Tmp::new("named");
+    let (mut p, _, _, store) = circle(&t);
+    update(&p, &t, &store);
+    let inst = Installer::open(&t.0.join("apps"), "dairy").unwrap();
+    let want = key().identity().fingerprint();
+    assert_eq!(p.app_named_publisher("dairy", None).unwrap(), None);
+    p.app_share_pin(&inst).unwrap();
+    assert_eq!(p.app_named_publisher("dairy", None).unwrap(), Some(want));
+    p.app_choose(&crate::app::Choice {
+        app: "dairy".into(),
+        publisher: None,
+        stopped: BTreeSet::new(),
+    })
+    .unwrap();
+    let chosen = p.app_choices().unwrap().remove("dairy");
+    assert_eq!(
+        p.app_named_publisher("dairy", chosen.as_ref()).unwrap(),
+        None
+    );
+}
+
+#[test]
 fn a_copy_written_after_the_real_one_does_not_hide_it() {
     let t = Tmp::new("after");
     let (mut p, c, real, store) = circle(&t);

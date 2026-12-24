@@ -16,6 +16,8 @@ use crate::release::{NOT_APPROVED, Opened, show_fingerprint};
 pub enum Refusal {
     /// This device has no publisher pinned and none was given.
     NoPin,
+    /// The circle's admins name different publishers (ADR-0067).
+    PinsDiffer,
     /// Not made by the publisher this device trusts.
     WrongPublisher { want: [u8; 32], got: [u8; 32] },
     /// Signed with a key the publisher has since replaced (ADR-0044).
@@ -54,6 +56,7 @@ impl Refusal {
     pub fn code(&self) -> &'static str {
         match self {
             Self::NoPin => "no-pin",
+            Self::PinsDiffer => "pins-differ",
             Self::WrongPublisher { .. } => "wrong-publisher",
             Self::ReplacedKey => "replaced-key",
             Self::Damaged(_) => "damaged",
@@ -90,6 +93,10 @@ impl fmt::Display for Refusal {
             Self::NoPin => write!(
                 f,
                 "this device does not know who may publish this app yet. Give the publisher's fingerprint with --pin"
+            ),
+            Self::PinsDiffer => write!(
+                f,
+                "the people looking after this circle name different publishers for this app. Ask them, then give the right fingerprint with --pin"
             ),
             Self::WrongPublisher { want, got } => write!(
                 f,

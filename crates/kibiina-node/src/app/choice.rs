@@ -21,6 +21,7 @@ use kibiina_core::error::Error;
 use kibiina_core::ids::DeviceId;
 use kibiina_core::role::Role;
 
+use super::circle::CirclePin;
 use crate::profile::Profile;
 use kibiina_release::check_app_name;
 
@@ -112,6 +113,23 @@ impl Profile {
         }
         self.write_entry(EntryClass::Data, KIND_CHOICE, &choice.encode())?;
         Ok(())
+    }
+
+    /// The publisher an admin of this circle named for `app`: with `chosen`,
+    /// or with no choice written, with `app.pin` (ADR-0067). `None` when no
+    /// admin has, when admins disagree, or when the app was withdrawn.
+    pub fn app_named_publisher(
+        &self,
+        app: &str,
+        chosen: Option<&Chosen>,
+    ) -> Result<Option<[u8; 32]>, Error> {
+        if let Some(chosen) = chosen {
+            return Ok(chosen.publisher);
+        }
+        Ok(match self.app_circle_pin(app, &self.app_changes()?)? {
+            CirclePin::Is(publisher) => Some(publisher),
+            CirclePin::None | CirclePin::Differ => None,
+        })
     }
 
     /// Where the circle stands on every app an admin has spoken about.

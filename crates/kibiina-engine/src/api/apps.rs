@@ -55,7 +55,7 @@ fn prefix(app: &str) -> String {
 
 fn refusal(e: &Refusal) -> Failure {
     let code = match e {
-        Refusal::NoPin => "app.needs_publisher",
+        Refusal::NoPin | Refusal::PinsDiffer => "app.needs_publisher",
         Refusal::WrongPublisher { .. } | Refusal::ReplacedKey => "app.other_publisher",
         Refusal::Damaged(_)
         | Refusal::NotApproved
@@ -167,7 +167,10 @@ fn line(
 ) -> Result<Option<Line>, Failure> {
     let newest = offers.iter().max_by_key(|o| o.version);
     // An admin of this circle named this very publisher.
-    let vouched = |publisher: [u8; 32]| chosen.is_some_and(|c| c.publisher == Some(publisher));
+    let named = prof
+        .app_named_publisher(app, chosen)
+        .map_err(|e| fail::of(&e))?;
+    let vouched = |publisher: [u8; 32]| named == Some(publisher);
     let inst = installed(prof, app)?;
     if let Some(inst) = &inst {
         if prof.app_settle(inst).is_err() || inst.current().is_err() {
@@ -215,10 +218,7 @@ fn line(
     if withdrawn(chosen) {
         return Ok(None);
     }
-    let trusted = inst
-        .as_ref()
-        .and_then(Installer::pin)
-        .or_else(|| chosen.and_then(|c| c.publisher));
+    let trusted = inst.as_ref().and_then(Installer::pin).or(named);
     let known = trusted.and_then(|t| offers.iter().find(|o| o.publisher == t));
     let Some(offer) = known.or(newest) else {
         return Ok(None);
@@ -311,6 +311,8 @@ fn take(w: &mut Worker, cx: &Cx, app: &str, pin: Option<[u8; 32]>) -> Result<Out
     }
     .map_err(|e| refusal(&e))?;
     match report.outcome {
+        // Only `app_update_asking` declines, and this is not it.
+        Outcome::Declined { .. } => Err(Failure::new("cancelled")),
         Outcome::Waiting { .. } if left_out && over_limit => {
             Err(Failure::with("data.limit", "limit_bytes", uint(limit)))
         }
@@ -358,7 +360,10 @@ pub(crate) fn install(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure
     if typed.is_some() && have.is_some() && typed != have {
         return Err(Failure::new("app.other_publisher"));
     }
-    let pin = have.or(typed).or(chosen.and_then(|c| c.publisher));
+    let named = prof
+        .app_named_publisher(&app, chosen.as_ref())
+        .map_err(|e| fail::of(&e))?;
+    let pin = have.or(typed).or(named);
     let Some(pin) = pin else {
         return Err(Failure::new("app.needs_publisher"));
     };
@@ -495,9 +500,12 @@ fn choose(
 /// The publisher the circle goes by: the one named, or else the one this admin
 /// pinned.
 fn publisher_of(prof: &Profile, app: &str, chosen: Option<&Chosen>) -> Result<[u8; 32], Failure> {
+    let named = prof
+        .app_named_publisher(app, chosen)
+        .map_err(|e| fail::of(&e))?;
     installed(prof, app)?
         .and_then(|i| i.pin())
-        .or(chosen.and_then(|c| c.publisher))
+        .or(named)
         .ok_or(Failure::new("app.needs_publisher"))
 }
 

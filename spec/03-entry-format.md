@@ -30,7 +30,7 @@ stop at a version it does not know.
 | 6 | `class` | uint | 0 = control, 1 = data |
 | 7 | `hlc` | array of 2 uints | Hybrid logical clock: wall ms, counter |
 | 8 | `control_head` | 32 bytes or null | Newest control entry the author had seen. Null only in the genesis entry |
-| 9 | `kind` | text | App-defined name such as `farm.milk_sale`. At most 64 bytes |
+| 9 | `kind` | text | App-defined name such as `farm.milk_sale`. At most 64 bytes. Names that start with `kibiina.`, `keep.` or `app.` belong to Kibiina (ADR-0066): an app MUST NOT use them for its own records, and a replica that meets one it does not know SHOULD say that a newer build wrote it |
 | 10 | `schema` | uint | App-defined payload version |
 
 An entry on the wire is a CBOR array of three items: the header, the sealed

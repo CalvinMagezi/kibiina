@@ -46,7 +46,7 @@ const MAX_SIGNED: usize = MAX_MANIFEST + 8192 + MAX_WITNESSES * 6000;
 /// Said when a release has a rule that not enough witnesses met.
 pub const NOT_APPROVED: &str =
     "not enough of the people who must approve this release have signed it";
-pub(crate) const MAX_APP_NAME: usize = 48;
+pub const MAX_APP_NAME: usize = 48;
 
 /// One file of a release.
 #[derive(Debug, Clone, PartialEq, Eq)]

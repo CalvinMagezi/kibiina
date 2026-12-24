@@ -64,6 +64,7 @@ fn need(w: &Worker) -> Result<Us, Failure> {
 
 fn refused(r: Refusal) -> Failure {
     match r {
+        Refusal::PinsDiffer => Failure::new("update.untrusted"),
         Refusal::NoPin => Failure::new("update.off"),
         Refusal::WrongPublisher { .. } | Refusal::ReplacedKey | Refusal::NotApproved => {
             Failure::new("update.untrusted")
@@ -297,7 +298,8 @@ pub(crate) fn download(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failur
             changed(w);
             Ok(version_of(to))
         }
-        Outcome::Waiting { .. } => Err(Failure::new("update.not_here")),
+        // Only `app_update_asking` declines, and this is not it.
+        Outcome::Waiting { .. } | Outcome::Declined { .. } => Err(Failure::new("update.not_here")),
         // It went while we looked.
         Outcome::UpToDate => {
             let i = ready(&us)?.ok_or(Failure::new("update.none"))?;
