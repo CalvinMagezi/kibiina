@@ -1077,7 +1077,8 @@ fn put_whole(
     let kind = Kind::of(name);
     let n = sh.tmp_n.fetch_add(1, Ordering::Relaxed);
     let held = format!("whole-{n}");
-    if let Err(why) = sh.hold_share(&held, caller, kind, len) {
+    let what = format!("{name}\n{}", sha.unwrap_or_default());
+    if let Err(why) = sh.hold_share(&held, &what, caller, kind, len) {
         return sh.refuse(r, out, why, caller, kind, len);
     }
     if let Err(why) = sh.reserve(len, kind) {
@@ -1204,7 +1205,7 @@ fn piece_locked(
         if let Some(why) = sh.no_room(used, total - have, kind) {
             return sh.refuse(r, out, why, caller, kind, len);
         }
-        if let Err(why) = sh.hold_share(key, caller, kind, total) {
+        if let Err(why) = sh.hold_share(key, key, caller, kind, total) {
             return sh.refuse(r, out, why, caller, kind, len);
         }
         if let Err(why) = sh.reserve(len, kind) {

@@ -65,6 +65,7 @@ impl Shared {
     pub(super) fn hold_share(
         &self,
         key: &str,
+        what: &str,
         caller: &Caller,
         kind: Kind,
         n: u64,
@@ -79,7 +80,7 @@ impl Shared {
         if limit == 0
             || self
                 .ledger
-                .hold(key, &device, kind, n, limit, share::today())
+                .hold(key, what, &device, kind, n, limit, share::today())
         {
             return Ok(());
         }

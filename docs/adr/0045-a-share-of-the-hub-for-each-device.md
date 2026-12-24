@@ -55,7 +55,9 @@ Enforce it at the hub.
   ran ahead and was put right cannot keep a device out for good. A wrong clock,
   a deleted file or a damaged one only gives a share back early.
 * An upload in flight holds its whole size, so many connections at once cannot
-  pass a share.
+  pass a share. Two tries at the same name and bytes hold it once: on a poor
+  link a phone sends again before the hub has noticed the first try broke, and
+  it must not be told its share is full for that (G-844).
 * A client that was turned away sends no more of that kind for an hour.
 * A status on a device with a hub and no folder counts the pictures the hub had
   no room for at the last sync, so health can turn amber without asking the hub.
