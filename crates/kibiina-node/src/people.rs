@@ -151,7 +151,7 @@ impl Profile {
 
     fn hear(&mut self, members: &BTreeSet<DeviceId>) -> Result<(), Error> {
         let bytes: Vec<u8> = members.iter().flat_map(|d| d.0).collect();
-        Ok(self.store.kv_set(HEARD_OF, &bytes)?)
+        self.store.kv_set(HEARD_OF, &bytes)
     }
 
     /// What this device did itself is no news to it. Before the first look
