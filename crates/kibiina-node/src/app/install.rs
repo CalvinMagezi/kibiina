@@ -160,7 +160,7 @@ impl Installer {
     pub fn check(&self, signed: &SignedRelease, pin: Option<[u8; 32]>) -> Result<Checked, Refusal> {
         let opened = signed
             .open()
-            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?
+            .map_err(Refusal::not_opened)?
             .ok_or_else(|| Refusal::Damaged("a signature does not verify".into()))?;
         let mut s = self.state()?;
         // The pin and the keys left behind are what is on the disk; the trial

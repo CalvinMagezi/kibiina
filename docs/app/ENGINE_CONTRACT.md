@@ -286,7 +286,7 @@ Long code road: join with the invite that came back.
 
 ### `restore.start`
 
-Get the records back on a blank device from the eight words.
+Get the records back on a blank device from the eight words. A carried file is rewritten to hold this device: keep that one.
 
 - Sends: `words*` (list of strings), `source` (`keeper`, `folder`, `file`), `link?*` (string), `path?` (string), `device_name?` (string), `take_over?` (true or false)
 - Gets: `records` (number), `newest_ms?` (number)
@@ -585,6 +585,7 @@ A report to share, with names and addresses removed. Shown before it is sent.
 - `keeper.unreachable`: The keeper did not answer.
 - `keeper.refused`: The keeper does not let this device in.
 - `keeper.full`: The keeper has no room.
+- `keeper.blocked`: The keeper could not open its port.
 - `restore.turn_taken`: Another device is restoring with these words.
 - `restore.stopped`: A restore stopped half way; run it again.
 - `restore.nothing_found`: No records at that place.

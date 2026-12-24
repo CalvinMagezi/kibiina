@@ -125,21 +125,27 @@ App builds never hold up the `kibiina` command.
   never waits for it.
 - `check.yml` has no macOS runner, and never builds `apps/`.
   `scripts/lint-app.py` enforces both, inside `scripts/check.sh`.
-- A queued macOS runner must never block shipping the command. Today
-  `release.yml` still makes the Linux files wait for the Mac legs (G-488, T1).
+- A queued macOS runner must never block shipping the command. In
+  `release.yml` the Linux and macOS files are two roads that never wait for each
+  other (G-488).
 
-Job names, fixed so that rules and badges can point at them:
+Job names, fixed so that rules and badges can point at them. Each system has its
+own queue, so a wait for one kind of runner holds up no other. How to fetch a
+build: [`DOWNLOADS.md`](DOWNLOADS.md).
 
-| Job name | Runner |
-|----------|--------|
-| `App: Android APK` | Linux |
-| `App: Android unit tests` | Linux |
-| `App: desktop tests` | Linux |
-| `App: desktop dependency list` | Linux |
-| `App: Windows x86_64` | Windows |
-| `App: macOS Apple chip` | macOS |
-| `App: macOS Intel` | macOS (cross-built is fine) |
-| `App: macOS universal` | macOS |
+| Job name | Runner | Built by |
+|----------|--------|----------|
+| `App: Android APK` | Linux | T1. T6 and T9 fill the app |
+| `App: Android unit tests` | Linux | T6, with its first test |
+| `App: Android emulator` | Linux | T6. Android 8.0: install, kill, restart |
+| `App: Android lab signature` | Linux | T6, on `main` only (G-491) |
+| `App: desktop tests` | Linux | T7, with its first test |
+| `App: desktop dependency list` | Linux | T1 |
+| `App: Windows x86_64` | Windows | T1. T7 adds the desktop app |
+| `App: macOS universal` | macOS | T1. One runner makes the Apple chip, Intel and universal downloads. T7 adds the desktop app |
+
+A pull request builds only the systems whose files it touches. A change to the
+crates alone is built once it reaches `main`.
 
 A Windows test of the core and the command (T3) belongs in `check.yml` as its
 own job. T3 says in its pull request whether it is required.

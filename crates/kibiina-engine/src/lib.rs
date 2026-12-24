@@ -5,11 +5,21 @@
 //! output, and its log to standard error. A desktop app written in Rust may
 //! link this crate and use the same types without a pipe.
 //!
-//! Today this crate holds the contract and a fake engine that replays
-//! fixtures, so screens can be built before the engine is done. The real
-//! engine moves here from the command line (T2 in `docs/app/PLAN.md`).
+//! [`serve::serve`] is the engine (ADR-0051): one owner of a home, with the
+//! commands of the contract, events, cancel, progress and a sync loop that
+//! backs off. The fake engine replays fixtures, so screens can be built
+//! without a circle.
 
+mod api;
 pub mod contract;
+pub mod doctor;
+mod fail;
 pub mod fake;
+pub mod home;
+pub mod hub;
 pub mod json;
+mod pipe;
 pub mod reference;
+mod road;
+pub mod schedule;
+pub mod serve;

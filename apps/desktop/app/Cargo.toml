@@ -1,0 +1,43 @@
+[package]
+name = "kibiina-app"
+description = "The Kibiina app for Windows and macOS: an icon in the tray or menu bar, and a window on demand."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The eight words and other secrets are wiped when their screen goes.
+zeroize = "1"
+kibiina-desktop-core = { path = "../core" }
+kibiina-engine = { path = "../../../crates/kibiina-engine" }
+kibiina-node = { path = "../../../crates/kibiina-node" }
+kibiina-sync = { path = "../../../crates/kibiina-sync" }
+winit = "0.30"
+# Local time for "last sent": reading the time zone safely is not something to
+# write again.
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+# The tray needs GTK on Linux unless it speaks StatusNotifierItem itself. Linux
+# is for development only.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tray-icon = "0.29"
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "wgpu"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
+eframe = { version = "0.38", default-features = false, features = ["accesskit", "wgpu", "x11"] }
+
+# The system's file and folder windows (MIT).
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies.rfd]
+version = "0.18"
+default-features = false
+
+[dev-dependencies]
+# Drives the screens with no window, by their labels (MIT OR Apache-2.0).
+egui_kittest = "0.38"
+kibiina-crypto = { path = "../../../crates/kibiina-crypto" }
+
+[lints]
+workspace = true

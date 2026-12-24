@@ -527,6 +527,11 @@ impl Member {
         self.span_at(seq).map(|s| s.role)
     }
 
+    /// The kinds the newest role may write. Empty means every kind.
+    pub fn current_kinds(&self) -> &[String] {
+        self.spans.last().map_or(&[], |s| &s.allowed)
+    }
+
     /// The newest role, ignoring removal.
     pub fn current_role(&self) -> Role {
         self.spans.last().map_or(Role::Reader, |s| s.role)

@@ -1064,12 +1064,33 @@ impl Profile {
     /// Prove that the words and the store rebuild this circle, on a throwaway
     /// device, writing nothing to the store. Run a sync first, so the live
     /// device has sent everything it holds. The result is recorded for health.
+    ///
+    /// Others write to the store while this runs. The live device takes in what
+    /// is there after the throwaway one has read it, so their newest records
+    /// are not counted against the words (G-558). A difference counts only if a
+    /// second look finds one too.
     pub fn restore_test(
         &mut self,
         phrase: &str,
         store: &dyn BlindStore,
     ) -> Result<RestoreTest, Error> {
         let started = now_ms();
+        let mut result = self.compare_restore(phrase, store)?;
+        if !result.equal {
+            result = self.compare_restore(phrase, store)?;
+        }
+        result.seconds = now_ms().saturating_sub(started) as f64 / 1000.0;
+        if result.equal {
+            self.store.kv_set("restore_test", &now_ms().to_be_bytes())?;
+        }
+        Ok(result)
+    }
+
+    fn compare_restore(
+        &mut self,
+        phrase: &str,
+        store: &dyn BlindStore,
+    ) -> Result<RestoreTest, Error> {
         // A throwaway device that lives only in memory: nothing on disk to clean up.
         let outcome = (|| {
             let (seed, secret) = Profile::new_device_secrets();
@@ -1082,6 +1103,8 @@ impl Profile {
             )?;
             blank.argon = self.argon;
             let _ = blank.fetch_from_words(phrase, store)?;
+            // After the throwaway device, so it has seen at least as much.
+            self.take_in(store)?;
             let live = self
                 .need_circle()
                 .map(|c| c.log().replay().iter().map(|e| e.id).collect::<Vec<_>>());
@@ -1096,18 +1119,14 @@ impl Profile {
         let missing = live.iter().filter(|i| !set.contains(i)).count();
         let live_set: std::collections::BTreeSet<_> = live.iter().collect();
         let extra = got.iter().filter(|i| !live_set.contains(i)).count();
-        let result = RestoreTest {
+        Ok(RestoreTest {
             equal: got_hash? == live_hash?,
             live_entries: live.len(),
             restored_entries: got.len(),
             missing,
             extra,
-            seconds: now_ms().saturating_sub(started) as f64 / 1000.0,
-        };
-        if result.equal {
-            self.store.kv_set("restore_test", &now_ms().to_be_bytes())?;
-        }
-        Ok(result)
+            seconds: 0.0,
+        })
     }
 
     /// Come back from nothing with the words and a carried `.circle` file: the

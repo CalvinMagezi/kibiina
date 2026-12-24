@@ -1,0 +1,410 @@
+name: app
+# Builds the downloads for Android, macOS and Windows on every merge (ADR-0050, app plan T1).
+# NEVER a required check: nothing here may hold back the command that already ships. That is why
+# it is its own workflow, and why each system has its own queue, so a wait for one kind of runner
+# holds up no other. The downloads are lab builds: nothing is signed with a key of ours.
+# How to get one: docs/app/DOWNLOADS.md.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'apps/**'
+      - 'crates/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'scripts/build-android-engine.sh'
+      - 'scripts/package.sh'
+      - 'scripts/android-emulator-test.sh'
+      - 'scripts/gradle.sh'
+      - '.github/workflows/app.yml'
+  # A pull request is built only when it changes the apps or how they are built. Changes to the
+  # crates are built once they reach main, which keeps the shared runner queue short.
+  pull_request:
+    paths:
+      - 'apps/**'
+      - 'Cargo.lock'
+      - 'scripts/build-android-engine.sh'
+      - 'scripts/package.sh'
+      - 'scripts/android-emulator-test.sh'
+      - 'scripts/gradle.sh'
+      - '.github/workflows/app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
+  CARGO_PROFILE_RELEASE_STRIP: "true"
+  CARGO_PROFILE_RELEASE_LTO: "true"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+
+jobs:
+  # Which systems a pull request touches, so that an Android change takes no Mac runner.
+  what:
+    name: 'App: what changed'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.diff.outputs.android }}
+      desktop: ${{ steps.diff.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          android=true
+          desktop=true
+          if [ "$EVENT" = pull_request ]; then
+            # The checkout is the pull request merged into its base: its first parent is the base.
+            files="$(git diff --name-only HEAD^1 HEAD)"
+            shared='^(Cargo\.lock|\.github/workflows/app\.yml|apps/(strings|design)/)'
+            droid='^apps/android/|^scripts/(build-android-engine|android-emulator-test|gradle)\.sh$'
+            grep -qE "$shared|$droid" <<<"$files" || android=false
+            grep -qE "$shared|^apps/desktop/|^scripts/package\.sh$" <<<"$files" || desktop=false
+          fi
+          echo "android=$android" >> "$GITHUB_OUTPUT"
+          echo "desktop=$desktop" >> "$GITHUB_OUTPUT"
+
+  android:
+    name: 'App: Android APK'
+    needs: what
+    if: needs.what.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: app-android-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      NDK_VERSION: "27.3.13750724"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: aarch64-linux-android,armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: The Android NDK, one named version
+        run: |
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          [ -d "$ndk" ] || { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+      - name: Build the engine for arm64 and 32-bit arm (16 KB pages, checked)
+        run: ./scripts/build-android-engine.sh
+      - name: Build the app
+        env:
+          KIBIINA_BUILD_NUMBER: ${{ github.run_number }}
+        run: ./scripts/gradle.sh --no-daemon -p apps/android :app:assembleLab
+      # What is installed must be the very bytes that passed the 16 KB check, for both processors.
+      - name: The APK holds the checked engine
+        run: |
+          apk=apps/android/app/build/outputs/apk/lab/app-lab.apk
+          for abi in arm64-v8a armeabi-v7a; do
+            unzip -p "$apk" "lib/$abi/libkibiina.so" | cmp - "target/android-jni/$abi/libkibiina.so"
+          done
+          mkdir -p dist
+          cp "$apk" dist/kibiina-lab.apk
+          ls -l dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # On main the lab key signs it in its own job, which makes the download.
+          name: ${{ github.ref == 'refs/heads/main' && 'kibiina-android-throwaway-key' || 'kibiina-android' }}
+          path: dist/kibiina-lab.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  # The lab signing key (G-491) lives in the `lab-signing` environment, which only `main` may use.
+  # This job runs nothing of ours or of a third party, only Android's own signing tool, so no
+  # build script or plugin ever sees the key.
+  android-sign:
+    name: 'App: Android lab signature'
+    needs: android
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: lab-signing
+    permissions:
+      actions: read
+    steps:
+      - name: The APK the build job made
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name kibiina-android-throwaway-key --dir apk
+      - name: Sign with the lab key, if the maintainer added one
+        env:
+          KEYSTORE: ${{ secrets.LAB_KEYSTORE }}
+          PASSWORD: ${{ secrets.LAB_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::no lab key, so this build will not install over an older one (G-491, scripts/lab-signing-key.sh)"
+            exit 0
+          fi
+          umask 077
+          base64 -d <<<"$KEYSTORE" > "$RUNNER_TEMP/lab.p12"
+          signer="$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner | sort -V | tail -1)"
+          "$signer" sign --ks "$RUNNER_TEMP/lab.p12" --ks-pass env:PASSWORD --ks-key-alias lab --min-sdk-version 26 apk/kibiina-lab.apk
+          "$signer" verify --print-certs apk/kibiina-lab.apk
+          rm -f "$RUNNER_TEMP/lab.p12"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kibiina-android
+          path: apk/kibiina-lab.apk
+          if-no-files-found: error
+          retention-days: 30
+
+  android-unit:
+    name: 'App: Android unit tests'
+    needs: what
+    if: needs.what.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: The real and the fake engine for this machine
+        run: cargo build --release --locked -p kibiina-cli -p kibiina-engine --bin kibiina --bin kibiina-fake-engine
+      - name: Unit tests against both engines, and lint for calls old phones lack
+        env:
+          KIBIINA_BIN: ${{ github.workspace }}/target/release/kibiina
+          KIBIINA_FAKE_BIN: ${{ github.workspace }}/target/release/kibiina-fake-engine
+          KIBIINA_REQUIRE_ENGINE: "1"
+        run: ./scripts/gradle.sh --no-daemon -p apps/android :app:testDebugUnitTest :app:lintDebug
+
+  # The oldest Android we support (8.0, API 26): install, a circle, a killed engine, a restart.
+  android-emulator:
+    name: 'App: Android emulator'
+    needs: what
+    if: needs.what.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    concurrency:
+      group: app-android-emulator-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    env:
+      NDK_VERSION: "27.3.13750724"
+      IMAGE: "system-images;android-26;default;x86_64"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: The NDK and the emulator
+        run: |
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          { yes || true; } | "$tools/sdkmanager" "ndk;$NDK_VERSION" "emulator" "platform-tools" "$IMAGE" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          # Named in both steps: on these runners the tool that makes the virtual phone and the
+          # emulator that opens it do not agree on where it is by default.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$tools/avdmanager" create avd -n api26 -k "$IMAGE" --force > /dev/null
+          # Without this the emulator runs without hardware help, far too slowly.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Build the engine and the app for the emulator
+        run: KIBIINA_ABIS=x86_64 ./scripts/build-android-engine.sh
+      - run: ./scripts/gradle.sh --no-daemon -p apps/android -Pkibiina.abis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Start the emulator
+        timeout-minutes: 15
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          log="$RUNNER_TEMP/emulator.log"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd api26 -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > "$log" 2>&1 &
+          emulator=$!
+          for _ in $(seq 300); do
+            if ! kill -0 "$emulator" 2>/dev/null; then echo "the emulator stopped"; break; fi
+            booted="$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)"
+            if [ "$booted" = 1 ]; then exit 0; fi
+            sleep 2
+          done
+          cat "$log"
+          exit 1
+      - name: Install, make a circle, kill the engine, restart the phone
+        timeout-minutes: 20
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          out=apps/android/app/build/outputs/apk
+          ./scripts/android-emulator-test.sh "$out/debug/app-debug.apk" "$out/androidTest/debug/app-debug-androidTest.apk"
+
+  # One Mac runner makes all three downloads: GitHub is often short of them.
+  macos:
+    name: 'App: macOS universal'
+    needs: what
+    if: needs.what.outputs.desktop == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    concurrency:
+      group: app-macos-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            . -> target
+            apps/desktop -> target
+      - name: Pack the command for Apple chips, for Intel, and for both in one
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin universal-apple-darwin; do
+            ./scripts/package.sh --target "$target" --out "dist/$target"
+          done
+      - name: The universal file holds both, and runs
+        run: |
+          bin=target/universal-apple-darwin/release/kibiina
+          lipo -archs "$bin"
+          lipo "$bin" -verify_arch arm64 x86_64
+          "$bin" --version
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            arch -x86_64 "$bin" --version
+          else
+            echo "no Rosetta on this runner: the Intel half was built, not run"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kibiina-macos-apple-chip
+          path: dist/aarch64-apple-darwin
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kibiina-macos-intel
+          path: dist/x86_64-apple-darwin
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kibiina-macos-universal
+          path: dist/universal-apple-darwin
+          if-no-files-found: error
+          retention-days: 30
+      # After the command's uploads, so a fault in the app never holds it back.
+      - name: Build the desktop app, one disk image a chip
+        run: |
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            ./apps/desktop/package.sh --target "$target" --out dist/app
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kibiina-app-macos
+          path: dist/app
+          if-no-files-found: error
+          retention-days: 30
+      # The keychain, the menu bar pipe and the other Mac-only code, run for real
+      # as far as a machine with nobody signed in allows.
+      - name: Test the desktop app's core on a Mac
+        run: cargo test --manifest-path apps/desktop/Cargo.toml --locked -p kibiina-desktop-core
+
+  windows:
+    name: 'App: Windows x86_64'
+    needs: what
+    if: needs.what.outputs.desktop == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    concurrency:
+      group: app-windows-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: |
+            . -> target
+            apps/desktop -> target
+      - name: Build the command, needing nothing installed beside it
+        shell: bash
+        env:
+          # The C runtime goes inside the file, so an old Windows 10 needs no extra download.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          cargo build --release --locked -p kibiina-cli
+          ./target/release/kibiina.exe --version
+          mkdir -p dist
+          cp target/release/kibiina.exe LICENSE-MIT LICENSE-APACHE dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kibiina-windows-x86_64
+          path: dist
+          if-no-files-found: error
+          retention-days: 30
+      # After the command's upload, so a fault in the app never holds it back.
+      - name: Build the desktop app
+        shell: bash
+        run: ./apps/desktop/package.sh --target x86_64-pc-windows-msvc --out dist-app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kibiina-app-windows-x86_64
+          path: dist-app
+          if-no-files-found: error
+          retention-days: 30
+      - name: Test the desktop app's core on Windows
+        shell: bash
+        run: cargo test --manifest-path apps/desktop/Cargo.toml --locked -p kibiina-desktop-core
+
+  desktop-tests:
+    name: 'App: desktop tests'
+    needs: what
+    if: needs.what.outputs.desktop == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: app-desktop-tests-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+          components: rustfmt,clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: apps/desktop -> target
+      - name: Format, lints and tests of the desktop workspace
+        working-directory: apps/desktop
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+  # The desktop app has its own lock file, so it has its own check of what it pulls in.
+  desktop-dependencies:
+    name: 'App: desktop dependency list'
+    needs: what
+    if: needs.what.outputs.desktop == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 -I scripts/lint-app.py --desktop

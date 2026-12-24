@@ -36,13 +36,14 @@ Found on an Apple chip Mac, an Intel Mac and a Galaxy Note 10 on `0ce5877`
 On 2026-12-23 the log was checked against the code. 154 gaps were unfinished: 11 were
 already fixed, closed or a duplicate, and 54 were accepted because no user needs them
 this quarter (each says when to reopen it; two of them were high: G-055, one signer for
-app releases in a browser, and G-232, no safe updates for a browser-only device, which
-ADR-0061 has since narrowed to a host that replaces the guard, G-820). 90
+app releases in a browser, since fixed by ADR-0061 and ADR-0063, and G-232, no safe
+updates for a browser-only device, which ADR-0061 has since narrowed to a host that
+replaces the guard, G-820). 90
 are left, with one new one (G-486). `python3 -I scripts/gaps.py --open` lists them.
 
 Code a cloud session can still write, most urgent first:
 
-- **G-467**, lock the publisher key file with a passphrase. Do this before the real key is made (ADR-0044).
+- **G-120**, a browser without Web Locks lets two windows write.
 - **G-326**, show the invite number in the `kibiina` command (the browser does).
 - **G-486, G-466**, fuzz the app delivery readers, and sign the key changes in a carried file.
 - **G-092, G-090**, a new device on a cheap phone: the browser takes the first sync in parts; opening a long history is still slow.
@@ -64,6 +65,7 @@ the 14 day hub soak on a frozen build.
 - [ ] **S53, the cold start.** Someone who was not at setup restores from the paper card. Also try `restore --take-over` on a restore that stopped part way (ADR-0041).
 - [ ] **S49 to S52 with real people**, the lost-device and lost-words drills, run by someone who did not build them.
 - [ ] **The 14 day hub soak** (G-081, G-124): the scripts and the guide are ready (`docs/HUB-SOAK.md`, `scripts/lab/hub-soak.sh`, tested on one machine). It needs two real devices on one network and two weeks. Start it right after Lab run 1.
+- [ ] **A hub on a real public server** (G-600, ADR-0056, `docs/HUB.md`, "A hub on the internet"). A small rented Linux machine, a throwaway circle, `scripts/hub-service.sh`, then a phone on mobile data and a red team pass from outside, IPv4 and IPv6. Waits for the maintainer's yes to deploy.
 - [ ] **The dogfood week** on devices we already own. Start with `sh scripts/lab/dogfood-smoke.sh` on each device. `kibiina keep`, `fetch`, `sync --every` and now `kibiina hub` exist for it (BRIEF-04, G-057, G-058, `docs/HUB.md`).
 - [ ] **Set the `PERSONAL_DENYLIST` Actions secret** (one pattern per line). CI fails until it is set.
 - [ ] **Add `PERSONAL_DENYLIST` to the cloud session environment**, if you accept the names living there, so cloud hooks catch names before a push.
@@ -78,7 +80,7 @@ the 14 day hub soak on a frozen build.
 - [ ] **From the red-team review** (`docs/RED-TEAM-2026-12.md`): G-134 is fixed (ADR-0030: two admins removing at once both hold, and a healing rotation closes the gap), G-136 (a far-future clock) and G-137 (a check number when adding a device) are fixed. G-139 is half done: move the denylist secret into an environment only `main` can use (`docs/RELEASING.md`, "Moving the denylist secret").
 - [ ] **Stop bad pushes on the server** (G-162), a repository setting.
 - [ ] **The release key** (G-166, Q32, ADR-0025), then the first tag (G-100).
-- [ ] **The publisher key** (ADR-0044): make it offline, after G-467. Write the 24 words on two papers, run `kibiina app key check`, and keep them in two buildings.
+- [ ] **The publisher key** (ADR-0044): make it offline, with a build that has the passphrase lock (ADR-0060). Six or more unrelated words for the passphrase. Write the 24 words on two papers, run `kibiina app key check`, and keep them in two buildings.
 - [ ] **Q39, where the browser app and its shared place live** (G-260, G-275, G-276), and how a first pin reaches a phone (G-230).
 - [ ] **The pilot:** who builds the gate book and where it starts (Q34, Q35, G-214), the farmer's slip (Q38, G-211), Luganda words (G-210), legal advice (G-009, G-215).
 - [ ] **Q29, where an agent's key lives** (G-056).

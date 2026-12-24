@@ -53,18 +53,22 @@ pub(crate) fn agree(needed: &Needed, yes: bool) -> bool {
 /// Bytes free where `path` is, or would be once made. `None` where the system
 /// cannot be asked, and then nothing is checked.
 fn free_bytes(path: &Path) -> Option<u64> {
+    let real = path
+        .ancestors()
+        .find(|p| !p.as_os_str().is_empty() && p.exists())
+        .unwrap_or(Path::new("."));
     #[cfg(unix)]
     {
-        let real = path
-            .ancestors()
-            .find(|p| !p.as_os_str().is_empty() && p.exists())
-            .unwrap_or(Path::new("."));
         let v = rustix::fs::statvfs(real).ok()?;
         Some(v.f_bavail.saturating_mul(v.f_frsize))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = path;
+        fs4::available_space(real).ok()
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = real;
         None
     }
 }

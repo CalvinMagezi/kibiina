@@ -143,42 +143,18 @@ pub fn write_code_file(path: &Path, code: &str) -> Result<(), String> {
         .map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
-#[cfg(unix)]
+/// A file the person asked for, somewhere of their choosing: closed to other
+/// people where the drive can.
 pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(path)?;
-    f.write_all(bytes)
-}
-
-#[cfg(not(unix))]
-pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    std::fs::write(path, bytes)
+    kibiina_sync::private::create_carried(path)?.write_all(bytes)
 }
 
 /// Make the profile folder before the library does, so it is closed to other
-/// people on the machine from the first moment. The key file is already 0600.
-#[cfg(unix)]
+/// people on the machine from the first moment.
 pub fn make_home_private(home: &Path) -> Result<(), String> {
-    use std::os::unix::fs::DirBuilderExt;
-    if home.exists() {
-        return Ok(());
-    }
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(home)
+    kibiina_sync::private::make_dir(home)
         .map_err(|e| format!("could not make {}: {e}", home.display()))
-}
-
-#[cfg(not(unix))]
-pub fn make_home_private(_home: &Path) -> Result<(), String> {
-    Ok(())
 }
 
 /// A name for this machine, for the label a device gives when it asks to join.
@@ -206,17 +182,46 @@ fn short_label(s: &str) -> String {
     first.chars().take(24).collect()
 }
 
+/// This person's own folder. Windows names it `USERPROFILE`, and a shell that
+/// also sets `HOME` there may point it somewhere else.
+pub fn user_home() -> Option<PathBuf> {
+    let windows = if cfg!(windows) {
+        std::env::var_os("USERPROFILE")
+    } else {
+        None
+    };
+    windows
+        .or_else(|| std::env::var_os("HOME"))
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Where this device keeps its files when `--home` and `KIBIINA_HOME` say
+/// nothing. On Windows that is the folder for a program's own data on this
+/// machine, which only this account can read and which is not copied to other
+/// machines with a roaming profile.
+pub fn default_home() -> Option<PathBuf> {
+    let local = if cfg!(windows) {
+        std::env::var_os("LOCALAPPDATA").filter(|d| !d.is_empty())
+    } else {
+        None
+    };
+    match local {
+        Some(d) => Some(PathBuf::from(d).join("kibiina")),
+        None => user_home().map(|h| h.join(".kibiina")),
+    }
+}
+
 /// `~` and a bare `~/x` mean this person's home folder.
 pub fn expand_tilde(p: &str) -> PathBuf {
-    if p == "~" {
-        return std::env::var_os("HOME").map_or_else(|| PathBuf::from(p), PathBuf::from);
+    let rest = p
+        .strip_prefix("~/")
+        .or_else(|| cfg!(windows).then(|| p.strip_prefix("~\\")).flatten());
+    match (p == "~", rest, user_home()) {
+        (true, _, Some(h)) => h,
+        (false, Some(rest), Some(h)) => h.join(rest),
+        _ => PathBuf::from(p),
     }
-    if let Some(rest) = p.strip_prefix("~/") {
-        if let Some(h) = std::env::var_os("HOME") {
-            return Path::new(&h).join(rest);
-        }
-    }
-    PathBuf::from(p)
 }
 
 /// A short number that changes every second, for file names that must not collide.

@@ -10,7 +10,7 @@ use std::path::Path;
 use kibiina_core::codec::{decode_entry_with_id, encode_entry};
 use kibiina_core::ids::EntryId;
 use kibiina_core::{DeviceId, Entry, Error, Heads};
-use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::{Appended, Persist, Store};
 
@@ -23,10 +23,35 @@ fn db_err(e: rusqlite::Error) -> Error {
     Error::Storage(e.to_string())
 }
 
+#[cfg(not(windows))]
+fn connect(path: &Path) -> rusqlite::Result<Connection> {
+    Connection::open(path)
+}
+
+/// Windows stops a path at 260 characters unless it says otherwise, and SQLite
+/// takes a longer one only through its long path layer.
+#[cfg(windows)]
+fn connect(path: &Path) -> rusqlite::Result<Connection> {
+    let long = std::path::absolute(path).ok().and_then(|full| {
+        let text = full.to_str()?;
+        // The files SQLite keeps beside this one are a few characters longer.
+        // A path that starts with two backslashes is a share or long already.
+        (text.len() >= 240 && !text.starts_with(r"\\")).then(|| format!(r"\\?\{text}"))
+    });
+    match long {
+        Some(long) => Connection::open_with_flags_and_vfs(
+            long,
+            rusqlite::OpenFlags::default(),
+            "win32-longpath",
+        ),
+        None => Connection::open(path),
+    }
+}
+
 impl SqliteStore {
     /// Open or create the file.
     pub fn open(path: &Path) -> Result<Self, Error> {
-        let db = Connection::open(path).map_err(db_err)?;
+        let db = connect(path).map_err(db_err)?;
         Self::init(db)
     }
 
@@ -108,7 +133,8 @@ impl SqliteStore {
     }
 
     pub fn seen_add(&self, names: &[String]) -> Result<(), Error> {
-        let tx = self.db.unchecked_transaction().map_err(db_err)?;
+        let tx =
+            Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate).map_err(db_err)?;
         for n in names {
             tx.execute("INSERT OR IGNORE INTO seen (name) VALUES (?1)", [n])
                 .map_err(db_err)?;
@@ -147,6 +173,14 @@ impl SqliteStore {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+}
+
+/// A transaction that takes the write lock at its start. One that reads first
+/// and writes later is refused at once, without waiting, when another
+/// connection wrote in between (G-580).
+fn writing(db: &mut Connection) -> Result<Transaction<'_>, Error> {
+    db.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(db_err)
 }
 
 /// The checks and the insert of one entry, inside the caller's transaction.
@@ -200,7 +234,7 @@ fn append_in(tx: &Transaction<'_>, entry: Entry) -> Result<Appended, Error> {
 impl Store for SqliteStore {
     fn append(&mut self, entry: Entry) -> Result<Appended, Error> {
         // One transaction: the check and the insert happen together or not at all.
-        let tx = self.db.transaction().map_err(db_err)?;
+        let tx = writing(&mut self.db)?;
         let outcome = append_in(&tx, entry)?;
         tx.commit().map_err(db_err)?;
         Ok(outcome)
@@ -286,7 +320,7 @@ impl Persist for SqliteStore {
         SqliteStore::all_entries(self)
     }
     fn append_all(&mut self, entries: Vec<Entry>) -> Result<(), Error> {
-        let tx = self.db.transaction().map_err(db_err)?;
+        let tx = writing(&mut self.db)?;
         for e in entries {
             append_in(&tx, e)?;
         }
@@ -402,5 +436,30 @@ mod tests {
         assert_eq!(s.kv_prefix("key/").unwrap().len(), 2);
         s.seen_add(&["a".into(), "b".into(), "a".into()]).unwrap();
         assert_eq!(s.seen_all().unwrap().len(), 2);
+    }
+
+    /// The engine writes from two threads, each with its own connection, and
+    /// the command line may run beside it. Writers wait their turn.
+    #[test]
+    fn two_writers_on_one_file_wait_for_each_other() {
+        let dir = std::env::temp_dir().join(format!("kibiina-store-two-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("state.db");
+        drop(SqliteStore::open(&path).unwrap());
+        let writers: Vec<_> = (1..=4u8)
+            .map(|author| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let mut s = SqliteStore::open(&path).unwrap();
+                    for seq in 1..=60 {
+                        s.append(entry(author, seq, seq as u8)).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for w in writers {
+            w.join().unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the name. Every word a person reads in the app comes from apps/strings. -->
+<resources>
+    <string name="app_name" translatable="false">Kibiina</string>
+</resources>

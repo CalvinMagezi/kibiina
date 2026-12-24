@@ -17,6 +17,7 @@ kibiina-core = { path = "../kibiina-core" }
 kibiina-crypto = { path = "../kibiina-crypto" }
 kibiina-net = { path = "../kibiina-net" }
 kibiina-backup = { path = "../kibiina-backup" }
+kibiina-engine = { path = "../kibiina-engine" }
 kibiina-node = { path = "../kibiina-node" }
 kibiina-sync = { path = "../kibiina-sync" }
 # Reads the recovery words without showing them (G-035).
@@ -26,6 +27,11 @@ rpassword = "7.5"
 # Asks how much disk is free before a fetch (G-281). A safe wrapper, so the
 # workspace's ban on unsafe code holds.
 rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+# The same question on Windows, again through a safe wrapper.
+# 1.0 reuses the `windows-sys` that is already in the tree.
+fs4 = "~1.0.0"
 
 [lints]
 workspace = true

@@ -6,7 +6,7 @@
 //! on every open, since the log is the truth (ADR-0008).
 
 use std::collections::{BTreeMap, BTreeSet};
-#[cfg(feature = "native")]
+#[cfg(all(unix, feature = "native"))]
 use std::fs;
 #[cfg(feature = "native")]
 use std::io::Write;
@@ -17,8 +17,6 @@ use kibiina_core::circle::Circle;
 use kibiina_core::crypto::{Entropy, KeyAgreement, Signer};
 use kibiina_core::entry::{Entry, EntryClass, Header};
 use kibiina_core::error::Error;
-#[cfg(feature = "native")]
-use kibiina_core::hex;
 use kibiina_core::hlc::HlcClock;
 use kibiina_core::ids::{CircleId, DeviceId, EntryId, Epoch};
 use kibiina_core::log::Crypto;
@@ -29,6 +27,8 @@ use kibiina_crypto::{Ed25519Signer, OsEntropy, Suite};
 use kibiina_store::Persist;
 #[cfg(feature = "native")]
 use kibiina_store::SqliteStore;
+#[cfg(feature = "native")]
+use kibiina_sync::private;
 use kibiina_sync::{BlindStore, DirBlindStore, Keys, MemBlindStore, StoreError, SyncReport};
 
 use crate::bundle::{Files, decode_bundle, encode_bundle};
@@ -110,81 +110,35 @@ pub(crate) fn random32() -> [u8; 32] {
 /// recovery card and anything else that holds the words (G-133).
 #[cfg(feature = "native")]
 pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), Error> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(io)?;
-        // A file that was already there keeps its old mode: tighten it.
-        f.set_permissions(fs::Permissions::from_mode(0o600))
-            .map_err(io)?;
-        f.write_all(bytes).map_err(io)?;
-        f.sync_all().map_err(io)
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(path, bytes).map_err(io)
-    }
+    // A card is often written to a stick. On Windows such a drive may have no
+    // list of who may read, and the card must still be written there.
+    #[cfg(windows)]
+    let f = private::create_carried(path);
+    #[cfg(not(windows))]
+    let f = private::create(path);
+    let mut f = f.map_err(io)?;
+    f.write_all(bytes).map_err(io)?;
+    f.sync_all().map_err(io)
 }
 
-/// Keep the profile folder and its database away from other people on a shared
-/// machine. The database holds the circle's keys (G-133).
+/// Keep the database away from other people on a shared machine. It holds the
+/// circle's keys (G-133). The folder was closed when it was made.
 #[cfg(feature = "native")]
-fn make_private(dir: &Path, made: bool, db: &Path) -> Result<(), Error> {
+fn make_private(db: &Path) -> Result<(), Error> {
+    // Make the file before SQLite does, so it is never open to others, even briefly.
+    private::touch(db).map_err(io)?;
+    // The files SQLite keeps beside it. On Windows they take the folder's list.
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-        if made {
-            fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(io)?;
+    for suffix in ["-wal", "-shm"] {
+        use std::os::unix::fs::PermissionsExt;
+        let mut name = db.as_os_str().to_owned();
+        name.push(suffix);
+        let p = PathBuf::from(name);
+        if p.exists() {
+            fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).map_err(io)?;
         }
-        // Make the file before SQLite does, so it is never open to others, even briefly.
-        fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .open(db)
-            .map_err(io)?;
-        for suffix in ["", "-wal", "-shm"] {
-            let mut name = db.as_os_str().to_owned();
-            name.push(suffix);
-            let p = PathBuf::from(name);
-            if p.exists() {
-                fs::set_permissions(&p, fs::Permissions::from_mode(0o600)).map_err(io)?;
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (dir, made, db);
     }
     Ok(())
-}
-
-/// Write a secret file that only the owner can read.
-#[cfg(feature = "native")]
-fn write_secret(path: &Path, text: &str) -> Result<(), Error> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(path)
-            .map_err(io)?;
-        f.write_all(text.as_bytes()).map_err(io)?;
-        f.sync_all().map_err(io)
-    }
-    #[cfg(not(unix))]
-    {
-        fs::write(path, text).map_err(io)
-    }
 }
 
 /// What `init` made, for the person to read.
@@ -251,31 +205,24 @@ pub struct Profile {
 
 impl Profile {
     /// Open a profile folder, making it and a new device key on first use.
+    /// A key sealed by an app does not open here: see [`Profile::open_with`].
     #[cfg(feature = "native")]
     pub fn open(dir: &Path, label: &str) -> Result<Self, Error> {
-        let made = !dir.exists();
-        fs::create_dir_all(dir).map_err(io)?;
-        let key_path = dir.join("device.key");
+        Self::open_with(dir, label, None)
+    }
+
+    /// Like [`Profile::open`], with the key an app keeps in the system's key
+    /// store (ADR-0051). With it, a new device key is written sealed and a
+    /// plain one is sealed in place. Without it, a sealed key is refused.
+    #[cfg(feature = "native")]
+    pub fn open_with(dir: &Path, label: &str, wrap: Option<&[u8; 32]>) -> Result<Self, Error> {
+        private::make_dir(dir).map_err(io)?;
         let db_path = dir.join("state.db");
-        make_private(dir, made, &db_path)?;
-        let (seed, secret) = if key_path.exists() {
-            let text = fs::read_to_string(&key_path).map_err(io)?;
-            let (a, b) = text
-                .trim()
-                .split_once(' ')
-                .ok_or(Error::BadEncoding("device.key is damaged"))?;
-            (hex::decode_array::<32>(a)?, hex::decode_array::<32>(b)?)
-        } else {
-            let (seed, secret) = (random32(), random32());
-            write_secret(
-                &key_path,
-                &format!("{} {}\n", hex::encode(&seed), hex::encode(&secret)),
-            )?;
-            (seed, secret)
-        };
+        make_private(&db_path)?;
+        let (seed, secret) = crate::keyseal::load_or_make(dir, wrap)?;
         let store = SqliteStore::open(&db_path)?;
         // SQLite may have made the -wal and -shm files just now.
-        make_private(dir, false, &db_path)?;
+        make_private(&db_path)?;
         Self::from_parts(seed, secret, Box::new(store), dir.to_path_buf(), label)
     }
 
@@ -759,17 +706,27 @@ impl Profile {
             // Another command may have used a sequence number this profile also
             // used. Skipping the stored count would lose our entry without a word
             // while the store went on to carry two entries at one number (G-271).
-            if let (Some(id), Some(mine)) =
-                (stored_head, c.log().chain(author).get(held.wrapping_sub(1)))
-            {
-                if mine.id != id {
+            // Compare the last place both sides reach: the other writer may be
+            // several entries ahead (G-513).
+            let mine = c.log().chain(author);
+            let both = held.min(mine.len());
+            if let Some(last) = both.checked_sub(1).and_then(|i| mine.get(i)) {
+                let theirs = if both == held {
+                    stored_head
+                } else {
+                    self.store
+                        .range(author, both as u64, both as u64)
+                        .first()
+                        .map(|e| e.id)
+                };
+                if theirs != Some(last.id) {
                     return Err(Error::Fork {
                         author: *author,
-                        seq: held as u64,
+                        seq: both as u64,
                     });
                 }
             }
-            new.extend(c.log().chain(author).iter().skip(held).cloned());
+            new.extend(mine.iter().skip(held).cloned());
         }
         if !new.is_empty() {
             self.store.append_all(new)?;
@@ -881,7 +838,35 @@ impl Profile {
 
     /// Write one entry for each payload and keep them together: the history is
     /// looked at once however many there are (G-190).
+    ///
+    /// Another writer on this home (the app's other thread, or a command) may
+    /// take the next number first. A record is then written again after it
+    /// (G-513): what was not saved was never sent, so no number is used twice.
+    /// A control entry is not, because what it says was worked out from a
+    /// history that has since moved.
     fn write_entries(
+        &mut self,
+        signer: &Ed25519Signer,
+        class: EntryClass,
+        kind: &str,
+        payloads: &[&[u8]],
+        sealed_at: Option<Epoch>,
+    ) -> Result<Vec<Entry>, Error> {
+        let me = signer.device_id();
+        let mut tries = 0;
+        loop {
+            match self.write_entries_once(signer, class, kind, payloads, sealed_at) {
+                Err(Error::Fork { author, .. })
+                    if author == me && class == EntryClass::Data && tries < 20 =>
+                {
+                    tries += 1;
+                }
+                done => return done,
+            }
+        }
+    }
+
+    fn write_entries_once(
         &mut self,
         signer: &Ed25519Signer,
         class: EntryClass,
@@ -1305,6 +1290,15 @@ impl Profile {
     /// what we hold). Anything that changes the place clears the notes this reads.
     fn use_delta_listing(&self, place: &str, cheap_heads: bool) -> Result<bool, Error> {
         if self.a_day_since(&format!("last_full_listing/{place}"))? {
+            return Ok(false);
+        }
+        // Until the start of the history has arrived no other author is known,
+        // so only a whole listing can find anything (G-509).
+        if self
+            .circle
+            .as_ref()
+            .is_some_and(|c| c.state().members.is_empty())
+        {
             return Ok(false);
         }
         let me = self.device_id();

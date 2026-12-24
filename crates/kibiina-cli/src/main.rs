@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 mod hub;
-mod hub_secret;
-mod usage;
+use kibiina_engine::hub::secret as hub_secret;
+use kibiina_engine::hub::usage;
 
 use kibiina_core::ids::DeviceId;
 use kibiina_core::role::Role;
@@ -60,7 +60,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "hub",
-        "serve sealed files to your other devices: hub [--lan] [--plain] [--expect NUMBER] [--owner KEY] [--dir D] [--max-bytes N] [--share-pictures N] [--share-records N] [--no-share NUMBER] [--records-room N] [--every SECONDS] [--new-secret] [--address HOST] [--hidden]",
+        "serve sealed files to your other devices: hub [--lan] [--plain] [--expect NUMBER] [--owner KEY] [--dir D] [--max-bytes N] [--share-pictures N] [--share-records N] [--no-share NUMBER] [--records-room N] [--every SECONDS] [--new-secret] [--address HOST] [--hidden] [--public] [--show-line] [--no-line]",
         "",
     ),
     (
@@ -70,7 +70,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "app",
-        "host an app in your circle: app key|pack|put|install|update|status|rollback|serve|clean (docs/APP_DELIVERY.md)",
+        "host an app in your circle: app key|pack|approve|put|install|update|status|rollback|serve|clean (docs/APP_DELIVERY.md)",
         "",
     ),
     (
@@ -163,6 +163,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "",
     ),
     (
+        "engine",
+        "for the Kibiina app, which talks to it in JSON lines: engine run",
+        "",
+    ),
+    (
         "completions",
         "print tab completion for your shell: completions bash|zsh|fish",
         "",
@@ -193,7 +198,14 @@ fn help() {
     }
     println!();
     println!("Options: --home <folder> keeps this device's files (default: $KIBIINA_HOME,");
-    println!("then ~/.kibiina). --label <text> names this device when it asks to join.");
+    println!(
+        "then {}). --label <text> names this device when it asks to join.",
+        if cfg!(windows) {
+            "%LOCALAPPDATA%\\kibiina"
+        } else {
+            "~/.kibiina"
+        }
+    );
     println!("--hub <line> uses a hub instead of, or as well as, a shared folder.");
     println!(
         "--out <file> writes a long code to a file. A code argument can also be `@file` or `-`."
@@ -229,6 +241,10 @@ struct Args {
     /// `--hub` with no address after it, which only `doctor` takes.
     hub_check: bool,
     hub_opts: hub::HubOpts,
+    /// Print the hub's link line and do nothing else.
+    show_line: bool,
+    /// A hub that runs as a service keeps the line out of its log.
+    no_line: bool,
     out: Option<PathBuf>,
     pin: Option<String>,
     app_opts: Vec<(String, String)>,
@@ -258,6 +274,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         hub: None,
         hub_check: false,
         hub_opts: hub::HubOpts::default(),
+        show_line: false,
+        no_line: false,
         out: None,
         pin: None,
         app_opts: Vec::new(),
@@ -281,7 +299,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--out" => a.out = Some(value()?.into()),
             "--pin" => a.pin = Some(value()?),
             "--allow-secret" => a.allow_secrets.push(value()?),
-            "--app" | "--version" | "--key" | "--entry" | "--port" | "--prev" | "--last-good" => {
+            "--app" | "--version" | "--key" | "--entry" | "--port" | "--prev" | "--last-good"
+            | "--witness" | "--need" | "--same-as" => {
                 a.app_opts.push((flag.to_string(), value()?));
             }
             "--role" => a.role = value()?,
@@ -316,6 +335,9 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--new-secret" => a.hub_opts.new_secret = true,
             "--address" => a.hub_opts.addresses.push(value()?),
             "--hidden" => a.hub_opts.hidden = true,
+            "--public" => a.hub_opts.public = true,
+            "--show-line" => a.show_line = true,
+            "--no-line" => a.no_line = true,
             "--allow-host" => a.hub_opts.allow_hosts.push(value()?),
             "--max-bytes" => a.hub_opts.max_bytes = Some(bytes_arg(flag, &value()?)?),
             "--records-room" => a.hub_opts.records_room = Some(bytes_arg(flag, &value()?)?),
@@ -367,8 +389,7 @@ fn home_dir(a: &Args) -> Result<PathBuf, String> {
     if let Some(h) = std::env::var_os("KIBIINA_HOME") {
         return Ok(h.into());
     }
-    std::env::var_os("HOME")
-        .map(|h| Path::new(&h).join(".kibiina"))
+    friendly::default_home()
         .ok_or_else(|| "no place to keep files: pass --home <folder>".to_string())
 }
 
@@ -424,7 +445,8 @@ fn read_secret(
             .take(4096)
             .read_to_string(&mut s)
             .map_err(e)?;
-        return Ok(s);
+        // Some Windows tools start what they write with an invisible mark.
+        return Ok(s.trim_start_matches('\u{feff}').to_string());
     }
     // Hidden typing hides mistakes too, so a word that is not a word is said
     // at once and the person types again.
@@ -728,12 +750,25 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     }
     let home = home_dir(a)?;
     friendly::make_home_private(&home)?;
+    if cmd == "engine" {
+        // The engine opens the home itself, when a request needs it (ADR-0051).
+        if a.positional.first().map(String::as_str) != Some("run") {
+            return Err("try `kibiina engine run`".into());
+        }
+        let options = kibiina_engine::serve::Options::new(&home, VERSION);
+        return kibiina_engine::serve::serve(options, std::io::stdin().lock(), std::io::stdout())
+            .map_err(|x| format!("the engine stopped: {x}"));
+    }
     if cmd == "app" && app::needs_no_circle(a) {
         return app::run_offline(&home, a);
     }
+    if cmd == "hub" && a.show_line {
+        println!("{}", hub::line(&home, &a.hub_opts)?);
+        return Ok(());
+    }
     if cmd == "hub" && a.every.is_none() {
         // A hub that only serves needs no circle and no device key.
-        return hub::serve(&home, &a.hub_opts, None, |_, _, _| {});
+        return hub::serve(&home, &a.hub_opts, None, !a.no_line, |_, _, _| {});
     }
     let mut p = Profile::open(&home, &a.label).map_err(e)?;
     friendly::say_how_far(&mut p);
@@ -1195,27 +1230,33 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                     hub_secret::hub_forgot(&p, &home);
                 }
             }
-            hub::serve(&home, &opts, a.every, |roster, secrets, step| {
-                if step == hub::Step::BeforeListening {
-                    // What this device already holds says who may call (G-322).
+            hub::serve(
+                &home,
+                &opts,
+                a.every,
+                !a.no_line,
+                |roster, secrets, step| {
+                    if step == hub::Step::BeforeListening {
+                        // What this device already holds says who may call (G-322).
+                        hub::follow_circle(&p, roster);
+                        hub_secret::give_own_hub(&p, &home, secrets);
+                        return;
+                    }
+                    // The hub's own folder is fixed, but the circle is not: records,
+                    // invites and removals made by other commands land in the same
+                    // database (G-271).
+                    if let Err(m) = p.catch_up() {
+                        eprintln!("kibiina: could not read what other commands saved: {m}");
+                    }
+                    if let Err(m) = sync_roads(&mut p, &own) {
+                        eprintln!("kibiina: this round failed, trying again later: {m}");
+                    }
+                    // The circle decides who may use this hub. A device removed
+                    // from it is cut off here at the next round.
                     hub::follow_circle(&p, roster);
                     hub_secret::give_own_hub(&p, &home, secrets);
-                    return;
-                }
-                // The hub's own folder is fixed, but the circle is not: records,
-                // invites and removals made by other commands land in the same
-                // database (G-271).
-                if let Err(m) = p.catch_up() {
-                    eprintln!("kibiina: could not read what other commands saved: {m}");
-                }
-                if let Err(m) = sync_roads(&mut p, &own) {
-                    eprintln!("kibiina: this round failed, trying again later: {m}");
-                }
-                // The circle decides who may use this hub. A device removed
-                // from it is cut off here at the next round.
-                hub::follow_circle(&p, roster);
-                hub_secret::give_own_hub(&p, &home, secrets);
-            })?;
+                },
+            )?;
         }
         "link" => {
             let u = hub::link(&mut p, &home, &need(0, "the line the hub printed")?)?;
@@ -1289,6 +1330,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         "add" => {
             let kind = need(0, "a kind, for example farm.note")?;
             let text = a.positional.get(1..).unwrap_or(&[]).join(" ");
+            // A record the circle would not count must not look saved (G-504).
+            if p.circle().is_some() && !p.may_write(&kind) {
+                return Err("this device may not write records of this kind, so it would never count. An admin can change that".into());
+            }
             if let Some(file) = &a.from {
                 if !text.is_empty() {
                     return Err("give the text or --from <file>, not both".into());
@@ -1374,7 +1419,11 @@ fn end_quietly_on_closed_pipe() {
             .map(String::as_str)
             .or_else(|| info.payload().downcast_ref::<&str>().copied())
             .unwrap_or("");
-        if msg.starts_with("failed printing to std") && msg.contains("Broken pipe") {
+        // Windows calls a closed pipe by its error numbers, in the person's
+        // own language: 232 (being closed) and 109 (ended).
+        let closed = msg.contains("Broken pipe")
+            || (cfg!(windows) && (msg.contains("os error 232") || msg.contains("os error 109")));
+        if msg.starts_with("failed printing to std") && closed {
             std::process::exit(141);
         }
         before(info);

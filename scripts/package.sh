@@ -6,6 +6,7 @@
 #
 #   ./scripts/package.sh                          this machine's own target
 #   ./scripts/package.sh --target aarch64-unknown-linux-musl
+#   ./scripts/package.sh --target universal-apple-darwin     on a Mac: both chips in one file
 #   ./scripts/package.sh --out /tmp/dist --version 0.0.0-lab.1
 #
 # Writes <out>/kibiina-<version>-<target>.tar.gz and a matching .sha256 file.
@@ -58,9 +59,23 @@ case "$target" in
     ;;
 esac
 
+# The oldest macOS we support (ADR-0050), the same for both chips.
+case "$target" in
+  *-apple-darwin) export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}" ;;
+esac
+
 echo "== build kibiina $version for $target"
-cargo build --release --locked -p kibiina-cli --target "$target"
 bin="target/$target/release/kibiina"
+if [ "$target" = universal-apple-darwin ]; then
+  # One file for either chip: build each, then join them.
+  for half in aarch64-apple-darwin x86_64-apple-darwin; do
+    cargo build --release --locked -p kibiina-cli --target "$half"
+  done
+  mkdir -p "$(dirname "$bin")"
+  lipo -create -output "$bin" target/aarch64-apple-darwin/release/kibiina target/x86_64-apple-darwin/release/kibiina
+else
+  cargo build --release --locked -p kibiina-cli --target "$target"
+fi
 [ -x "$bin" ] || { echo "package.sh: $bin was not built" >&2; exit 1; }
 
 name="kibiina-$version-$target"
@@ -69,6 +84,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$name" "$out"
 cp "$bin" LICENSE-MIT LICENSE-APACHE docs/INSTALL.md "$stage/$name/"
 cp scripts/device-smoke.sh "$stage/$name/kibiina-device-check"
+cp scripts/hub-service.sh "$stage/$name/kibiina-hub-service"
 # The lab kit travels with the command, so a lab needs no clone and no second download.
 mkdir "$stage/$name/lab"
 cp scripts/lab/lab-run.sh scripts/lab/lab-pair.sh scripts/lab/dogfood-smoke.sh "$stage/$name/lab/"
@@ -76,7 +92,7 @@ cp scripts/lab/lab-run.sh scripts/lab/lab-pair.sh scripts/lab/dogfood-smoke.sh "
 # and with them the bytes of the tarball (G-181).
 find "$stage/$name" -type d -exec chmod 755 {} +
 find "$stage/$name" -type f -exec chmod 644 {} +
-chmod 755 "$stage/$name/kibiina" "$stage/$name/kibiina-device-check"
+chmod 755 "$stage/$name/kibiina" "$stage/$name/kibiina-device-check" "$stage/$name/kibiina-hub-service"
 
 # Same file times in every build. GNU date takes -d @N, BSD date takes -r N.
 stamp="$(date -u -d "@$SOURCE_DATE_EPOCH" +%Y%m%d%H%M.%S 2>/dev/null || date -u -r "$SOURCE_DATE_EPOCH" +%Y%m%d%H%M.%S)"

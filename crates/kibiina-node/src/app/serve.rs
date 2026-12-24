@@ -125,6 +125,12 @@ impl Server {
             while !s.stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((conn, _)) => {
+                        // Windows and macOS hand the listener's non-blocking
+                        // mode on to the accepted socket, which would make the
+                        // read timeout in `handle` do nothing (G-515).
+                        if conn.set_nonblocking(false).is_err() {
+                            continue;
+                        }
                         if s.open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
                             s.open.fetch_sub(1, Ordering::SeqCst);
                             continue; // too many at once: drop it

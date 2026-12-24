@@ -14,23 +14,27 @@
 //!   address and holds the link secret (see [`crate::find`], ADR-0052).
 //! * A quota (`max_bytes`) with its last part kept for records, a share for
 //!   each member device (see [`crate::share`], ADR-0045), a size cap per
-//!   object, a cap on connections,
-//!   timeouts on every read, and a wait before a wrong proof or a failed hello
-//!   is turned away. No address is ever shut out (ADR-0047).
+//!   object, timeouts on every read, and a wait before a wrong proof or a
+//!   failed hello is turned away. No address is ever shut out (ADR-0047).
+//! * Callers that have not proved themselves can only fill a waiting room of
+//!   their own, so they cannot take the places of the circle's devices (the
+//!   `pool` module, ADR-0056).
+//! * A hub marked `public` speaks only the post-quantum secure road, says
+//!   nothing to anyone else and holds nobody to wait.
 //! * It never deletes, never overwrites, and never follows a link out of its
 //!   folder.
+//! * Its log names devices by their key, never by network address.
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read, Write};
-use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime};
 
-use kibiina_crypto::hybrid;
 use kibiina_crypto::mac::{Sha256Stream, sha256};
 use kibiina_sync::{Links, place_new, validate_name};
 
@@ -38,18 +42,23 @@ use crate::auth::{self, Covered, MIN_TOKEN, Verdict};
 use crate::find::Responder;
 use crate::http::{Head, HeadError, hex, read_body, read_head, skip_body, write_message};
 use crate::lan;
-use crate::roster::{self, Level, Roster, RosterError};
-use crate::secrets::{Secrets, SecretsError};
+use crate::pq::HubKem;
+use crate::roster::{Level, Roster};
+use crate::secrets::Secrets;
 use crate::share::{self, Kind, Ledger, Shares};
-use crate::wire::{self, Tap, Wire};
+use crate::wire::{self, Mix, Wire};
 
+mod admin;
+mod door;
 mod listing;
+mod pool;
 mod room;
+use admin::{roster_get, roster_put, secret_key, secret_put};
+use door::{Entered, once_a_minute};
 use listing::{ListAsk, list};
+use pool::{Limits, Place, Pool, Who};
 use room::{Caller, takes_a_directory};
 
-/// A sealed link secret is about 1.2 KB.
-const MAX_SEALED_SECRET: u64 = 2048;
 /// The fewest bytes of a device's channel key that can name the hub's owner
 /// (`SecureConfig::expect`). 64 bits: too many to make a key that fits.
 pub const MIN_EXPECT: usize = 8;
@@ -85,6 +94,11 @@ pub struct SecureConfig {
     /// caller must give enough bytes that nobody can make a key that fits:
     /// see [`MIN_EXPECT`].
     pub expect: Option<Vec<u8>>,
+    /// The hub's X-Wing key for the post-quantum hello (ADR-0056). The link
+    /// line names it by its fingerprint.
+    pub kem_secret: Option<[u8; 32]>,
+    /// Refuse a channel made from the link secret alone.
+    pub require_pq: bool,
 }
 
 /// Whether a device that lost the hub's address can ask for it (ADR-0052).
@@ -128,12 +142,20 @@ pub struct HubConfig {
     pub use_links: bool,
     /// Extra `Host` names to accept on loopback (a tunnel's name).
     pub allowed_hosts: Vec<String>,
+    /// The most connections that have proved themselves, and apart from them
+    /// the most that are still waiting to.
     pub max_connections: usize,
-    /// Connections one address may hold at once, so a single device on the
-    /// network cannot take every slot and leave the farm's own devices waiting
+    /// Waiting connections one address may hold at once (and proved ones on
+    /// the plain road), so a single machine cannot take the whole waiting room
     /// (G-224). 0 means no limit. Not applied to a hub that listens on loopback
     /// only, where every connection comes from this machine or its tunnel.
     pub max_per_address: usize,
+    /// Proved connections one device may hold. A newer one shuts the oldest.
+    pub max_per_device: usize,
+    /// The hub is meant for the open internet (ADR-0056): only the secure road,
+    /// only post-quantum, no answer at all to anyone else, no wait, no search,
+    /// and IPv6 callers from anywhere.
+    pub public: bool,
     /// How long a wrong proof, a failed hello or a device that is not on the
     /// list is held before it is turned away. The connection keeps its slot
     /// meanwhile, so the caps on connections also cap how fast anyone can try.
@@ -166,6 +188,8 @@ impl HubConfig {
             allowed_hosts: Vec::new(),
             max_connections: 64,
             max_per_address: 16,
+            max_per_device: 8,
+            public: false,
             fail_delay: FAIL_DELAY,
             head_timeout: Duration::from_secs(15),
             idle_timeout: Duration::from_secs(30),
@@ -179,9 +203,12 @@ impl HubConfig {
 struct Shared {
     /// When each unlisted key was last written to the log.
     strangers: Mutex<HashMap<[u8; 32], Instant>>,
-    /// When each address that sent a wrong proof or hello was last written to
-    /// the log. For the log only: it decides nothing.
-    wrong: Mutex<HashMap<IpAddr, Instant>>,
+    /// Wrong tries since the last time one was written to the log, and when
+    /// that was. For the log only: it decides nothing.
+    wrong: Mutex<(u64, Option<Instant>)>,
+    /// The X-Wing side of the secure road, ready made.
+    kem: Option<HubKem>,
+    pool: Arc<Pool>,
     cfg: HubConfig,
     key: [u8; 32],
     loopback: bool,
@@ -191,8 +218,6 @@ struct Shared {
     /// When each refusal for room was last written to the log.
     refusals: Mutex<HashMap<([u8; 32], Kind), Instant>>,
     busy: Mutex<HashSet<String>>,
-    connections: AtomicUsize,
-    per_address: Mutex<HashMap<IpAddr, usize>>,
     tmp_n: AtomicU64,
     stop: AtomicBool,
 }
@@ -206,64 +231,6 @@ impl Shared {
         let mut used = self.used.lock().unwrap();
         *used = used.saturating_sub(n);
     }
-
-    /// A wrong proof or a hello that failed. The caller is held for
-    /// `fail_delay` and then turned away. Nothing is remembered against its
-    /// address: many people share one behind a tunnel, a VPN or a phone
-    /// company, and one stranger must not close the door on them (G-138,
-    /// G-143, ADR-0047).
-    fn turn_away(&self, ip: IpAddr) {
-        if once_a_minute(&self.wrong, ip) {
-            self.log(&format!(
-                "{ip}: a try with a wrong key or link secret was turned away. Each one is slowed, and nobody is shut out"
-            ));
-        }
-        std::thread::sleep(self.cfg.fail_delay);
-    }
-
-    /// A caller that passed the handshake but is not on the roster. It holds
-    /// the link line's secret, so it is no guesser. It is held like any other
-    /// caller turned away, so a removed device in a loop costs the hub little,
-    /// and it is logged once a minute for each key.
-    fn turn_away_stranger(&self, device: &[u8; 32], ip: IpAddr) {
-        if once_a_minute(&self.strangers, *device) {
-            let waiting = self
-                .cfg
-                .secure
-                .as_ref()
-                .is_some_and(|s| s.expect.is_some() && s.roster.is_empty());
-            let why = if waiting {
-                "this hub has no owner yet and waits for the device named with --expect"
-            } else {
-                "it is not on this hub's list. A new or restored device is listed when an admin device runs `kibiina sync`"
-            };
-            self.log(&format!(
-                "{ip}: device {} got no answer: {why}",
-                hex(&device[..6])
-            ));
-        }
-        std::thread::sleep(self.cfg.fail_delay);
-    }
-}
-
-/// True when `key` has not been logged in the last [`LOG_EVERY`]. The map is
-/// bounded: a flood of new keys goes unlogged rather than filling memory.
-fn once_a_minute<K: std::hash::Hash + Eq>(seen: &Mutex<HashMap<K, Instant>>, key: K) -> bool {
-    let now = Instant::now();
-    let mut m = seen.lock().unwrap_or_else(|e| e.into_inner());
-    if m.len() > 256 {
-        m.retain(|_, t| now.duration_since(*t) < LOG_EVERY);
-        if m.len() > 256 {
-            return false;
-        }
-    }
-    if m.get(&key)
-        .is_some_and(|t| now.duration_since(*t) < LOG_EVERY)
-    {
-        return false;
-    }
-    m.insert(key, now);
-    true
 }
 
 pub struct Hub {
@@ -314,10 +281,19 @@ impl HubHandle {
     fn shut(&mut self) {
         self.shared.stop.store(true, Ordering::SeqCst);
         self.responder = None;
-        // Wake the accept calls.
-        let _ = TcpStream::connect_timeout(&self.addr, Duration::from_secs(1));
+        // Wake the accept calls. A hub listening on every address is reached on
+        // this machine's own: Windows refuses a connection to `0.0.0.0`, and
+        // the wait for the accept would then never end (G-517).
+        let mut wake = self.addr;
+        if wake.ip().is_unspecified() {
+            wake.set_ip(match wake {
+                SocketAddr::V4(_) => Ipv4Addr::LOCALHOST.into(),
+                SocketAddr::V6(_) => Ipv6Addr::LOCALHOST.into(),
+            });
+        }
+        let _ = TcpStream::connect_timeout(&wake, Duration::from_secs(1));
         if self.beside {
-            let v6 = SocketAddr::new(std::net::Ipv6Addr::LOCALHOST.into(), self.addr.port());
+            let v6 = SocketAddr::new(Ipv6Addr::LOCALHOST.into(), self.addr.port());
             let _ = TcpStream::connect_timeout(&v6, Duration::from_secs(1));
         }
         for t in self.threads.drain(..) {
@@ -348,6 +324,28 @@ impl Hub {
                 format!("the expected device number must be {MIN_EXPECT} to 32 bytes"),
             ));
         }
+        if cfg.public
+            && (cfg.allow_plain
+                || !cfg
+                    .secure
+                    .as_ref()
+                    .is_some_and(|s| s.require_pq && s.kem_secret.is_some()))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a public hub speaks only the post-quantum secure road",
+            ));
+        }
+        if cfg
+            .secure
+            .as_ref()
+            .is_some_and(|s| s.require_pq && s.kem_secret.is_none())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a hub that requires post-quantum needs its key",
+            ));
+        }
         if cfg.token.len() < MIN_TOKEN {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -361,7 +359,20 @@ impl Hub {
         if let Some(w) = warning {
             (cfg.log)(w);
         }
+        let kem = cfg
+            .secure
+            .as_ref()
+            .and_then(|s| s.kem_secret)
+            .map(HubKem::new);
+        let pool = Pool::new(Limits {
+            connections: cfg.max_connections,
+            per_address: cfg.max_per_address,
+            per_device: cfg.max_per_device,
+            patience: cfg.head_timeout,
+        });
         let shared = Arc::new(Shared {
+            kem,
+            pool,
             ledger,
             refusals: Mutex::new(HashMap::new()),
             key: auth::derive_key(&cfg.token),
@@ -369,10 +380,8 @@ impl Hub {
             loopback,
             used: Mutex::new(0),
             busy: Mutex::new(HashSet::new()),
-            wrong: Mutex::new(HashMap::new()),
+            wrong: Mutex::new((0, None)),
             strangers: Mutex::new(HashMap::new()),
-            connections: AtomicUsize::new(0),
-            per_address: Mutex::new(HashMap::new()),
             tmp_n: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             cfg,
@@ -384,8 +393,11 @@ impl Hub {
         // Only the secure road goes to IPv6 by itself: a router that lets the
         // internet in over IPv6 must not find the shared-token road there.
         let beside = (addr.is_ipv4() && addr.ip().is_unspecified() && !shared.cfg.allow_plain)
-            .then(|| lan::listen_v6_only(port).ok())
-            .flatten();
+            .then(|| lan::listen_v6_only(port))
+            .and_then(|l| {
+                l.inspect_err(|e| shared.log(&format!("not listening on IPv6 ({e})")))
+                    .ok()
+            });
         let finders = shared.finders(port);
         Ok(Hub {
             listener,
@@ -407,9 +419,10 @@ impl Hub {
         let _responder = self.shared.respond(self.finders, port);
         if let Some(l) = self.beside {
             let sh = self.shared.clone();
+            let near_only = !sh.cfg.public;
             let _ = std::thread::Builder::new()
                 .name("kibiina-hub-v6".into())
-                .spawn(move || accept_loop(&l, &sh, true));
+                .spawn(move || accept_loop(&l, &sh, near_only));
         }
         accept_loop(&self.listener, &self.shared, false);
     }
@@ -420,7 +433,8 @@ impl Hub {
         let find = self.finders.first().and_then(|s| s.local_addr().ok());
         let responder = self.shared.respond(self.finders, addr.port());
         let beside = self.beside.is_some();
-        let threads = [(Some(self.listener), false), (self.beside, true)]
+        let near_only = !self.shared.cfg.public;
+        let threads = [(Some(self.listener), false), (self.beside, near_only)]
             .into_iter()
             .filter_map(|(l, near_only)| l.map(|l| (l, near_only)))
             .map(|(l, near_only)| {
@@ -451,6 +465,7 @@ impl Shared {
         }
         let sockets = match self.cfg.discover {
             Discover::Off => return Vec::new(),
+            Discover::Auto if self.cfg.public => return Vec::new(),
             Discover::Auto if self.loopback => return Vec::new(),
             Discover::Auto => Responder::sockets(port),
             Discover::At(a) => UdpSocket::bind(a).map(|s| vec![s]),
@@ -476,55 +491,6 @@ impl Shared {
     }
 }
 
-/// A connection's place among the hub's limits, given back when the thread
-/// ends, even if it panics: a slot that leaked would be lost until restart.
-struct Slot {
-    sh: Arc<Shared>,
-    ip: Option<IpAddr>,
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        self.sh.connections.fetch_sub(1, Ordering::SeqCst);
-        if let Some(ip) = self.ip {
-            let mut m = self
-                .sh
-                .per_address
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if let Some(n) = m.get_mut(&ip) {
-                *n = n.saturating_sub(1);
-                if *n == 0 {
-                    m.remove(&ip);
-                }
-            }
-        }
-    }
-}
-
-/// Take a slot for a new connection, or say why not.
-fn take_slot(sh: &Arc<Shared>, stream: &TcpStream) -> Option<Slot> {
-    if sh.connections.fetch_add(1, Ordering::SeqCst) >= sh.cfg.max_connections {
-        sh.connections.fetch_sub(1, Ordering::SeqCst);
-        return None;
-    }
-    let mut ip = None;
-    if sh.cfg.max_per_address > 0 && !sh.loopback {
-        if let Ok(peer) = stream.peer_addr() {
-            let mut m = sh.per_address.lock().unwrap_or_else(|e| e.into_inner());
-            let n = m.entry(peer.ip()).or_insert(0);
-            if *n >= sh.cfg.max_per_address {
-                drop(m);
-                sh.connections.fetch_sub(1, Ordering::SeqCst);
-                return None;
-            }
-            *n += 1;
-            ip = Some(peer.ip());
-        }
-    }
-    Some(Slot { sh: sh.clone(), ip })
-}
-
 fn accept_loop(listener: &TcpListener, sh: &Arc<Shared>, near_only: bool) {
     for conn in listener.incoming() {
         if sh.stop.load(Ordering::SeqCst) {
@@ -536,28 +502,18 @@ fn accept_loop(listener: &TcpListener, sh: &Arc<Shared>, near_only: bool) {
             continue;
         }
         let _ = stream.set_nodelay(true);
-        let Some(slot) = take_slot(sh, &stream) else {
-            let _ = write_message(
-                &mut stream,
-                "HTTP/1.1 503 Service Unavailable",
-                &[
-                    ("retry-after", "5".into()),
-                    ("content-length", "0".into()),
-                    ("connection", "close".into()),
-                ],
-                b"",
-            );
+        let Some(place) = sh.pool.admit(&stream, !sh.loopback) else {
+            if !sh.cfg.public {
+                let _ = door::busy(&mut stream);
+            }
             continue;
         };
         let sh = sh.clone();
-        // A failed spawn drops the closure, and with it the slot.
+        // A failed spawn drops the closure, and with it the place.
         let _ = std::thread::Builder::new()
             .name("kibiina-hub-conn".into())
             .stack_size(512 * 1024)
-            .spawn(move || {
-                handle(&sh, stream);
-                drop(slot);
-            });
+            .spawn(move || handle(&sh, stream, &place));
     }
 }
 
@@ -620,21 +576,24 @@ impl Out<'_> {
     }
 }
 
-fn handle(sh: &Arc<Shared>, stream: TcpStream) {
+fn handle(sh: &Arc<Shared>, stream: TcpStream, place: &Place) {
     let Ok(peer) = stream.peer_addr() else { return };
     let ip = peer.ip();
     let secure_hello = match &sh.cfg.secure {
-        Some(_) => match wire::peek_is_secure(&stream, sh.cfg.head_timeout) {
+        Some(_) => match wire::peek_is_secure(&stream, sh.cfg.head_timeout, || place.is_shut()) {
             Ok(b) => b,
             Err(_) => return,
         },
         None => false,
     };
     let (mut wire, who) = if secure_hello {
-        match meet(sh, stream, ip) {
-            Some((w, d)) => (w, Some(d)),
+        match door::meet(sh, stream, place) {
+            Some(Entered { wire, caller }) => (wire, Some(caller)),
             None => return,
         }
+    } else if sh.cfg.public {
+        // Not one byte for a caller that does not speak the secure road.
+        return;
     } else {
         (Wire::plain(stream, None), None)
     };
@@ -649,7 +608,7 @@ fn handle(sh: &Arc<Shared>, stream: TcpStream) {
             "this hub speaks only the secure road: link with the khub:// line it printed",
             true,
         );
-        let _ = writer.shutdown();
+        writer.close_gently();
         return;
     }
     for n in 0..1000 {
@@ -664,53 +623,27 @@ fn handle(sh: &Arc<Shared>, stream: TcpStream) {
         let head = match read_head(&mut reader, within) {
             Ok(h) => h,
             Err(HeadError::Bad(why)) => {
-                let _ = Out { w: &mut writer }.text(400, why, true);
+                // Only to a caller that has proved itself.
+                if !sh.cfg.public || who.is_some() {
+                    let _ = Out { w: &mut writer }.text(400, why, true);
+                }
                 break;
             }
             Err(_) => break,
         };
-        match one_request(sh, &mut reader, &mut writer, &head, ip, who.as_ref()) {
+        // A frame that opened is the proof a replayed hello cannot give.
+        if let Some(c) = &who
+            && place.prove(Who::Device(c.device), !sh.loopback).is_err()
+        {
+            let _ = door::busy(&mut writer);
+            break;
+        }
+        match one_request(sh, &mut reader, &mut writer, &head, ip, who.as_ref(), place) {
             Ok(true) => {}
             Ok(false) | Err(_) => break,
         }
     }
-    let _ = writer.shutdown();
-}
-
-/// The secure hello. A device that cannot get through the handshake, or is not
-/// on the roster, gets no answer: the hub says nothing a scanner could use.
-fn meet(sh: &Arc<Shared>, stream: TcpStream, ip: IpAddr) -> Option<(Wire, [u8; 32])> {
-    let sc = sh.cfg.secure.as_ref()?;
-    let _ = stream.set_write_timeout(Some(sh.cfg.read_timeout));
-    // Kept open while a bad hello waits, so the caller learns nothing sooner.
-    let held = stream.try_clone();
-    let hello = match wire::hear(Tap::new(stream, None), &sc.hub_secret, &sc.secrets.all()) {
-        Ok(h) => h,
-        Err(_) => {
-            sh.turn_away(ip);
-            drop(held);
-            return None;
-        }
-    };
-    let device = hello.device();
-    if sc.roster.level(&device).is_none() {
-        let may_claim = sc.claim_open && sc.expect.as_ref().is_none_or(|e| device.starts_with(e));
-        if may_claim && sc.roster.claim(device).unwrap_or(false) {
-            sh.log(&format!(
-                "the first device to link is now the owner of this hub: {}",
-                hex(&device[..6])
-            ));
-        } else {
-            // A device just restored or just invited looks exactly like this
-            // until an admin device has told the hub about it.
-            sh.turn_away_stranger(&device, ip);
-            return None;
-        }
-    }
-    match hello.accept() {
-        Ok(w) => Some((w, device)),
-        Err(_) => None,
-    }
+    writer.close_gently();
 }
 
 /// Answer one request. `Ok(true)` keeps the connection for the next one.
@@ -720,8 +653,10 @@ fn one_request(
     w: &mut Wire,
     head: &Head,
     ip: IpAddr,
-    who: Option<&[u8; 32]>,
+    entered: Option<&door::Secured>,
+    place: &Place,
 ) -> io::Result<bool> {
+    let who = entered.map(|c| &c.device);
     let mut out = Out { w };
     let mut parts = head.first.split(' ');
     let (Some(method), Some(target), Some("HTTP/1.1"), None) =
@@ -783,13 +718,22 @@ fn one_request(
         auth::check(&sh.key, &sh.cfg.token, sh.bearer, method, target, head)
     };
     if verdict == Verdict::No {
-        sh.turn_away(ip);
+        sh.turn_away(place);
         out.send(
             401,
             &[("www-authenticate", auth::SCHEME.into())],
             b"token needed",
             true,
         )?;
+        return Ok(false);
+    }
+    // The plain road proves itself request by request.
+    if who.is_none()
+        && place
+            .prove(Who::Address(pool::group(ip)), !sh.loopback)
+            .is_err()
+    {
+        door::busy(out.w)?;
         return Ok(false);
     }
     let cov = match Covered::from_head(head) {
@@ -855,6 +799,23 @@ fn one_request(
             )?;
             Ok(true)
         }
+        // Only inside a post-quantum channel: it must never travel in one a
+        // future quantum computer could open (ADR-0056).
+        ("GET", "", "resume") => match (&sh.kem, entered) {
+            (Some(kem), Some(c)) if c.mix != Mix::Link => {
+                out.send(
+                    200,
+                    &[("content-type", "application/octet-stream".into())],
+                    &kem.resume_for(&c.link_secret),
+                    false,
+                )?;
+                Ok(true)
+            }
+            _ => {
+                out.text(403, "only for a post-quantum channel", true)?;
+                Ok(false)
+            }
+        },
         ("GET", "", "roster") => roster_get(sh, &mut out, level),
         ("PUT", "", q) if q.starts_with("roster=") => {
             roster_put(sh, r, &mut out, who, level, &cov, &q[7..])
@@ -877,153 +838,6 @@ fn one_request(
             Ok(false)
         }
     }
-}
-
-/// `GET /?roster`: an admin reads the roster.
-fn roster_get(sh: &Shared, out: &mut Out, level: Option<Level>) -> io::Result<bool> {
-    let (Some(Level::Admin), Some(sc)) = (level, sh.cfg.secure.as_ref()) else {
-        out.text(403, "only an admin device can read the roster", true)?;
-        return Ok(false);
-    };
-    out.send(
-        200,
-        &[("content-type", "text/plain".into())],
-        sc.roster.text().as_bytes(),
-        false,
-    )?;
-    Ok(true)
-}
-
-/// `PUT /?roster=<version>`: an admin replaces the roster (docs/HUB.md).
-fn roster_put(
-    sh: &Shared,
-    r: &mut BufReader<Wire>,
-    out: &mut Out,
-    who: Option<&[u8; 32]>,
-    level: Option<Level>,
-    cov: &Covered,
-    version: &str,
-) -> io::Result<bool> {
-    let (Some(who), Some(Level::Admin), Some(sc)) = (who, level, sh.cfg.secure.as_ref()) else {
-        out.text(403, "only an admin device can change the roster", true)?;
-        return Ok(false);
-    };
-    let (Ok(version), Some(len)) = (version.parse::<u64>(), cov.content_length) else {
-        out.text(400, "send a version and a Content-Length", true)?;
-        return Ok(false);
-    };
-    if len > roster::MAX_BODY {
-        out.text(413, "too big", true)?;
-        return Ok(false);
-    }
-    let mut body = Vec::with_capacity(len as usize);
-    read_body(r, len, sh.cfg.read_timeout, sh.cfg.read_timeout * 4, |c| {
-        body.extend_from_slice(c);
-        Ok(())
-    })?;
-    let devices = std::str::from_utf8(&body)
-        .map_err(|_| RosterError::Bad("not text"))
-        .and_then(roster::parse_devices);
-    let result = devices.and_then(|d| sc.roster.replace(Some(who), version, d));
-    match result {
-        Ok(()) => {
-            sh.log(&format!(
-                "the roster is now version {version} ({} devices)",
-                sc.roster.len()
-            ));
-            out.send(
-                200,
-                &[("x-kibiina-roster-version", version.to_string())],
-                b"",
-                false,
-            )?;
-            Ok(true)
-        }
-        Err(RosterError::Stale { held }) => {
-            out.send(
-                409,
-                &[("x-kibiina-roster-version", held.to_string())],
-                b"a roster this new or newer is already held",
-                false,
-            )?;
-            Ok(true)
-        }
-        Err(RosterError::Refused(why)) => {
-            out.text(403, why, false)?;
-            Ok(true)
-        }
-        Err(RosterError::Bad(why)) => {
-            out.text(400, why, false)?;
-            Ok(true)
-        }
-    }
-}
-
-/// `GET /?secret-key`: the key an admin seals a new link secret to.
-fn secret_key(sh: &Shared, out: &mut Out, level: Option<Level>) -> io::Result<bool> {
-    let (Some(Level::Admin), Some(sc)) = (level, sh.cfg.secure.as_ref()) else {
-        out.text(403, "only an admin device can change the secret", true)?;
-        return Ok(false);
-    };
-    out.send(
-        200,
-        &[("content-type", "application/octet-stream".into())],
-        &hybrid::public_from_secret(&sc.box_secret),
-        false,
-    )?;
-    Ok(true)
-}
-
-/// `PUT /?secret`: an admin gives the hub a new link secret, sealed with
-/// X-Wing to the key above. The channel alone would hand it to whoever recorded
-/// it and knows the old secret (ADR-0043).
-fn secret_put(
-    sh: &Shared,
-    r: &mut BufReader<Wire>,
-    out: &mut Out,
-    level: Option<Level>,
-    cov: &Covered,
-) -> io::Result<bool> {
-    let (Some(Level::Admin), Some(sc)) = (level, sh.cfg.secure.as_ref()) else {
-        out.text(403, "only an admin device can change the secret", true)?;
-        return Ok(false);
-    };
-    let Some(len) = cov.content_length else {
-        out.text(400, "send a Content-Length", true)?;
-        return Ok(false);
-    };
-    if len > MAX_SEALED_SECRET {
-        out.text(413, "too big", true)?;
-        return Ok(false);
-    }
-    let mut body = Vec::with_capacity(len as usize);
-    read_body(r, len, sh.cfg.read_timeout, sh.cfg.read_timeout * 4, |c| {
-        body.extend_from_slice(c);
-        Ok(())
-    })?;
-    let Some((removals, secret)) =
-        hybrid::open_sealed(&sc.box_secret, &body).and_then(|p| crate::client::parse_secret(&p))
-    else {
-        out.text(400, "that is not a secret for this hub", false)?;
-        return Ok(true);
-    };
-    match sc.secrets.add(removals, secret) {
-        Ok(new) => {
-            if new {
-                sh.log(
-                    "the hub's secret changed. Devices move to it by themselves; a new device needs the new line",
-                );
-            }
-            out.send(200, &[], b"", false)?;
-        }
-        Err(SecretsError::Stale { .. }) => {
-            out.send(409, &[], b"a newer secret is already held", false)?;
-        }
-        Err(SecretsError::Save) => {
-            out.text(403, "the hub could not save the secret", false)?;
-        }
-    }
-    Ok(true)
 }
 
 fn pct_decode(s: &str) -> Option<String> {
@@ -1076,7 +890,11 @@ fn sweep_parts(sh: &Shared) {
         if !name.starts_with(".part-") && !name.starts_with(".tmp-") {
             continue;
         }
-        let Ok(m) = it.metadata() else { continue };
+        // Asked of the file itself: on Windows the entry from the listing can
+        // hold the size and time from before the file was last written.
+        let Ok(m) = fs::symlink_metadata(it.path()) else {
+            continue;
+        };
         let age = m
             .modified()
             .ok()

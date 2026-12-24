@@ -77,6 +77,25 @@ fn place_with(
     claim_and_rename(tmp, target)
 }
 
+/// Rename `from` onto `to`, replacing what is there. On Windows another
+/// program, such as a virus scanner or an indexer, may hold either of them for
+/// a moment, and then the rename is refused: wait and try again, for a little
+/// over a second in all.
+pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    if cfg!(windows) {
+        for ms in [1, 4, 10, 25, 50, 100, 200, 400, 400] {
+            match fs::rename(from, to) {
+                // ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION.
+                Err(e) if matches!(e.raw_os_error(), Some(5 | 32)) => {
+                    thread::sleep(Duration::from_millis(ms));
+                }
+                done => return done,
+            }
+        }
+    }
+    fs::rename(from, to)
+}
+
 fn claim_path(target: &Path) -> io::Result<PathBuf> {
     let leaf = target
         .file_name()
@@ -91,7 +110,8 @@ fn taken(target: &Path) -> bool {
 
 fn claim_and_rename(tmp: &Path, target: &Path) -> io::Result<bool> {
     let claim = claim_path(target)?;
-    for _ in 0..3 {
+    let (mut tries, mut refused) = (0, 0);
+    while tries < 3 {
         match fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -104,7 +124,7 @@ fn claim_and_rename(tmp: &Path, target: &Path) -> io::Result<bool> {
                 let placed = if taken(target) {
                     Ok(false)
                 } else {
-                    fs::rename(tmp, target).map(|()| true)
+                    replace(tmp, target).map(|()| true)
                 };
                 let _ = fs::remove_file(&claim);
                 return placed;
@@ -114,6 +134,7 @@ fn claim_and_rename(tmp: &Path, target: &Path) -> io::Result<bool> {
                     let _ = fs::remove_file(&claim);
                     continue;
                 }
+                tries += 1;
                 if wait_for_winner(target, &claim) {
                     return Ok(false);
                 }
@@ -128,6 +149,20 @@ fn claim_and_rename(tmp: &Path, target: &Path) -> io::Result<bool> {
                         "another writer is placing this name",
                     ));
                 }
+            }
+            // Windows answers "access denied" for a name that is just being
+            // removed, which here is the winner dropping its claim (G-522). A
+            // folder we may really not write to says so every time, for the
+            // half second this goes on.
+            Err(e) if cfg!(windows) && e.kind() == io::ErrorKind::PermissionDenied => {
+                if taken(target) {
+                    return Ok(false);
+                }
+                refused += 1;
+                if refused > WAIT_FOR_WINNER.as_millis() / WAIT_STEP.as_millis() {
+                    return Err(e);
+                }
+                thread::sleep(WAIT_STEP);
             }
             Err(e) => return Err(e),
         }
@@ -312,6 +347,29 @@ mod tests {
                 "no claim is left"
             );
         }
+    }
+
+    /// What a virus scanner does: hold the file that is being replaced.
+    #[cfg(windows)]
+    #[test]
+    fn a_rename_waits_for_a_program_that_holds_the_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let t = TempDir::new("held");
+        let target = t.0.join("one");
+        fs::write(&target, b"old").unwrap();
+        let tmp = staged(&t.0, 1, b"new");
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&target)
+            .unwrap();
+        let holder = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(150));
+            drop(held);
+        });
+        replace(&tmp, &target).unwrap();
+        holder.join().unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
     }
 
     #[test]

@@ -72,6 +72,9 @@ impl Shared {
         let Some(device) = caller.member else {
             return Ok(());
         };
+        // A tiny file still takes a place on the disk and a line in every
+        // listing, so it counts for more than its bytes (G-596).
+        let n = n.max(share::MIN_COUNTED);
         let limit = self.cfg.shares.limit(&device, kind);
         if limit == 0
             || self

@@ -5,8 +5,12 @@
 //! manifest  = [ "kibiina-app/2", app, version, created_ms, prev | null, entry,
 //!               keys of the spare key,
 //!               [ [path, size, hash] ... sorted by path ] ]
+//!           | [ "kibiina-app/3", app, version, created_ms, prev | null, entry,
+//!               keys of the spare key, rule,
+//!               [ [path, size, hash] ... sorted by path ] ]
 //! release   = [ manifest bytes, ed25519 public key, ed25519 signature,
-//!               1 (ML-DSA-65), ml-dsa public key, ml-dsa signature ]
+//!               1 (ML-DSA-65), ml-dsa public key, ml-dsa signature,
+//!               [ approval ... sorted by key ] (only when there is one) ]
 //! carried   = [ "kibiina-app-file/2", release bytes, [ key change bytes ... ],
 //!               [ file bytes ... ] ]
 //! ```
@@ -23,17 +27,25 @@ use kibiina_core::ids::DeviceId;
 use kibiina_crypto::{Ed25519Verifier, pq_sign};
 
 use crate::keys::{Identity, KeyChange, MAX_CHANGE_BYTES, MAX_CHANGES};
+use crate::rule::{Approval, MAX_WITNESSES, Rule};
 use crate::{MAX_FILE_BYTES, bad, check_app_name, check_path, file_hash, h};
 
 // Version 2 names the publisher's spare key (ADR-0044). Version 1 was never
 // pinned by a real phone and is not read.
 const MAGIC: &str = "kibiina-app/2";
+// Version 3 is version 2 with a rule: who else must approve (ADR-0063).
+const MAGIC_RULED: &str = "kibiina-app/3";
 const MAGIC_FILE: &str = "kibiina-app-file/2";
 /// Most files in one release. A release entry must fit one entry (spec 03).
 pub const MAX_FILES: usize = 1000;
 /// Most bytes in one release, all files together (G-236).
 pub const MAX_APP_BYTES: u64 = 64 << 20;
 const MAX_MANIFEST: usize = 256 << 10;
+/// Most bytes of one signed release, approvals and all.
+const MAX_SIGNED: usize = MAX_MANIFEST + 8192 + MAX_WITNESSES * 6000;
+/// Said when a release has a rule that not enough witnesses met.
+pub const NOT_APPROVED: &str =
+    "not enough of the people who must approve this release have signed it";
 pub const MAX_APP_NAME: usize = 48;
 
 /// One file of a release.
@@ -60,14 +72,20 @@ pub struct Manifest {
     /// Keys hash of the publisher's spare key. It is part of the pin, so only
     /// that spare can ever move a device to another key (ADR-0044).
     pub spare: [u8; 32],
+    /// Who else must approve this release, if anyone. Part of the pin.
+    pub rule: Option<Rule>,
     pub files: Vec<FileEntry>,
 }
 
 impl Manifest {
     pub fn encode(&self) -> Vec<u8> {
         let mut e = Enc::new();
-        e.array(8)
-            .text(MAGIC)
+        e.array(if self.rule.is_some() { 9 } else { 8 })
+            .text(if self.rule.is_some() {
+                MAGIC_RULED
+            } else {
+                MAGIC
+            })
             .text(&self.app)
             .uint(self.version)
             .uint(self.created_ms);
@@ -75,9 +93,11 @@ impl Manifest {
             Some(p) => e.bytes(p),
             None => e.null(),
         };
-        e.text(&self.entry)
-            .bytes(&self.spare)
-            .array(self.files.len() as u64);
+        e.text(&self.entry).bytes(&self.spare);
+        if let Some(rule) = &self.rule {
+            rule.encode_into(&mut e);
+        }
+        e.array(self.files.len() as u64);
         for f in &self.files {
             e.array(3).text(&f.path).uint(f.size).bytes(&f.hash);
         }
@@ -92,9 +112,11 @@ impl Manifest {
             return Err(bad("the release list is too big"));
         }
         let mut d = Dec::new(bytes);
-        if d.array()? != 8 || d.text(32)? != MAGIC {
-            return Err(bad("not a release list this version reads"));
-        }
+        let ruled = match (d.array()?, d.text(32)?) {
+            (8, MAGIC) => false,
+            (9, MAGIC_RULED) => true,
+            _ => return Err(bad("not a release list this version reads")),
+        };
         let app = d.text(MAX_APP_NAME)?.to_string();
         check_app_name(&app).map_err(bad)?;
         let version = d.uint()?;
@@ -106,6 +128,11 @@ impl Manifest {
         };
         let entry = d.text(240)?.to_string();
         let spare = d.bytes_exact::<32>()?;
+        let rule = if ruled {
+            Some(Rule::decode_from(&mut d)?)
+        } else {
+            None
+        };
         let n = d.array()?;
         if n == 0 || n > MAX_FILES as u64 {
             return Err(bad("a release holds between 1 and 1000 files"));
@@ -149,6 +176,7 @@ impl Manifest {
             prev,
             entry,
             spare,
+            rule,
             files,
         };
         if m.encode() != bytes {
@@ -189,6 +217,8 @@ pub struct SignedRelease {
     pub ed_sig: Vec<u8>,
     pub pq_pub: Vec<u8>,
     pub pq_sig: Vec<u8>,
+    /// Witnesses' approvals, sorted by key. Empty for a release with no rule.
+    pub approvals: Vec<Approval>,
 }
 
 /// A release whose two signatures verified and whose manifest read cleanly.
@@ -219,23 +249,30 @@ impl SignedRelease {
 
     pub fn encode(&self) -> Vec<u8> {
         let mut e = Enc::new();
-        e.array(6)
+        e.array(if self.approvals.is_empty() { 6 } else { 7 })
             .bytes(&self.manifest_bytes)
             .bytes(&self.ed_pub)
             .bytes(&self.ed_sig)
             .uint(pq_sign::PQ_SUITE_MLDSA65)
             .bytes(&self.pq_pub)
             .bytes(&self.pq_sig);
+        if !self.approvals.is_empty() {
+            e.array(self.approvals.len() as u64);
+            for a in &self.approvals {
+                a.encode_into(&mut e);
+            }
+        }
         e.finish()
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
-        if bytes.len() > MAX_MANIFEST + 8192 {
+        if bytes.len() > MAX_SIGNED {
             return Err(bad("the signed release is too big"));
         }
         let mut d = Dec::new(bytes);
-        if d.array()? != 6 {
-            return Err(bad("a signed release is six items"));
+        let items = d.array()?;
+        if items != 6 && items != 7 {
+            return Err(bad("a signed release is six or seven items"));
         }
         let manifest_bytes = d.bytes(MAX_MANIFEST)?.to_vec();
         let ed_pub = d.bytes_exact::<32>()?;
@@ -245,6 +282,22 @@ impl SignedRelease {
         }
         let pq_pub = d.bytes_exact::<{ pq_sign::PUBLIC_LEN }>()?.to_vec();
         let pq_sig = d.bytes_exact::<{ pq_sign::SIGNATURE_LEN }>()?.to_vec();
+        let mut approvals = Vec::new();
+        if items == 7 {
+            let n = d.array()?;
+            if n == 0 || n > MAX_WITNESSES as u64 {
+                return Err(bad("between 1 and 8 approvals"));
+            }
+            for _ in 0..n {
+                approvals.push(Approval::decode_from(&mut d)?);
+            }
+            if approvals
+                .windows(2)
+                .any(|w: &[Approval]| w[0].ed_pub >= w[1].ed_pub)
+            {
+                return Err(bad("approvals are not sorted and distinct"));
+            }
+        }
         d.end()?;
         Ok(Self {
             manifest_bytes,
@@ -252,6 +305,7 @@ impl SignedRelease {
             ed_sig,
             pq_pub,
             pq_sig,
+            approvals,
         })
     }
 
@@ -262,12 +316,38 @@ impl SignedRelease {
             ed: self.ed_pub,
             pq: self.pq_pub.clone(),
             spare: manifest.spare,
+            rule: manifest.rule.clone(),
         }
     }
 
-    /// Check both signatures and read the manifest. `None` for a signature
-    /// that does not verify (either one), `Err` for a manifest that is not valid.
+    /// Put a witness's approval on this release, replacing an earlier one of
+    /// theirs.
+    pub fn add_approval(&mut self, approval: Approval) {
+        self.approvals.retain(|a| a.ed_pub != approval.ed_pub);
+        self.approvals.push(approval);
+        self.approvals.sort_by_key(|a| a.ed_pub);
+    }
+
+    /// Check both signatures, read the manifest, and see that enough witnesses
+    /// approved it if it has a rule. `None` for a publisher signature that does
+    /// not verify (either one), `Err` for a manifest that is not valid or a
+    /// release not approved. This is the check before anything runs.
     pub fn open(&self) -> Result<Option<Opened>, Error> {
+        let Some(opened) = self.open_unapproved()? else {
+            return Ok(None);
+        };
+        if let Some(rule) = &opened.manifest.rule {
+            if rule.approvals(&self.manifest_bytes, &self.approvals) < usize::from(rule.need()) {
+                return Err(Error::Refused(NOT_APPROVED));
+            }
+        }
+        Ok(Some(opened))
+    }
+
+    /// [`SignedRelease::open`] without the witnesses, for a witness about to
+    /// approve and a publisher collecting approvals. Never for running a
+    /// release.
+    pub fn open_unapproved(&self) -> Result<Option<Opened>, Error> {
         let ok = Ed25519Verifier.verify(
             &DeviceId(self.ed_pub),
             &Self::ed_message(&self.manifest_bytes),
@@ -326,7 +406,7 @@ impl Carried {
         if d.array()? != 4 || d.text(32)? != MAGIC_FILE {
             return Err(bad("not an app file this version reads"));
         }
-        let release = SignedRelease::decode(d.bytes(MAX_MANIFEST + 8192)?)?;
+        let release = SignedRelease::decode(d.bytes(MAX_SIGNED)?)?;
         let n = d.array()?;
         if n > MAX_CHANGES as u64 {
             return Err(bad("too many key changes"));

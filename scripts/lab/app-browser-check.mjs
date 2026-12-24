@@ -23,7 +23,9 @@ const URL_ = `http://127.0.0.1:${PORT}/`;
 const trial = join(HOME, 'apps', 'probe', 'trial');
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-const run = (...a) => execFileSync(K, a, { encoding: 'utf8' });
+// The throwaway key is locked like any other (ADR-0060).
+const PASS = 'throwaway lab key, not a secret\n';
+const run = (...a) => execFileSync(K, a, { encoding: 'utf8', input: ['key', 'pack'].includes(a[1]) ? PASS : '' });
 run('app', 'key', 'new', join(T, 'k'));
 const fp = run('app', 'key', 'show', join(T, 'k')).trim();
 

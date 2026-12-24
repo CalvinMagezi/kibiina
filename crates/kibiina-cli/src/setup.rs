@@ -47,8 +47,7 @@ fn typed_path(s: &str) -> String {
 }
 
 fn out_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(PathBuf::from)
+    crate::friendly::user_home()
         .filter(|p| p.is_dir())
         .unwrap_or_else(|| PathBuf::from("."))
 }
@@ -68,10 +67,17 @@ fn file_safe(s: &str) -> String {
 
 /// Folders people commonly sync with their other devices, if they exist here.
 fn synced_candidates() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
+    let Some(home) = crate::friendly::user_home() else {
         return Vec::new();
     };
     let mut found = Vec::new();
+    // Windows says where OneDrive is, wherever the person moved it.
+    if let Some(d) = std::env::var_os("OneDrive").map(PathBuf::from)
+        && d.is_dir()
+        && d != home.join("OneDrive")
+    {
+        found.push(d);
+    }
     for rel in [
         "Dropbox",
         "Google Drive",

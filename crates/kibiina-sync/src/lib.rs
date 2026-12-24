@@ -13,6 +13,7 @@ pub mod folder;
 pub mod meter;
 pub mod place;
 pub mod pointer;
+pub mod private;
 pub mod segment;
 pub mod simlink;
 

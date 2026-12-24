@@ -342,7 +342,7 @@ pub const COMMANDS: &[Command] = commands! {
                         secret(opt("link", Type::Str)), opt("path", Type::Str), opt("device_name", Type::Str),
                         opt("take_over", Type::Bool)]
         -> &[req("records", Type::Uint), opt("newest_ms", Type::Uint)], ["progress"],
-        "Get the records back on a blank device from the eight words.";
+        "Get the records back on a blank device from the eight words. A carried file is rewritten to hold this device: keep that one.";
 
     "records.list" => [opt("before", Type::Str), opt("limit", Type::Uint), secret(opt("query", Type::Str)),
                        opt("author_id", Type::Str)]
@@ -518,6 +518,7 @@ pub const ERRORS: &[ErrorCode] = errors! {
     "keeper.unreachable" => [], "The keeper did not answer.";
     "keeper.refused" => [], "The keeper does not let this device in.";
     "keeper.full" => [], "The keeper has no room.";
+    "keeper.blocked" => [], "The keeper could not open its port.";
     "restore.turn_taken" => [], "Another device is restoring with these words.";
     "restore.stopped" => [], "A restore stopped half way; run it again.";
     "restore.nothing_found" => [], "No records at that place.";

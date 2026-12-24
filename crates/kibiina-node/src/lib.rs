@@ -20,18 +20,28 @@ pub mod keep_history;
 #[cfg(feature = "native")]
 mod keep_links;
 #[cfg(feature = "native")]
+mod keep_names;
+#[cfg(feature = "native")]
 pub mod keep_space;
 #[cfg(feature = "native")]
 pub mod keep_sweep;
+#[cfg(feature = "native")]
+pub mod keyseal;
 pub mod listed;
 mod newer;
 pub mod peek;
+mod people;
 pub mod profile;
 pub mod recover;
 pub mod road;
 pub mod snapshot;
+#[cfg(feature = "native")]
+mod view;
 
+pub use people::Person;
 pub use profile::{Created, HubRoster, Profile, Row, set_clock};
+#[cfg(feature = "native")]
+pub use view::{KeptFile, Note, NoteFilter, Notes, skip_code};
 
 /// Private parsers, opened for `crates/kibiina-fuzz` and nothing else.
 #[cfg(all(feature = "fuzzing", feature = "native"))]

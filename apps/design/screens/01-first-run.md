@@ -118,7 +118,7 @@ question, quiet "not now".
 | State | Shows |
 |-------|-------|
 | Android, battery limit on | `screen.keep_running.{title,why,battery,allow,not_now}` |
-| Android, phone maker known to close apps (Samsung, Tecno, Infinix, Xiaomi) | Numbered steps with pictures for that maker: `screen.keep_running.{maker,maker_step}` |
+| Android, phone maker known to close apps (Samsung, Tecno, Infinix, Xiaomi) | Numbered steps for that maker, without pictures yet ([G-556](../../../docs/gaps/G-556.md)): `screen.keep_running.{maker,maker_step}` and `screen.keep_running.{samsung_1,samsung_2,samsung_3,xiaomi_1,xiaomi_2,xiaomi_3,tecno_1,tecno_2,tecno_3}`, with `screen.permission.open_settings` |
 | Desktop | `screen.keep_running.{start_at_login,start_at_login_about}` with a switch, on by default |
 | Refused | `screen.keep_running.refused`, goes on. Home shows nothing about it unless records fall behind |
 | Already allowed | Screen is skipped |
@@ -134,6 +134,7 @@ after our own screen says why.
 |------------|-----------|-------------------|-----------|
 | Camera | Scan is opened | `screen.permission.camera` | Scan screen shows paste and file instead, with `screen.permission.open_settings` |
 | Notifications | After joining | `screen.permission.notifications` | Nothing breaks. Home shows what a notification would have said |
+| Files (Android) | First time keeping a folder ([06](06-files.md)) | `screen.permission.files` | No folder is kept |
 | Local network (macOS, newer Android) | First time looking for another device | `screen.permission.network` | `screen.permission.network_refused`; carry by file still works |
 
 The dialog's buttons are `screen.permission.{allow,not_now}`.

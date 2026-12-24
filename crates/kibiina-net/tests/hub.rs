@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use common::*;
-use kibiina_net::auth::Covered;
+use kibiina_net::auth::{self, Covered};
 use kibiina_net::{HttpStore, Hub, HubConfig, Retry};
 use kibiina_sync::BlindStore;
 
@@ -215,8 +215,8 @@ fn no_proof_no_service() {
     let cov = put_cov(body);
     let r = signed(a, "PUT", "/aa/bb", &cov, &[("if-none-match", "*")], body);
     assert_eq!(r.code, 201);
-    let key = kibiina_net::auth::derive_key(TOKEN);
-    let proof = kibiina_net::auth::header_value(&key, "GET", "/aa/bb", &Covered::default());
+    let key = auth::derive_key(TOKEN);
+    let proof = auth::header_value(&key, "GET", "/aa/bb", &Covered::default());
     let r = raw_bytes(
         a,
         format!("GET /aa/cc HTTP/1.1\r\nhost: {a}\r\nauthorization: {proof}\r\n\r\n").as_bytes(),
@@ -285,8 +285,8 @@ fn web_pages_and_rebinding_get_nothing() {
     );
     assert_eq!(r.code, 403);
     // A rebinding attack arrives with its own Host.
-    let key = kibiina_net::auth::derive_key(TOKEN);
-    let proof = kibiina_net::auth::header_value(&key, "GET", "/?status", &Covered::default());
+    let key = auth::derive_key(TOKEN);
+    let proof = auth::header_value(&key, "GET", "/?status", &Covered::default());
     let r = raw_bytes(
         a,
         format!("GET /?status HTTP/1.1\r\nhost: evil.example\r\nauthorization: {proof}\r\n\r\n")
@@ -446,25 +446,60 @@ fn a_slow_client_does_not_hold_a_connection() {
     );
 }
 
+const STATUS: &[u8] = b"GET /?status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n";
+
+/// A connection that has proved itself and is kept open.
+fn proved(addr: std::net::SocketAddr) -> TcpStream {
+    let mut s = TcpStream::connect(addr).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    let key = auth::derive_key(TOKEN);
+    let proof = auth::header_value(&key, "GET", "/?status", &Covered::default());
+    let request =
+        format!("GET /?status HTTP/1.1\r\nhost: 127.0.0.1\r\nauthorization: {proof}\r\n\r\n");
+    s.write_all(request.as_bytes()).unwrap();
+    s
+}
+
+/// True when the hub hung up on a connection that said nothing.
+fn hung_up(s: &mut TcpStream, within: Duration) -> bool {
+    s.set_read_timeout(Some(within)).unwrap();
+    matches!(s.read(&mut [0u8; 1]), Ok(0))
+}
+
 #[test]
-fn too_many_connections_are_told_to_wait() {
+fn a_full_hub_tells_a_proved_caller_to_wait() {
     let t = Tmp::new("conns");
     let h = hub_with(t.path("store"), |c| c.max_connections = 3);
-    let held: Vec<TcpStream> = (0..3)
-        .map(|_| TcpStream::connect(h.addr()).unwrap())
-        .collect();
-    std::thread::sleep(Duration::from_millis(100));
-    let mut extra = TcpStream::connect(h.addr()).unwrap();
-    extra
-        .set_read_timeout(Some(Duration::from_secs(3)))
-        .unwrap();
-    assert_eq!(read_answer(&mut extra).code, 503);
+    let mut held: Vec<TcpStream> = (0..3).map(|_| proved(h.addr())).collect();
+    for s in &mut held {
+        assert_eq!(read_answer(s).code, 200);
+    }
+    assert_eq!(read_answer(&mut proved(h.addr())).code, 503);
     drop(held);
 }
 
-/// G-224: one device on the network, or one tunnel, must not hold every slot.
+/// G-595: callers that say nothing fill only the waiting room, and the oldest
+/// of them makes way, so they never keep a real device out.
 #[test]
-fn one_address_cannot_take_every_slot_and_gives_them_back() {
+fn silent_callers_do_not_keep_a_real_one_out() {
+    let t = Tmp::new("silent");
+    let h = hub_with(t.path("store"), |c| c.max_connections = 3);
+    let mut held: Vec<TcpStream> = (0..3)
+        .map(|_| TcpStream::connect(h.addr()).unwrap())
+        .collect();
+    std::thread::sleep(Duration::from_millis(100));
+    for _ in 0..5 {
+        assert_eq!(read_answer(&mut proved(h.addr())).code, 200);
+    }
+    // More silent ones push out the first.
+    let _more = TcpStream::connect(h.addr()).unwrap();
+    assert!(hung_up(&mut held[0], Duration::from_secs(2)));
+}
+
+/// G-224: one device on the network, or one tunnel, must not hold every slot,
+/// and a device that shares its address still gets in.
+#[test]
+fn one_address_cannot_take_every_slot_and_shuts_nobody_out() {
     let t = Tmp::new("per-address");
     let mut cfg = quiet(HubConfig::new(t.path("store"), TOKEN));
     cfg.max_connections = 8;
@@ -474,33 +509,18 @@ fn one_address_cannot_take_every_slot_and_gives_them_back() {
         .unwrap()
         .spawn();
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], h.addr().port()));
-    let held: Vec<TcpStream> = (0..2).map(|_| TcpStream::connect(addr).unwrap()).collect();
+    let mut held: Vec<TcpStream> = (0..2).map(|_| TcpStream::connect(addr).unwrap()).collect();
     std::thread::sleep(Duration::from_millis(100));
-    let mut extra = TcpStream::connect(addr).unwrap();
-    extra
-        .set_read_timeout(Some(Duration::from_secs(3)))
-        .unwrap();
-    assert_eq!(read_answer(&mut extra).code, 503);
-    // Closing one gives its slot back.
-    drop(held);
-    let started = std::time::Instant::now();
-    loop {
-        let mut again = TcpStream::connect(addr).unwrap();
-        again
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        again
-            .write_all(b"GET /?status HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
-            .unwrap();
-        if read_answer(&mut again).code != 503 {
-            break;
-        }
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "the slots were not given back"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    // A third from the same address takes the oldest one's place.
+    let mut extra = proved(addr);
+    assert_eq!(read_answer(&mut extra).code, 200);
+    assert!(hung_up(&mut held[0], Duration::from_secs(2)));
+    // Proved connections from one address are capped too, newest first.
+    let mut second = proved(addr);
+    assert_eq!(read_answer(&mut second).code, 200);
+    assert_eq!(read_answer(&mut proved(addr)).code, 200);
+    assert!(hung_up(&mut extra, Duration::from_secs(2)));
+    let _ = second.write_all(STATUS);
 }
 
 #[test]
@@ -534,6 +554,8 @@ fn half_sent_uploads_are_dropped_after_their_time() {
     let f = std::fs::OpenOptions::new().write(true).open(&old).unwrap();
     f.set_modified(std::time::SystemTime::now() - Duration::from_secs(2 * 3600))
         .unwrap();
+    // Windows does not let a name go while the file is still open.
+    drop(f);
     let h = hub(store.clone());
     assert!(!old.exists());
     assert!(fresh.exists());

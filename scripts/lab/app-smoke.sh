@@ -20,6 +20,9 @@ case "$K" in /*|kibiina) ;; *) K="$(pwd)/$K" ;; esac
 T="$(mktemp -d)"
 trap 'kill "${SERVER:-0}" 2>/dev/null || true; rm -rf "$T"' EXIT
 mkdir -p "$T/shared" "$T/site"
+# A throwaway passphrase for this run. It goes in on the first line.
+PASS="$T/pass"
+echo "six throwaway words for a test" > "$PASS"
 a() { c="$1"; shift; "$K" "$c" "$@" --home "$T/a"; }
 b() { c="$1"; shift; "$K" "$c" "$@" --home "$T/b"; }
 say() { printf '\n== %s\n' "$*"; }
@@ -28,11 +31,11 @@ fail() { echo "FAILED: $*" >&2; exit 1; }
 say "the publisher makes a key (offline, in a file) and its spare on 24 words"
 # The words are shown once. A person writes them on paper; here they go to a
 # throwaway file in the temporary folder.
-"$K" app key new "$T/publisher.key" | tee "$T/made.txt"
+"$K" app key new "$T/publisher.key" < "$PASS" | tee "$T/made.txt"
 words() { grep -E '^ *[0-9]+\. ' "$1" | grep -oE '[0-9]+\. +[a-z]+' | awk '{print $2}' | tr '\n' ' '; }
 words "$T/made.txt" > "$T/paper"
-"$K" app key check "$T/publisher.key" < "$T/paper"
-FP="$("$K" app key show "$T/publisher.key")"
+cat "$PASS" "$T/paper" | "$K" app key check "$T/publisher.key"
+FP="$("$K" app key show "$T/publisher.key" < "$PASS")"
 
 say "A and B are in one circle"
 a init farm --folder "$T/shared" --label "laptop" >/dev/null
@@ -45,7 +48,7 @@ say "version 1 of a small app"
 printf '<!doctype html><title>dairy</title><script src=app.js></script>\n' > "$T/site/index.html"
 dd if=/dev/urandom of="$T/site/app.js" bs=1024 count=150 2>/dev/null
 printf 'body{font:18px sans-serif}\n' > "$T/site/style.css"
-"$K" app pack "$T/site" --app dairy --version 1 --key "$T/publisher.key" --out "$T/v1.kibapp"
+"$K" app pack "$T/site" --app dairy --version 1 --key "$T/publisher.key" --out "$T/v1.kibapp" < "$PASS"
 a app put "$T/v1.kibapp"
 a sync >/dev/null
 b sync >/dev/null
@@ -68,7 +71,7 @@ fi
 
 say "version 2 changes one file: only that file travels"
 printf 'body{font:20px sans-serif}\n' > "$T/site/style.css"
-"$K" app pack "$T/site" --app dairy --version 2 --key "$T/publisher.key" --out "$T/v2.kibapp"
+"$K" app pack "$T/site" --app dairy --version 2 --key "$T/publisher.key" --out "$T/v2.kibapp" < "$PASS"
 a app put "$T/v2.kibapp"
 a sync >/dev/null
 b sync >/dev/null
@@ -81,8 +84,8 @@ say "an older signed copy is refused"
 if b app install "$T/v1.kibapp" 2>&1; then fail "an older release must be refused"; fi
 
 say "someone else's key cannot publish, even with a higher number"
-"$K" app key new "$T/stranger.key" >/dev/null
-"$K" app pack "$T/site" --app dairy --version 9 --key "$T/stranger.key" --out "$T/evil.kibapp" >/dev/null
+"$K" app key new "$T/stranger.key" < "$PASS" >/dev/null
+"$K" app pack "$T/site" --app dairy --version 9 --key "$T/stranger.key" --out "$T/evil.kibapp" < "$PASS" >/dev/null
 if b app install "$T/evil.kibapp" 2>&1; then fail "a stranger's release must be refused"; fi
 
 say "B goes back one version, with no signal"
@@ -93,13 +96,14 @@ fi
 b app status
 
 say "the working key is stolen: the thief publishes a number nobody can pass"
-"$K" app pack "$T/site" --app dairy --version 1000000 --key "$T/publisher.key" --out "$T/thief.kibapp" >/dev/null
+"$K" app pack "$T/site" --app dairy --version 1000000 --key "$T/publisher.key" --out "$T/thief.kibapp" < "$PASS" >/dev/null
 b app install "$T/thief.kibapp"
 
 say "the publisher changes keys with the paper, and the phone follows by itself"
-"$K" app key change "$T/publisher.key" --last-good dairy=2 --out "$T/next.key" < "$T/paper" >/dev/null
+# The old passphrase, the new one, then the words.
+cat "$PASS" "$PASS" "$T/paper" | "$K" app key change "$T/publisher.key" --last-good dairy=2 --out "$T/next.key" >/dev/null
 printf 'body{font:22px sans-serif}\n' > "$T/site/style.css"
-"$K" app pack "$T/site" --app dairy --version 3 --key "$T/next.key" --out "$T/v3.kibapp" >/dev/null
+"$K" app pack "$T/site" --app dairy --version 3 --key "$T/next.key" --out "$T/v3.kibapp" < "$PASS" >/dev/null
 a app put "$T/v3.kibapp"
 a sync >/dev/null
 b sync >/dev/null
