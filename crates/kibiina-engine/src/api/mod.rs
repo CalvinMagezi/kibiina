@@ -8,6 +8,7 @@ pub(crate) mod records;
 pub(crate) mod status;
 pub(crate) mod sync;
 pub(crate) mod transfer;
+pub(crate) mod update;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -123,6 +124,11 @@ pub(crate) fn name(text: &str) -> Result<String, Failure> {
 pub(crate) fn run(w: &mut Worker, cx: &Cx, cmd: &str, p: &Json) -> Result<Json, Failure> {
     match cmd {
         "engine.hello" => circle::hello(w, p),
+        "update.status" => update::status(w),
+        "update.download" => update::download(w, cx, p),
+        "update.open" => update::open(w, cx, p),
+        "update.prepare" => update::prepare(w),
+        "update.failed" => update::failed(w, p),
         "engine.unlock" => circle::unlock(w, p),
         "circle.create" => circle::create(w, cx, p),
         "circle.status" => status::status(w),

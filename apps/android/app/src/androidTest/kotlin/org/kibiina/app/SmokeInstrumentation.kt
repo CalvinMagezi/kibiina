@@ -8,8 +8,10 @@ import android.os.Bundle
 import org.json.JSONObject
 import org.kibiina.app.engine.Reply
 import org.kibiina.app.logic.Device
+import org.kibiina.app.logic.Installed
 import org.kibiina.app.logic.Record
 import org.kibiina.app.screens.*
+import org.kibiina.app.system.Install
 import org.kibiina.app.ui.Screen
 import java.io.File
 import java.util.concurrent.CompletableFuture
@@ -20,6 +22,7 @@ import java.util.concurrent.TimeUnit
  * but the platform: no test libraries. `step=make` makes a circle and a record, `step=check`
  * finds them again after the phone restarted. `step=walk` draws every screen on a real Android,
  * so that one that cannot be drawn fails here; `-e shots 1` also saves a picture of each.
+ * `step=install -e version N` hands `cache/next.apk`, build N, to Android's installer.
  */
 class SmokeInstrumentation : Instrumentation() {
     private lateinit var arguments: Bundle
@@ -40,7 +43,8 @@ class SmokeInstrumentation : Instrumentation() {
                 "make" -> make(app)
                 "check" -> check(app)
                 "walk" -> walk(app)
-                else -> error("say -e step make, check or walk")
+                "install" -> install(app)
+                else -> error("say -e step make, check, walk or install")
             }
             finish(Activity.RESULT_OK, out)
         } catch (e: Throwable) {
@@ -69,6 +73,20 @@ class SmokeInstrumentation : Instrumentation() {
         check(app.hasCircle) { "the app forgot the circle" }
         val total = ask(app, "records.list").getInt("total")
         check(total == 1) { "records after the restart: $total" }
+    }
+
+    /** Android ends this process when it replaces the app, so returning means it did not. */
+    private fun install(app: KibiinaApp) {
+        val version = requireNotNull(arguments.getString("version")).toLong()
+        var refused: Installed? = null
+        app.onMain { Install.start(app, File(app.cacheDir, "next.apk"), version) { refused = it } }
+        val end = System.currentTimeMillis() + 300_000
+        while (System.currentTimeMillis() < end) {
+            val said = refused ?: app.installOutcome
+            check(said == null || said == Installed.ASK) { "not installed: $said" }
+            Thread.sleep(500)
+        }
+        error("not installed in time")
     }
 
     private fun walk(app: KibiinaApp) {

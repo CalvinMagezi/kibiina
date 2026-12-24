@@ -13,6 +13,9 @@ import org.json.JSONObject
 import org.kibiina.app.files.TooBig
 import org.kibiina.app.files.copyIncoming
 import org.kibiina.app.files.incomingFile
+import org.kibiina.app.files.incomingName
+import org.kibiina.app.logic.isUpdateFile
+import org.kibiina.app.screens.UpdatesScreen
 import org.kibiina.app.screens.CarryInScreen
 import org.kibiina.app.system.KeepService
 import org.kibiina.app.ui.Nav
@@ -189,11 +192,15 @@ class MainActivity : Activity() {
         val uri = intent?.let(::incomingFile) ?: return
         val context = applicationContext
         thread {
-            val copy = runCatching { copyIncoming(context, uri) }
+            // A newer version of the app travels like any file (ADR-0057).
+            val update = isUpdateFile(incomingName(context, uri))
+            val copy = runCatching { copyIncoming(context, uri, if (update) "in.kibapp" else "in.circle") }
             app.onMain {
                 val failed = copy.exceptionOrNull()
                 val problem = failed?.let { app.words().error(if (it is TooBig) "file.too_large" else "file.not_found") }
-                nav.openWhenReady(CarryInScreen(copy.getOrNull(), problem))
+                val file = copy.getOrNull()
+                val screen = if (update && file != null) UpdatesScreen(file) else CarryInScreen(file, problem)
+                nav.openWhenReady(screen)
             }
         }
     }

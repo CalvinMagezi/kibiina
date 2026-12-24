@@ -88,12 +88,14 @@ class EngineTest {
     private fun engine(
         secret: () -> Secret = { Secret.Key(key) },
         timing: Timing = quick,
+        appBuild: Long = 0,
         command: () -> List<String>,
     ): Pair<Engine, Watch> {
         val engine = Engine(
             launch = { ProcessBuilder(command()).start().also(processes::add) },
             secret = secret,
             appVersion = "test",
+            appBuild = appBuild,
             scheduler = scheduler,
             deliver = direct,
             timing = timing,
@@ -158,6 +160,17 @@ class EngineTest {
         until("the engine left") { !processes.last().isAlive }
         val (again, _) = real(home)
         assertEquals(1, again.ask("records.list").ok().getInt("total"))
+    }
+
+    @Test
+    fun aBuildWithNoPublisherNeverOffersAnUpdate() {
+        val bin = program("KIBIINA_BIN")
+        val home = File(folder, "home")
+        val (engine, _) = engine(appBuild = 7) { listOf(bin, "engine", "run", "--home", home.path) }
+        engine.start()
+        val said = engine.ask("update.status").ok()
+        assertEquals("off", said.getString("state"))
+        assertEquals(7L, said.getLong("build"))
     }
 
     @Test

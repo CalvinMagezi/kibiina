@@ -193,6 +193,12 @@ kibiina app approve v1.kibapp --key witness.key --out v1.kibapp --same-as ./site
   publisher's release, not that the release is good.
 - Each approval adds about 5.4 KB to what a phone downloads.
 
+## The Kibiina app's own builds
+
+The app for phones and computers updates through the same releases, one app name
+for each kind of device, from a publisher compiled into it
+([`app/UPDATES.md`](app/UPDATES.md), ADR-0057).
+
 ## The secure context (measured)
 
 BRIEF-04 worried that a page served from the hub on the local network is not a
