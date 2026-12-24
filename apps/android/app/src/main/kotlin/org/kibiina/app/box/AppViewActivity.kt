@@ -4,10 +4,8 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
 import android.os.Build
 import android.os.Bundle
-import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -148,15 +146,9 @@ class AppViewActivity : Activity() {
                 !samePage(origin, request.url.toString())
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
-                if (mayLoad(origin, request.url.toString())) {
-                    null
-                } else {
-                    trace("refused ${request.url.scheme}://${request.url.authority}")
-                    refused()
-                }
+                if (mayLoad(origin, request.url.toString())) null else refused()
 
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                trace("error ${error.errorCode} ${error.description} at ${request.url.path}")
                 if (request.isForMainFrame) gone(view)
             }
 
@@ -175,17 +167,9 @@ class AppViewActivity : Activity() {
             }
 
             // What a page writes to its console may hold records: keep it out of the phone's log.
-            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                trace("console ${message.sourceId().substringAfterLast('/')}:${message.lineNumber()} ${message.message()}")
-                return true
-            }
+            override fun onConsoleMessage(message: ConsoleMessage): Boolean = true
         }
         return view
-    }
-
-    /** Only in a test build, which holds no one's records: why a page did not draw. */
-    private fun trace(what: String) {
-        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) Log.w("kibiina-box", what)
     }
 
     private fun refused() = WebResourceResponse(

@@ -203,7 +203,8 @@ jobs:
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     env:
       NDK_VERSION: "27.3.13750724"
-      IMAGE: "system-images;android-26;default;x86_64"
+      # With Google's parts, because the plain image has no web view and an app must draw in one.
+      IMAGE: "system-images;android-26;google_apis;x86_64"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

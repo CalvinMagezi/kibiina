@@ -258,7 +258,18 @@ fn race_for_a_share(round: u32) {
         kept, 3,
         "round {round}: 200 KB holds three of 60 KB, used {used}, said {said:?}: {answers:?}"
     );
-    assert_eq!(used, 180 * KB as u64);
+    // A try that broke may still hold room when the last answer arrives. The
+    // hub gives it back once it sees the broken link, so wait for that. Room
+    // that is never given back still fails here.
+    let waited = std::time::Instant::now();
+    while h.used() != 180 * KB as u64 && waited.elapsed() < std::time::Duration::from_secs(120) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(
+        h.used(),
+        180 * KB as u64,
+        "round {round}, at the last answer {used}, said {said:?}"
+    );
 }
 
 #[test]
