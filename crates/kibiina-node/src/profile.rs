@@ -1419,6 +1419,20 @@ impl Profile {
         })
     }
 
+    /// The channel key each member speaks to a hub with.
+    pub fn channel_keys(&self) -> Result<Vec<(DeviceId, [u8; 32])>, Error> {
+        let state = self.need_circle()?.state();
+        Ok(state
+            .members
+            .iter()
+            .filter(|(_, m)| !m.is_removed() && !m.recovery)
+            .filter_map(|(d, m)| {
+                let key = kibiina_crypto::hubkey::public_in_agreement(&m.agreement)?;
+                Some((*d, key))
+            })
+            .collect())
+    }
+
     /// Members as `(device, label, role words)`.
     pub fn members(&self) -> Result<Vec<(DeviceId, String, String)>, Error> {
         let c = self.need_circle()?;

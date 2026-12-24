@@ -49,4 +49,6 @@ library (the platform decodes images).
 
 Gradle uses dependency verification (`gradle/verification-metadata.xml`), added
 by T6, so a changed artifact fails the build. Build plugins come from the
-Google and Maven Central repositories only.
+Google and Maven Central repositories only. Maven Central is asked through
+Google's copy of it first, because Central turns busy build machines away.
+Every file is checked against its pinned hash whichever answers.

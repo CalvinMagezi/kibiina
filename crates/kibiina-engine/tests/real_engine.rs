@@ -1023,6 +1023,16 @@ fn a_keeper_passes_records_between_devices_and_brings_one_back() {
         b.ok("sync.now", "{}");
         texts_of(b).iter().any(|t| t == "from the keeper")
     });
+    // The keeper's screen names who uses it and what each has left there.
+    let listed = a.ok("keeper.status", "{}");
+    let rows = list(&listed, "devices");
+    assert_eq!(rows.len(), 1, "{listed}");
+    assert!(int_of(&rows[0], "used_bytes") > 0, "{listed}");
+    assert!(
+        int_of(&rows[0], "share_bytes") > int_of(&rows[0], "used_bytes"),
+        "{listed}"
+    );
+
     let status = b.ok("circle.status", "{}");
     let keeper = status.get("keeper").unwrap();
     assert_eq!(keeper.get("reachable"), Some(&Json::Bool(true)), "{status}");

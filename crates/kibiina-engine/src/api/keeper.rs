@@ -218,16 +218,15 @@ pub(crate) fn stop(w: &mut Worker) -> Result<Json, Failure> {
 
 pub(crate) fn status(w: &mut Worker) -> Result<Json, Failure> {
     let home = w.home();
-    let seen = if w.has_circle()? {
+    let (others, channels) = if w.has_circle()? {
         let p = w.profile()?;
-        p.people()
-            .map_err(|e| fail::of(&e))?
-            .iter()
-            .filter(|d| !d.me && !d.removed && d.last_seen_ms.is_some())
-            .count()
+        let mut others = p.people().map_err(|e| fail::of(&e))?;
+        others.retain(|d| !d.me && !d.removed);
+        (others, p.channel_keys().map_err(|e| fail::of(&e))?)
     } else {
-        0
+        (Vec::new(), Vec::new())
     };
+    let seen = others.iter().filter(|d| d.last_seen_ms.is_some()).count();
     let host = *held(&w.shared.host);
     let guard = held(&w.shared.keeper);
     let mut warnings = Vec::new();
@@ -259,8 +258,29 @@ pub(crate) fn status(w: &mut Worker) -> Result<Json, Failure> {
         "limit_bytes".to_string(),
         uint(guard.as_ref().map_or(0, |r| r.hub.limit_bytes)),
     ));
-    // Space per device is not read from the hub yet (G-508).
-    out.push(("devices".to_string(), Json::Arr(Vec::new())));
+    // The other devices of the circle, with what the hub holds from each.
+    let devices = guard.as_ref().map_or_else(Vec::new, |running| {
+        others
+            .iter()
+            .filter_map(|d| {
+                let (_, key) = channels.iter().find(|(id, _)| *id == d.device)?;
+                let (used, share) = running.hub.handle.usage(key);
+                let mut row = vec![
+                    ("device_id".to_string(), Json::str(d.device.to_hex())),
+                    ("name".to_string(), Json::str(d.name.clone())),
+                    ("used_bytes".to_string(), uint(used)),
+                ];
+                if let Some(n) = share {
+                    row.push(("share_bytes".to_string(), uint(n)));
+                }
+                if let Some(ms) = d.last_seen_ms {
+                    row.push(("last_seen_ms".to_string(), uint(ms)));
+                }
+                Some(Json::Obj(row))
+            })
+            .collect()
+    });
+    out.push(("devices".to_string(), Json::Arr(devices)));
     out.push(("warnings".to_string(), Json::Arr(warnings)));
     Ok(Json::Obj(out))
 }
