@@ -76,6 +76,8 @@ pub enum Effect {
     Healthy,
     /// The engine heard that a version did not work.
     Reported,
+    /// Put the build from before back (`crate::update::leave`).
+    GoBack,
     SetAutostart(bool),
     SavePrefs(Prefs),
     RestartEngine,
@@ -123,6 +125,8 @@ pub struct Setup {
     /// The program may be started at sign in from where it is.
     pub may_autostart: bool,
     pub has_tray: bool,
+    /// The build from before is kept and can be put back.
+    pub can_go_back: bool,
     pub home: PathBuf,
 }
 
@@ -153,8 +157,9 @@ pub struct Supervisor {
     installing: bool,
     /// The last try did not put the new build in place, and it may work later.
     stuck: bool,
-    /// A version that was tried and undone, not yet told to the engine.
-    report: Option<u64>,
+    /// A version no longer wanted, not yet told to the engine, and whether the
+    /// person chose that.
+    report: Option<(u64, bool)>,
     proved: bool,
     status: Status,
     /// The engine has answered once. Until then nothing is claimed.
@@ -217,7 +222,12 @@ impl Supervisor {
 
     /// A newer version was tried and undone: tell the engine once it is up.
     pub fn report_failed(&mut self, version: u64) {
-        self.report = Some(version);
+        self.report = Some((version, false));
+    }
+
+    /// The person went back from a version: tell the engine once it is up.
+    pub fn report_left(&mut self, version: u64) {
+        self.report = Some((version, true));
     }
 
     /// What to do once the engine is up.
@@ -241,8 +251,8 @@ impl Supervisor {
             WrapKey::Lost(_) => self.broken = Some("engine.bad_key".into()),
             WrapKey::Unsealed(_) => {}
         }
-        if let Some(version) = self.report {
-            let params = Json::obj([("version", number(version))]);
+        if let Some((version, chosen)) = self.report {
+            let params = Json::obj([("version", number(version)), ("chosen", Json::Bool(chosen))]);
             self.ask(&mut out, "update.failed", params, Asked::Report);
         }
         self.host_state(&mut out, "other");
@@ -291,6 +301,7 @@ impl Supervisor {
                     let params = Json::obj([("version", number(version))]);
                     self.ask(&mut out, "update.failed", params, Asked::Other);
                 }
+                self.tell_window_not_installed(&mut out);
                 self.ask_status(&mut out, now_ms);
                 out.push(Effect::Tray(self.view(now_ms)));
             }
@@ -324,6 +335,24 @@ impl Supervisor {
             self.ask(out, "update.download", params, Asked::Download);
         }
         out.push(Effect::Tray(self.view(now_ms)));
+    }
+
+    /// The window's "Update now": the build is checked and kept already.
+    fn install_ready(&mut self, out: &mut Vec<Effect>, now_ms: u64) {
+        if self.installing || self.build.is_none() {
+            return;
+        }
+        self.installing = true;
+        self.stuck = false;
+        self.ask(out, "update.prepare", Json::Obj(Vec::new()), Asked::Prepare);
+        out.push(Effect::Tray(self.view(now_ms)));
+    }
+
+    fn tell_window_not_installed(&self, out: &mut Vec<Effect>) {
+        if self.window.as_ref().is_some_and(|w| w.ready) {
+            let line = Json::obj([("host", Json::str("install_failed"))]);
+            out.push(Effect::ToWindow(line.to_string()));
+        }
     }
 
     fn got_update(&mut self, result: Option<&Json>) {
@@ -419,6 +448,7 @@ impl Supervisor {
             ("told_still_running", Json::Bool(p.told_still_running)),
             ("home", Json::str(self.setup.home.to_string_lossy())),
             ("key_lost", Json::Bool(lost)),
+            ("can_go_back", Json::Bool(self.setup.can_go_back)),
         ];
         if let Some(ms) = p.unsent_since_ms {
             fields.push((
@@ -450,6 +480,10 @@ impl Supervisor {
                         }
                     }
                     Some("quit") => self.quit(out),
+                    Some("update_now") => self.install_ready(out, now_ms),
+                    Some("go_back") if self.setup.can_go_back && !self.installing => {
+                        out.push(Effect::GoBack);
+                    }
                     Some("cancel_quit") => self.quit_asked = false,
                     Some("set_lang") => {
                         if let Some(l) = text("lang").and_then(Lang::from_code) {
@@ -544,6 +578,7 @@ impl Supervisor {
                 }
                 Some(Asked::Download | Asked::Prepare) => {
                     self.installing = false;
+                    self.tell_window_not_installed(out);
                     self.ask_update(out);
                     out.push(Effect::Tray(self.view(now_ms)));
                 }

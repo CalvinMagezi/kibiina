@@ -7,6 +7,7 @@ fn setup(wrap: WrapKey) -> Setup {
         system_lang: Lang::En,
         autostart_on: false,
         may_autostart: true,
+        can_go_back: false,
         has_tray: true,
         home: PathBuf::from("/tmp/example"),
     }
@@ -40,6 +41,12 @@ fn id_of(effects: &[Effect], cmd: &str) -> i64 {
 fn reply(id: i64, result: &str) -> Event {
     Event::Engine(Some(format!(
         r#"{{"v":1,"re":{id},"ok":true,"result":{result}}}"#
+    )))
+}
+
+fn reply_error(id: i64, code: &str) -> Event {
+    Event::Engine(Some(format!(
+        r#"{{"v":1,"re":{id},"ok":false,"error":{{"code":"{code}","params":{{}}}}}}"#
     )))
 }
 
@@ -326,4 +333,53 @@ fn where_first_run_is_gets_remembered_and_told_to_the_next_window() {
     );
     let done = say(&mut s, r#"{"host":"set_step"}"#);
     assert_eq!(saved(&done), Some(None));
+}
+
+#[test]
+fn the_window_can_install_what_is_ready_and_ask_to_go_back() {
+    let mut setup = setup(WrapKey::Unsealed(String::new()));
+    setup.can_go_back = true;
+    let mut s = Supervisor::new(setup).built_as("android", 10);
+    let start = s.start(1);
+    s.handle(reply(id_of(&start, "circle.status"), CIRCLE), 2);
+    let opened = s.handle(Event::Menu(Menu::Open), 3);
+    let generation = opened
+        .iter()
+        .find_map(|e| match e {
+            Effect::OpenWindow { generation, .. } => Some(*generation),
+            _ => None,
+        })
+        .expect("a window");
+    let say = |s: &mut Supervisor, line: &str| {
+        s.handle(
+            Event::Window {
+                generation,
+                line: Some(line.into()),
+            },
+            4,
+        )
+    };
+    say(&mut s, r#"{"host":"ready"}"#);
+    let asked = say(&mut s, r#"{"host":"update_now"}"#);
+    assert_eq!(cmds(&asked), ["update.prepare"]);
+    let failed = s.handle(
+        reply_error(id_of(&asked, "update.prepare"), "update.none"),
+        5,
+    );
+    assert!(failed.iter().any(|e| matches!(
+        e,
+        Effect::ToWindow(line) if line.contains("install_failed")
+    )));
+    assert!(say(&mut s, r#"{"host":"go_back"}"#).contains(&Effect::GoBack));
+}
+
+#[test]
+fn a_version_the_person_left_is_told_as_chosen() {
+    let mut s = Supervisor::new(setup(WrapKey::Unsealed(String::new())));
+    s.report_left(11);
+    let start = s.start(1);
+    assert!(start.iter().any(|e| matches!(
+        e,
+        Effect::ToEngine(line) if line.contains("update.failed") && line.contains(r#""chosen":true"#)
+    )));
 }

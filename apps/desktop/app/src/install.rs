@@ -2,6 +2,7 @@
 //! (ADR-0057). Removing the app never removes the records.
 
 use std::os::windows::process::CommandExt;
+use std::path::PathBuf;
 use std::process::Command;
 use std::thread;
 use std::time::Duration;
@@ -53,6 +54,8 @@ pub fn install(build: u64) -> Result<(), String> {
         setup::put_in_place(&exe, &places).map_err(|e| format!("not installed: {e}"))?;
         listed::write(&places, build).map_err(|e| format!("not installed: {e}"))?;
     }
+    // Said at the end: with no Start Menu entry the app still runs.
+    let entry = add_to_start_menu(&places);
     // Starting at sign in follows the program to where it now is.
     if autostart::is_on() {
         let _ = autostart::set(true, &installed);
@@ -60,7 +63,38 @@ pub fn install(build: u64) -> Result<(), String> {
     Command::new(&installed)
         .spawn()
         .map_err(|e| format!("installed, but it did not start: {e}"))?;
-    Ok(())
+    entry.map_err(|e| format!("installed, but it is not in the Start Menu: {e}"))
+}
+
+/// The folder of Windows' own programs.
+fn system32() -> Result<PathBuf, String> {
+    std::env::var_os("SystemRoot")
+        .map(|r| PathBuf::from(r).join("System32"))
+        .ok_or_else(|| "Windows did not say where it is".into())
+}
+
+fn add_to_start_menu(places: &Places) -> Result<(), String> {
+    std::fs::create_dir_all(&places.menu).map_err(|e| e.to_string())?;
+    let system = system32()?;
+    let done = Command::new(system.join(r"WindowsPowerShell\v1.0\powershell.exe"))
+        .current_dir(&system)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            setup::SHORTCUT_SCRIPT,
+        ])
+        .env("KIBIINA_LNK", places.shortcut())
+        .env("KIBIINA_TARGET", places.program())
+        .env("KIBIINA_FOLDER", &places.folder)
+        .creation_flags(NO_WINDOW)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if done.success() {
+        Ok(())
+    } else {
+        Err("Windows would not make the entry".into())
+    }
 }
 
 pub fn uninstall() -> Result<(), String> {
@@ -74,9 +108,7 @@ pub fn uninstall() -> Result<(), String> {
     let folder = places.folder.display();
     // By full path and from System32: a `cmd` or `ping` planted in the folder
     // this was started from is not run.
-    let system = std::env::var_os("SystemRoot")
-        .map(|r| std::path::PathBuf::from(r).join("System32"))
-        .ok_or("Windows did not say where it is")?;
+    let system = system32()?;
     Command::new(system.join("cmd.exe"))
         .current_dir(&system)
         .raw_arg(format!(

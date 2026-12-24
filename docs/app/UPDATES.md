@@ -74,7 +74,8 @@ phone that has never seen the change trusts what its build was made with.
 | Another phone | Android: Updates, "Give Kibiina to another phone" |
 
 On Android the system installer asks the person. On a computer the app replaces
-itself, starts the new build and goes back if it does not work.
+itself, starts the new build and goes back if it does not work. Under More,
+Updates, a computer can also open an update file and go back one version.
 
 ## Size
 
@@ -84,6 +85,5 @@ others fetch it locally.
 
 ## Not done yet
 
-The desktop has no Updates screen and no button to go back by choice (G-651).
 Windows and Mac downloads are not signed for the systems' own checks (G-653).
 Nothing has been run on a real phone, Mac or Windows computer (G-652).

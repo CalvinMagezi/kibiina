@@ -453,8 +453,8 @@ pub const COMMANDS: &[Command] = commands! {
         "Check a `.kibapp` update file. With `pass_on`, also put it into the circle for other devices.";
     "update.prepare" => [] -> &[req("folder", Type::Str), req("file", Type::Str), req("version", Type::Uint)], [],
         "Write the checked files where the app installs them from.";
-    "update.failed" => [req("version", Type::Uint)] -> &[], [],
-        "That version was installed and did not work. It is not offered again.";
+    "update.failed" => [req("version", Type::Uint), opt("chosen", Type::Bool)] -> &[], [],
+        "That version was installed and did not work, or, with `chosen`, the person went back from it. It is not offered again.";
 
     "doctor.run" => [opt("keeper", Type::Bool)] -> &[req("checks", Type::List(CHECK))], ["progress"],
         "Check this device and say what to fix.";
