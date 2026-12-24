@@ -28,6 +28,7 @@ pub mod keep_sweep;
 #[cfg(feature = "native")]
 pub mod keyseal;
 pub mod listed;
+mod newer;
 pub mod peek;
 mod people;
 pub mod profile;
@@ -53,7 +54,26 @@ pub mod fuzzing {
     use kibiina_core::error::Error;
     use kibiina_core::ids::{CircleId, DeviceId, EntryId};
 
+    use crate::app::SignedRelease;
     use crate::blob::BlobRef;
+
+    /// An `app.release` entry's payload: the signed release and where its files are.
+    pub fn app_entry_decode(payload: &[u8]) -> Result<(SignedRelease, Vec<BlobRef>), Error> {
+        crate::app::entry_decode(payload)
+    }
+
+    pub fn app_entry_encode(release: &SignedRelease, blobs: &[BlobRef]) -> Vec<u8> {
+        crate::app::entry_encode(release, blobs)
+    }
+
+    /// An `app.pin` entry's payload: the app and who publishes it.
+    pub fn app_pin_decode(payload: &[u8]) -> Result<(String, [u8; 32]), Error> {
+        crate::app::decode_pin(payload)
+    }
+
+    pub fn app_pin_encode(app: &str, pin: &[u8; 32]) -> Vec<u8> {
+        crate::app::encode_pin(app, pin)
+    }
 
     pub type Heads = Vec<(DeviceId, u64, EntryId)>;
 

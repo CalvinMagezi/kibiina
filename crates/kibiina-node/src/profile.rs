@@ -19,6 +19,7 @@ use kibiina_core::entry::{Entry, EntryClass, Header};
 use kibiina_core::error::Error;
 use kibiina_core::hlc::HlcClock;
 use kibiina_core::ids::{CircleId, DeviceId, EntryId, Epoch};
+use kibiina_core::log::Crypto;
 use kibiina_core::membership::{Control, Status};
 use kibiina_core::role::Role;
 use kibiina_core::seal::seal_entry;
@@ -28,10 +29,11 @@ use kibiina_store::Persist;
 use kibiina_store::SqliteStore;
 #[cfg(feature = "native")]
 use kibiina_sync::private;
-use kibiina_sync::{BlindStore, DirBlindStore, Keys, MemBlindStore, SyncReport};
+use kibiina_sync::{BlindStore, DirBlindStore, Keys, MemBlindStore, StoreError, SyncReport};
 
 use crate::bundle::{Files, decode_bundle, encode_bundle};
 use crate::code::{Invite, JoinRequest};
+use crate::newer::own_kind;
 use crate::recover::Turn;
 use crate::snapshot::{
     self, Mark, NoteVerifier, OpenReport, SNAPSHOT_KEY, Snapshot, chain_start, chain_step,
@@ -191,6 +193,8 @@ pub struct Profile {
     pub(crate) asked_claim: Option<String>,
     /// How far this device's own checks have got, per author (ADR-0022).
     pub(crate) marks: BTreeMap<DeviceId, Mark>,
+    /// Who to tell how far a sync has got (G-092).
+    pub(crate) progress: Option<Box<dyn FnMut(usize, usize) + Send>>,
     pub(crate) note_full_ms: u64,
     pub(crate) note_cursor: u64,
     /// What the last open did.
@@ -252,6 +256,7 @@ impl Profile {
             take_over_turn: false,
             asked_claim: None,
             marks: BTreeMap::new(),
+            progress: None,
             note_full_ms: 0,
             note_cursor: 0,
             opened: OpenReport::none(),
@@ -505,9 +510,16 @@ impl Profile {
     /// Bring the note up to date with the entries held, and keep it. Cheap: it
     /// hashes only what is newer than the note.
     fn refresh_note(&mut self) -> Result<(), Error> {
-        let Some(c) = self.circle.as_ref() else {
+        let Some(c) = self.circle.take() else {
             return Ok(());
         };
+        let noted = self.note_log(&c);
+        self.circle = Some(c);
+        noted
+    }
+
+    /// Write down what of `c`'s log has been checked (ADR-0022).
+    fn note_log(&mut self, c: &Circle) -> Result<(), Error> {
         let h = Suite::default().hasher;
         for author in c.log().authors() {
             let chain = c.log().chain(author);
@@ -675,9 +687,16 @@ impl Profile {
 
     /// Save every entry the circle holds that the database does not.
     pub(crate) fn persist_new(&mut self) -> Result<(), Error> {
-        let Some(c) = self.circle.as_ref() else {
+        let Some(c) = self.circle.take() else {
             return Ok(());
         };
+        let kept = self.persist_log(&c);
+        self.circle = Some(c);
+        kept
+    }
+
+    /// Keep the entries of `c`'s log that the database does not hold yet.
+    fn persist_log(&mut self, c: &Circle) -> Result<(), Error> {
         let heads = self.store.heads();
         let mut new = Vec::new();
         for author in c.log().authors() {
@@ -711,9 +730,65 @@ impl Profile {
         }
         if !new.is_empty() {
             self.store.append_all(new)?;
-            self.refresh_note()?;
+            self.note_log(c)?;
         }
         Ok(())
+    }
+
+    /// Pull from a store, keeping what is checked as it goes (G-092): a first
+    /// sync of thousands of entries is slow on a cheap phone, and a phone may
+    /// stop the app part way. `delta` picks the shorter listing.
+    pub(crate) fn pull_keeping(
+        &mut self,
+        store: &dyn BlindStore,
+        keys: &Keys,
+        crypto: &Crypto,
+        seen: &mut BTreeSet<String>,
+        delta: bool,
+    ) -> Result<Result<SyncReport, StoreError>, Error> {
+        let me = self.device_id();
+        let mut c = self.circle.take().ok_or(Error::NotInCircle)?;
+        let mut told = self.progress.take();
+        let mut failed: Option<Error> = None;
+        let mut step = |c: &Circle, finished: &[String], done: usize, total: usize| {
+            if failed.is_none() {
+                // Entries first, then the names (G-131).
+                failed = self
+                    .persist_log(c)
+                    .and_then(|()| self.store.seen_add(finished))
+                    .err();
+            }
+            if let Some(told) = told.as_mut() {
+                told(done, total);
+            }
+        };
+        let pulled = if delta {
+            kibiina_sync::pull_delta_in_steps(
+                &mut c,
+                store,
+                keys,
+                crypto,
+                now_ms(),
+                seen,
+                &me,
+                &mut step,
+            )
+        } else {
+            kibiina_sync::pull_in_steps(&mut c, store, keys, crypto, now_ms(), seen, &mut step)
+        };
+        self.progress = told;
+        self.circle = Some(c);
+        match failed {
+            Some(e) => Err(e),
+            None => Ok(pulled),
+        }
+    }
+
+    /// Be told how far a sync or restore has got through what it fetched,
+    /// for a count on the screen:
+    /// `(checked, total)`, every [`kibiina_sync::STEP`] entries and at the end.
+    pub fn on_progress(&mut self, told: impl FnMut(usize, usize) + Send + 'static) {
+        self.progress = Some(Box::new(told));
     }
 
     pub(crate) fn circle_mut(&mut self) -> Result<&mut Circle, Error> {
@@ -878,6 +953,7 @@ impl Profile {
 
     /// Add a record of an app-defined kind. The text is the payload.
     pub fn add(&mut self, kind: &str, text: &str) -> Result<Entry, Error> {
+        own_kind(kind)?;
         self.write_entry(EntryClass::Data, kind, text.as_bytes())
     }
 
@@ -885,6 +961,7 @@ impl Profile {
     /// history is opened once, not once for each (G-190), and they are saved
     /// together: all of them or none.
     pub fn add_many(&mut self, kind: &str, texts: &[&str]) -> Result<usize, Error> {
+        own_kind(kind)?;
         if texts.is_empty() {
             return Ok(0);
         }
@@ -1034,13 +1111,7 @@ impl Profile {
             }
             let mut seen: BTreeSet<String> = self.store.seen_all()?.into_iter().collect();
             let before = seen.clone();
-            let c = self.circle_mut()?;
-            let crypto = suite.crypto();
-            let pulled = if delta {
-                kibiina_sync::pull_delta(c, store, &keys, &crypto, now_ms(), &mut seen, &me)
-            } else {
-                kibiina_sync::pull(c, store, &keys, &crypto, now_ms(), &mut seen)
-            };
+            let pulled = self.pull_keeping(store, &keys, &suite.crypto(), &mut seen, delta)?;
             // Keep what arrived even when the link broke part way (G-150): a
             // catch-up on a poor link must move forward on every try.
             let new_seen: Vec<String> = seen.difference(&before).cloned().collect();

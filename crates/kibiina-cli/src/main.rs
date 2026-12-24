@@ -627,6 +627,9 @@ fn after_sync(p: &Profile, home: &Path, roads: &[hub::Road], hub_answers: bool) 
     if let Some(m) = hub_secret::follow(p, home) {
         println!("{m}");
     }
+    if let Ok(Some(m)) = p.newer_note() {
+        println!("{}", clean(&m));
+    }
 }
 
 /// Tell the hub who the circle has, when this device is the one to say.
@@ -784,6 +787,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         return hub::serve(&home, &a.hub_opts, None, !a.no_line, |_, _, _| {});
     }
     let mut p = Profile::open(&home, &a.label).map_err(e)?;
+    friendly::say_how_far(&mut p);
     // The name is fixed when a home is first opened, and any command opens it.
     // An explicit --label before joining must still count (G-107).
     if a.label != DEFAULT_LABEL {

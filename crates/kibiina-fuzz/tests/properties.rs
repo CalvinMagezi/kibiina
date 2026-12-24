@@ -79,6 +79,26 @@ fn the_samples_are_valid_where_they_should_be() {
             "bundle" => {
                 kibiina_node::bundle::decode_bundle(&s.bytes).expect("bundle sample decodes");
             }
+            "app_release" => {
+                let r = kibiina_node::app::SignedRelease::decode(&s.bytes).expect("reads");
+                assert!(r.open().expect("list reads").is_some(), "signatures verify");
+            }
+            "app_file" => {
+                let c = kibiina_node::app::Carried::decode(&s.bytes).expect("reads");
+                let opened = c.release.open().expect("list reads").expect("verifies");
+                c.check_files(&opened).expect("files match");
+                assert!(c.changes.iter().all(kibiina_node::app::KeyChange::verify));
+            }
+            "app_key_change" => {
+                let c = kibiina_node::app::KeyChange::decode(&s.bytes).expect("reads");
+                assert!(c.verify());
+            }
+            "app_pin" => {
+                kibiina_node::fuzzing::app_pin_decode(&s.bytes).expect("entry reads");
+            }
+            "app_entry" => {
+                kibiina_node::fuzzing::app_entry_decode(&s.bytes).expect("entry reads");
+            }
             "proof" if s.name == "one-author-two-newer" => {
                 let v = targets::proof_verdict(&s.bytes).expect("proof sample verifies");
                 assert_eq!((v.authors_checked, v.entries_since), (1, 2));

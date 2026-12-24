@@ -27,7 +27,7 @@ fn said_yes(answer: &str) -> bool {
 
 /// Say the size, on stderr so a script reading the output is unchanged, and ask
 /// when it is large. `false` means the person said no.
-fn agree(needed: &Needed, yes: bool) -> bool {
+pub(crate) fn agree(needed: &Needed, yes: bool) -> bool {
     if needed.bytes == 0 {
         return true;
     }
@@ -218,6 +218,9 @@ pub fn run(
             hub::human_bytes(n.need),
             hub::human_bytes(n.free)
         );
+    }
+    if let Ok(Some(m)) = p.newer_note() {
+        println!("  {}", crate::clean(&m));
     }
     let names = kept::names(p);
     for other in &r.rivals {

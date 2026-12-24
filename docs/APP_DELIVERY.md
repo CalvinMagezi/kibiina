@@ -58,6 +58,7 @@ Each row is a test in `crates/kibiina-node/tests/app_delivery.rs` or `app_safety
 | Move phones to a key of their own | Refused: only the spare named in the pin can sign a key change |
 | Hand over the real, signed, older release (a hostile store, an old card) | Refused: a version never goes down |
 | Make two different releases with one number | Both refused, and said so |
+| Write an `app.pin` entry as a writer, or name another publisher to a phone that already trusts one | Not counted, or the phone keeps its own and warns (ADR-0067) |
 | Write an older release into the circle after the newer one | Ignored: order of writing does not matter |
 | Write a release with wrong file bytes, or point it at wrong pieces | Refused at the door, or the right copy is used |
 | Cut the update half way (power, link) | The old version keeps running. A retry finishes without fetching again |
@@ -70,8 +71,9 @@ Each row is a test in `crates/kibiina-node/tests/app_delivery.rs` or `app_safety
 
 What it does **not** stop: a stolen publisher key before the key change reaches
 a phone, code from a thief that already ran (G-464), a single key where no
-witness was named (G-239), a hidden newer release (G-234), a first pin taken from a wrong place
-(G-230), a malicious app that was signed on purpose.
+witness was named (G-239), a hidden newer release (G-234), a first pin taken from
+a wrong place (G-230), an admin who points new phones at a publisher of their own
+(G-843), a malicious app that was signed on purpose.
 
 ## Try it
 
@@ -103,6 +105,10 @@ kibiina app serve --app dairy                    # then open http://localhost:87
 # Road 2: the circle. A farm admin puts it in once, everyone gets it on sync:
 kibiina app put v1.kibapp && kibiina sync
 kibiina app update --app dairy --pin "<the fingerprint>"   # --pin is needed once
+
+# So that phones which join need not type the fingerprint (admin, once):
+kibiina app share-publisher --app dairy && kibiina sync
+kibiina app update --app dairy                   # on a phone that joined
 
 # Later
 kibiina app status
@@ -272,7 +278,13 @@ Add each result to `LAB-RUN-1.md` under the device.
 
 1. **Direction:** ADR-0033 to ADR-0035 accepted on 2026-12-06. Delivery half only.
 2. **The key:** the maintainer holds it offline, with a second copy elsewhere (ADR-0033, "Who holds the key"), and the spare on paper in two buildings (ADR-0044). The key file is locked with a passphrase (ADR-0060).
-3. **Still open:** naming a witness before more than one farm (G-239, built, ADR-0063), whether the pin travels in the circle as an admin's `app.pin` entry (G-230), and the device checks above.
+3. **The pin in the circle:** an admin who trusts a publisher can share the
+   fingerprint as an `app.pin` entry, `["kibiina-app-pin/1", app, fingerprint]`
+   (ADR-0067). A device with no pin takes it on its first `app update`, and says
+   where it came from. A pin given by hand or already kept is never replaced by
+   it. If admins name different publishers, neither is taken.
+4. **Still open:** naming a witness before more than one farm (G-239, built,
+   ADR-0063), a QR for the fingerprint (G-230), and the device checks above.
 
 ## Where the code is
 

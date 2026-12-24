@@ -4,6 +4,8 @@
 //! from its own storage. See `docs/APP_DELIVERY.md`.
 
 pub mod circle;
+#[cfg(all(feature = "fuzzing", feature = "native"))]
+pub(crate) use circle::{decode as entry_decode, decode_pin, encode as entry_encode, encode_pin};
 pub mod install;
 pub mod keyfile;
 mod pack;
@@ -12,7 +14,9 @@ pub mod secrets;
 pub mod serve;
 pub mod trial;
 
-pub use circle::{KIND_KEY_CHANGE, KIND_RELEASE, Offer, Outcome, UpdateReport};
+pub use circle::{
+    CirclePin, KIND_KEY_CHANGE, KIND_PIN, KIND_RELEASE, Offer, Outcome, UpdateReport,
+};
 pub use install::{Applied, Checked, Installed, Installer, Moved, Refusal, Switched};
 pub use kibiina_release::keys::{Followed, Identity, KeyChange, ReleaseKey, SpareKey, follow};
 pub use kibiina_release::release::{

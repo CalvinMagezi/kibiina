@@ -7,6 +7,8 @@
 //! app.release   [ "kibiina-app-entry/1", signed release bytes,
 //!                 [ [epoch, size, content hash, [chunk hash ...]] ... ] ]
 //! app.key       a publisher's key change, as `keys.rs` encodes it
+//! app.pin       [ "kibiina-app-pin/1", app name, publisher fingerprint ]
+//!               counted only from an admin (ADR-0067)
 //! ```
 //!
 //! The blob references are in manifest order and carry no signature. They say
@@ -21,21 +23,26 @@ use kibiina_core::cbor::{Dec, Enc};
 use kibiina_core::entry::EntryClass;
 use kibiina_core::error::Error;
 use kibiina_core::ids::{DeviceId, Epoch};
+use kibiina_core::role::Role;
 use kibiina_crypto::Suite;
 use kibiina_sync::BlindStore;
 
 use super::install::{Checked, Installer, Refusal};
 use crate::blob::{BlobRef, CHUNK_BYTES, MAX_BLOB_BYTES, chunk_size};
-use crate::keep::{SentPieces, write_atomic};
+use crate::keep::{Needed, SentPieces, write_atomic};
 use crate::profile::{Profile, io};
 use kibiina_release::keys::{KeyChange, MAX_CHANGES, follow};
-use kibiina_release::release::{Carried, Manifest, SignedRelease};
+use kibiina_release::release::{Carried, MAX_APP_NAME, Manifest, SignedRelease};
 
 pub const KIND_RELEASE: &str = "app.release";
 /// A publisher's key change (ADR-0044). Like a release, carrying it proves
 /// nothing: it proves itself against each phone's pin.
 pub const KIND_KEY_CHANGE: &str = "app.key";
+/// An admin's word on who may publish an app, so that a device that joins need
+/// not be told by hand (ADR-0067, G-230).
+pub const KIND_PIN: &str = "app.pin";
 const MAGIC: &str = "kibiina-app-entry/1";
+const PIN_MAGIC: &str = "kibiina-app-pin/1";
 /// Entries are at most 1 MiB (spec 03). A release leaves room for the signatures.
 const MAX_PAYLOAD: usize = 900 << 10;
 
@@ -47,6 +54,10 @@ struct Found {
     /// The version, and each copy of it with its file references.
     newest: Option<(u64, Candidates)>,
     reasons: Vec<String>,
+    /// The publisher to check against came from an admin of the circle.
+    pin_from_circle: bool,
+    /// An admin names another publisher than this device trusts.
+    circle_names_another: bool,
 }
 
 /// A release found in the circle.
@@ -63,7 +74,35 @@ fn bad(why: &'static str) -> Error {
     Error::BadEncoding(why)
 }
 
-fn encode(release: &SignedRelease, blobs: &[BlobRef]) -> Vec<u8> {
+/// What the circle's admins say about who publishes an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CirclePin {
+    /// No admin has said.
+    None,
+    /// Every admin who has said names this publisher.
+    Is([u8; 32]),
+    /// Admins name different publishers. A device takes neither.
+    Differ,
+}
+
+pub(crate) fn encode_pin(app: &str, pin: &[u8; 32]) -> Vec<u8> {
+    let mut e = Enc::new();
+    e.array(3).text(PIN_MAGIC).text(app).bytes(pin);
+    e.finish()
+}
+
+pub(crate) fn decode_pin(data: &[u8]) -> Result<(String, [u8; 32]), Error> {
+    let mut d = Dec::new(data);
+    if d.array()? != 3 || d.text(32)? != PIN_MAGIC {
+        return Err(bad("not a publisher entry"));
+    }
+    let app = d.text(MAX_APP_NAME)?.to_string();
+    let pin = d.bytes_exact::<32>()?;
+    d.end()?;
+    Ok((app, pin))
+}
+
+pub(crate) fn encode(release: &SignedRelease, blobs: &[BlobRef]) -> Vec<u8> {
     let mut e = Enc::new();
     e.array(3)
         .text(MAGIC)
@@ -82,7 +121,7 @@ fn encode(release: &SignedRelease, blobs: &[BlobRef]) -> Vec<u8> {
     e.finish()
 }
 
-fn decode(payload: &[u8]) -> Result<(SignedRelease, Vec<BlobRef>), Error> {
+pub(crate) fn decode(payload: &[u8]) -> Result<(SignedRelease, Vec<BlobRef>), Error> {
     let mut d = Dec::new(payload);
     if d.array()? != 3 || d.text(32)? != MAGIC {
         return Err(bad("not an app entry this version reads"));
@@ -133,6 +172,8 @@ pub enum Outcome {
     Updated { from: Option<u64>, to: u64 },
     /// A newer version is known, but some files have not reached this device.
     Waiting { version: u64, files: usize },
+    /// The person said no to the size. Nothing was fetched or changed.
+    Declined { version: u64 },
 }
 
 /// A report a person can read.
@@ -147,6 +188,11 @@ pub struct UpdateReport {
     pub passed_over: Vec<String>,
     /// The installed release does not follow the one this device had (G-244).
     pub missed: bool,
+    /// The publisher to check against came from an admin of the circle, since
+    /// this device had none (ADR-0067).
+    pub pin_from_circle: bool,
+    /// An admin of the circle names another publisher than this device trusts.
+    pub circle_names_another: bool,
 }
 
 /// Signature checks one member's releases may fail before the rest of theirs
@@ -271,6 +317,64 @@ impl Profile {
         Ok(out)
     }
 
+    /// Tell the circle who publishes `inst`'s app: the publisher this device
+    /// trusts. Only an admin's word counts, so only an admin may give it.
+    /// Returns the fingerprint given.
+    pub fn app_share_pin(&mut self, inst: &Installer) -> Result<[u8; 32], Error> {
+        let pin = inst.pin().ok_or(bad(
+            "this device does not trust a publisher for this app yet. Install it here first",
+        ))?;
+        let c = self.need_circle()?;
+        let me = self.device_id();
+        let admin = c
+            .state()
+            .members
+            .get(&me)
+            .is_some_and(|m| !m.is_removed() && m.current_role() == Role::Admin);
+        if !admin {
+            return Err(bad(
+                "only someone looking after the circle (an admin) can tell it who publishes an app",
+            ));
+        }
+        if self.app_circle_pin(inst.app(), &self.app_changes()?)? != CirclePin::Is(pin) {
+            self.write_entry(EntryClass::Data, KIND_PIN, &encode_pin(inst.app(), &pin))?;
+        }
+        Ok(pin)
+    }
+
+    /// Who the circle's admins say publishes `app`, following the publisher's
+    /// key changes. Each admin's newest word counts, and only while they are
+    /// still an admin.
+    pub fn app_circle_pin(&self, app: &str, changes: &[KeyChange]) -> Result<CirclePin, Error> {
+        let c = self.need_circle()?;
+        let mut said: BTreeMap<DeviceId, [u8; 32]> = BTreeMap::new();
+        for e in c.valid_replay() {
+            if e.header.class != EntryClass::Data || e.header.kind != KIND_PIN {
+                continue;
+            }
+            let admin_then_and_now = c.state().members.get(&e.header.author).is_some_and(|m| {
+                !m.is_removed()
+                    && m.current_role() == Role::Admin
+                    && m.role_at(e.header.seq) == Some(Role::Admin)
+            });
+            if !admin_then_and_now {
+                continue;
+            }
+            let Some(Ok((name, pin))) = c.log().payload(&e.id).map(decode_pin) else {
+                continue;
+            };
+            if name == app {
+                said.insert(e.header.author, follow(pin, app, changes).pin);
+            }
+        }
+        let mut pins = said.values();
+        Ok(match pins.next() {
+            None => CirclePin::None,
+            Some(first) if pins.all(|p| p == first) => CirclePin::Is(*first),
+            Some(_) => CirclePin::Differ,
+        })
+    }
+
     /// Every release the circle carries, in replay order. Entries that do not
     /// read are counted by `unreadable`, never trusted.
     pub fn app_offers(&self) -> Result<(Vec<Offer>, usize), Error> {
@@ -312,7 +416,20 @@ impl Profile {
         store: Option<&dyn BlindStore>,
         pin: Option<[u8; 32]>,
     ) -> Result<UpdateReport, Refusal> {
-        self.app_update_over(inst, store.as_slice(), pin)
+        self.app_update_asking(inst, store, pin, &mut |_| true)
+    }
+
+    /// [`Profile::app_update`], saying first how much is to be read from
+    /// `store` (G-386). `ask` is called once, before the first piece, with the
+    /// files that are not all here and about how many bytes they still need.
+    pub fn app_update_asking(
+        &self,
+        inst: &Installer,
+        store: Option<&dyn BlindStore>,
+        pin: Option<[u8; 32]>,
+        ask: &mut dyn FnMut(&Needed) -> bool,
+    ) -> Result<UpdateReport, Refusal> {
+        self.app_update_from(inst, store.as_slice(), pin, ask)
     }
 
     /// [`Profile::app_update`] with several places to look for the pieces, tried
@@ -323,9 +440,21 @@ impl Profile {
         stores: &[&dyn BlindStore],
         pin: Option<[u8; 32]>,
     ) -> Result<UpdateReport, Refusal> {
+        self.app_update_from(inst, stores, pin, &mut |_| true)
+    }
+
+    fn app_update_from(
+        &self,
+        inst: &Installer,
+        stores: &[&dyn BlindStore],
+        pin: Option<[u8; 32]>,
+        ask: &mut dyn FnMut(&Needed) -> bool,
+    ) -> Result<UpdateReport, Refusal> {
         let Found {
             newest,
             mut reasons,
+            pin_from_circle,
+            circle_names_another,
         } = self.app_newest(inst, pin)?;
         let mut report = UpdateReport {
             outcome: Outcome::UpToDate,
@@ -333,6 +462,8 @@ impl Profile {
             reused_bytes: 0,
             passed_over: Vec::new(),
             missed: false,
+            pin_from_circle,
+            circle_names_another,
         };
         let Some((_, candidates)) = newest else {
             report.passed_over = tally(&reasons);
@@ -344,7 +475,7 @@ impl Profile {
         let mut last = None;
         let mut waiting: Option<(usize, UpdateReport)> = None;
         for (checked, blobs) in candidates {
-            match self.app_fetch(inst, stores, &checked, &blobs, &mut report) {
+            match self.app_fetch(inst, stores, &checked, &blobs, &mut report, ask) {
                 Ok(()) => {
                     if let Outcome::Waiting { files, .. } = report.outcome {
                         if waiting.as_ref().is_none_or(|(n, _)| files < *n) {
@@ -400,7 +531,23 @@ impl Profile {
             .app_changes()
             .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
         inst.apply_changes(&changes)?;
-        let pin = pin.map(|p| follow(p, inst.app(), &changes).pin);
+        let mut pin = pin.map(|p| follow(p, inst.app(), &changes).pin);
+        let said = self
+            .app_circle_pin(inst.app(), &changes)
+            .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
+        // A publisher given by hand, or one already trusted, is never replaced
+        // by the circle's word.
+        let mut from_circle = false;
+        let mut differs = false;
+        match (inst.pin().or(pin), said) {
+            (None, CirclePin::Is(theirs)) => {
+                pin = Some(theirs);
+                from_circle = true;
+            }
+            (None, CirclePin::Differ) => return Err(Refusal::PinsDiffer),
+            (Some(mine), CirclePin::Is(theirs)) => differs = mine != theirs,
+            _ => {}
+        }
         let (offers, unreadable) = self
             .app_offers()
             .map_err(|e| Refusal::Damaged(format!("{e:?}")))?;
@@ -479,6 +626,8 @@ impl Profile {
             return Ok(Found {
                 newest: None,
                 reasons,
+                pin_from_circle: from_circle,
+                circle_names_another: differs,
             });
         };
         // Two different releases under one number: the publisher made a mistake
@@ -488,6 +637,8 @@ impl Profile {
             return Ok(Found {
                 newest: None,
                 reasons,
+                pin_from_circle: from_circle,
+                circle_names_another: differs,
             });
         }
         // Oldest copy first: a copy made to mislead is made after the real one.
@@ -495,7 +646,32 @@ impl Profile {
         Ok(Found {
             newest: Some((version, candidates)),
             reasons,
+            pin_from_circle: from_circle,
+            circle_names_another: differs,
         })
+    }
+
+    /// About how much of `need` is not on this device yet, so would be read
+    /// from a store. A file with some pieces here counts for the rest.
+    fn app_needs(&self, m: &Manifest, blobs: &[BlobRef], need: &BTreeSet<[u8; 32]>) -> Needed {
+        let mut size = Needed { files: 0, bytes: 0 };
+        for (file, blob) in m.files.iter().zip(blobs) {
+            if !need.contains(&file.hash) || blob.chunks.is_empty() {
+                continue;
+            }
+            let stash = self.stash_dir(blob.epoch);
+            let gone = blob
+                .chunks
+                .iter()
+                .filter(|h| !stash.join(kibiina_core::hex::encode(*h)).exists())
+                .count() as u64;
+            if gone > 0 {
+                let of = blob.chunks.len() as u64;
+                size.files += 1;
+                size.bytes += file.size.saturating_mul(gone).div_ceil(of);
+            }
+        }
+        size
     }
 
     /// Fetch what is missing for one candidate and switch to it if all is here.
@@ -506,6 +682,7 @@ impl Profile {
         checked: &Checked,
         blobs: &[BlobRef],
         report: &mut UpdateReport,
+        ask: &mut dyn FnMut(&Needed) -> bool,
     ) -> Result<(), Refusal> {
         let version = checked.opened.manifest.version;
         let manifest = &checked.opened.manifest;
@@ -517,6 +694,13 @@ impl Profile {
         report.fetched_bytes = 0;
         report.reused_bytes = 0;
         let need: BTreeSet<[u8; 32]> = inst.missing(checked).into_iter().map(|f| f.hash).collect();
+        if !stores.is_empty() {
+            let size = self.app_needs(manifest, blobs, &need);
+            if size.bytes > 0 && !ask(&size) {
+                report.outcome = Outcome::Declined { version };
+                return Ok(());
+            }
+        }
         let mut waiting = 0;
         for (file, blob) in manifest.files.iter().zip(blobs) {
             if !need.contains(&file.hash) {

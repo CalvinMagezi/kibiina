@@ -212,6 +212,8 @@ impl Profile {
                 name(&a)
             ));
         }
+        // Some of the circle is out of sight until this device updates.
+        out.extend(self.newer_note()?);
         Ok(out)
     }
 

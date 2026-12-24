@@ -63,5 +63,7 @@ says it supersedes the old one.
 | 0062 | A browser and a hub on the same network | proposed, nothing built |
 | 0063 | A second signer for app releases | proposed, adds to 0033 and 0044 |
 | 0065 | A carried file can bring a device back | accepted |
+| 0066 | Say when a newer build wrote something | accepted |
+| 0067 | An admin can hand the publisher's fingerprint to the circle | accepted, adds to 0033 |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

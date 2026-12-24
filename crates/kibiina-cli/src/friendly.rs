@@ -232,6 +232,21 @@ pub fn stamp() -> String {
     format!("{secs}")
 }
 
+/// A long first sync checks every record, tens of seconds on a small computer.
+/// Say how far it has got, so it does not look stuck (G-092). Short ones are
+/// quiet.
+pub fn say_how_far(p: &mut kibiina_node::Profile) {
+    let mut last = std::time::Instant::now();
+    p.on_progress(move |done, total| {
+        if total > kibiina_sync::STEP
+            && (done == total || last.elapsed() >= std::time::Duration::from_secs(2))
+        {
+            eprintln!("kibiina: checked {done} of {total} records.");
+            last = std::time::Instant::now();
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
