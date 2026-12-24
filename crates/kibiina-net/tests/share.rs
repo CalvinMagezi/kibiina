@@ -209,7 +209,15 @@ fn an_upload_cut_part_way_is_counted_once() {
 
 #[test]
 fn many_uploads_at_once_cannot_pass_a_share() {
-    let t = Tmp::new("share-race");
+    // Run more than once: this failed once on Windows and is not explained
+    // yet (G-844). One round is enough when it is.
+    for round in 0..25 {
+        race_for_a_share(round);
+    }
+}
+
+fn race_for_a_share(round: u32) {
+    let t = Tmp::new(&format!("share-race-{round}"));
     let s = Arc::new(Secure::new());
     let h = farm_hub(&t, &s, small_shares);
     let addr = h.addr();
@@ -218,19 +226,29 @@ fn many_uploads_at_once_cannot_pass_a_share() {
             let s = s.clone();
             std::thread::spawn(move || {
                 let phone = s.client(addr, device(2).0);
-                phone
-                    .put_if_absent(&blob(i), &bytes(60 * KB, i as u8))
-                    .is_ok()
+                phone.put_if_absent(&blob(i), &bytes(60 * KB, i as u8))
             })
         })
         .collect();
-    let kept = threads
-        .into_iter()
-        .map(|t| t.join().unwrap())
-        .filter(|ok| *ok)
-        .count();
-    assert_eq!(kept, 3, "200 KB holds three of 60 KB");
-    assert_eq!(h.used(), 180 * KB as u64);
+    let answers: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+    // Each upload is kept or told there is no room. Anything else is a fault
+    // of its own, and the message says which.
+    let odd: Vec<String> = answers
+        .iter()
+        .filter(|a| !matches!(a, Ok(true) | Err(StoreError::NoRoom(NoRoom::Share))))
+        .map(|a| format!("{a:?}"))
+        .collect();
+    let used = h.used();
+    assert!(
+        odd.is_empty(),
+        "round {round}, used {used} bytes, and: {odd:#?}"
+    );
+    let kept = answers.iter().filter(|a| a.is_ok()).count();
+    assert_eq!(
+        kept, 3,
+        "round {round}: 200 KB holds three of 60 KB: {answers:?}"
+    );
+    assert_eq!(used, 180 * KB as u64);
 }
 
 #[test]
