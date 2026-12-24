@@ -6,7 +6,9 @@
 2. App builds never hold up the `kibiina` command: the required check does not
    build the apps and has no macOS runner, and the root workspace leaves the
    desktop app out.
-3. The desktop app's lock file still knows what our own crates depend on. It
+3. The apps open no network connection of their own. Everything that leaves a
+   device goes through the engine, where `scripts/privacy-test.py` watches it.
+4. The desktop app's lock file still knows what our own crates depend on. It
    has its own lock, and only the optional app build would notice (G-548).
 
 Run with: python3 -I scripts/lint-app.py             the command's own rules
@@ -20,6 +22,17 @@ NAME = re.compile(r'^name = "([^"]+)"', re.M)
 ROOT_LIST = "release/deps-allowed.txt"
 DESKTOP_LIST = "apps/desktop/deps-allowed.txt"
 APPS = re.compile(r"apps/(desktop|android)")
+
+# Ways to reach a network, for each app's own code.
+NETWORK = (
+    ("apps/android/app/src/main", "*.kt",
+     re.compile(r"\bjava\.net\.(?!URI\b)|HttpURLConnection|SocketChannel|\bWebView\b|android\.webkit"
+                r"|DownloadManager|okhttp|\bCronet")),
+    ("apps/desktop/app/src", "*.rs",
+     re.compile(r"std::net\b|\bTcpStream\b|\bTcpListener\b|\bUdpSocket\b|\breqwest\b|\bureq\b|\bhyper\b")),
+    ("apps/desktop/core/src", "*.rs",
+     re.compile(r"std::net\b|\bTcpStream\b|\bTcpListener\b|\bUdpSocket\b|\breqwest\b|\bureq\b|\bhyper\b")),
+)
 
 
 def allowed(path):
@@ -95,8 +108,19 @@ def code_lines(path):
             yield n, line
 
 
+def check_network(root):
+    problems = []
+    for folder, files, pattern in NETWORK:
+        for path in sorted((root / folder).rglob(files)):
+            for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if not line.lstrip().startswith(("//", "*")) and pattern.search(line):
+                    where = path.relative_to(root)
+                    problems.append(f"{where}:{n}: the apps use no network, the engine does")
+    return problems
+
+
 def check(root):
-    problems = check_crates(root, "Cargo.lock", [ROOT_LIST])
+    problems = check_crates(root, "Cargo.lock", [ROOT_LIST]) + check_network(root)
     problems += check_desktop_lock(root)
     manifest = (root / "Cargo.toml").read_text(encoding="utf-8")
     members = re.search(r"^members\s*=\s*\[(.*?)\]", manifest, re.M | re.S)

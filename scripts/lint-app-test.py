@@ -56,4 +56,11 @@ stale = {
 says(stale, "kibiina-engine now needs kibiina-qr")
 stale["apps/desktop/Cargo.lock"] = stale["apps/desktop/Cargo.lock"].replace(' "sha2",', ' "kibiina-qr",')
 assert lint.check(tree(stale)) == []
+
+kotlin = "apps/android/app/src/main/kotlin/A.kt"
+says({kotlin: "import java.net.Socket\n"}, "use no network")
+says({kotlin: "val view = WebView(context)\n"}, "use no network")
+says({"apps/desktop/core/src/a.rs": "use std::net::TcpStream;\n"}, "use no network")
+says({"apps/desktop/app/src/a.rs": "let s = UdpSocket::bind(addr);\n"}, "use no network")
+assert lint.check(tree({kotlin: "// java.net.Socket in a comment\nimport java.net.URI\n"})) == []
 print("lint-app test: ok")

@@ -72,29 +72,30 @@ fn begin(w: &mut Worker, choice: KeeperChoice) -> Result<Running, Failure> {
 }
 
 /// What the keeper does between requests: its own copy of the circle takes in
-/// what others left, and the door follows who is in the circle now.
-pub(crate) fn tick(w: &mut Worker) {
+/// what others left, and the door follows who is in the circle now. Returns how
+/// many records came in.
+pub(crate) fn tick(w: &mut Worker) -> u64 {
     let Some(choice) = held(&w.shared.state).keeper else {
-        return;
+        return 0;
     };
     if w.shared.locked() || !w.has_circle().unwrap_or(false) {
-        return;
+        return 0;
     }
     if held(&w.shared.keeper).is_none() {
         match begin(w, choice) {
             Ok(running) => *held(&w.shared.keeper) = Some(running),
             Err(f) => {
                 eprintln!("kibiina-engine: the keeper did not start: {}", f.code);
-                return;
+                return 0;
             }
         }
     }
     let home = w.home();
     let shared = std::sync::Arc::clone(&w.shared);
-    let Ok(p) = w.profile() else { return };
+    let Ok(p) = w.profile() else { return 0 };
     let guard = held(&shared.keeper);
     let Some(running) = guard.as_ref() else {
-        return;
+        return 0;
     };
     let own = DirBlindStore::new(running.dir());
     let new = match p.sync_with(&own) {
@@ -114,6 +115,40 @@ pub(crate) fn tick(w: &mut Worker) {
         shared.event("records.changed", nothing());
         shared.event("files.changed", nothing());
         shared.event("status.changed", nothing());
+    }
+    new as u64
+}
+
+/// "Sync now" on the device that keeps and has no other place to sync with:
+/// what it holds goes into its own store, where the others reach it. `None` on
+/// any other device.
+pub(crate) fn own_round(w: &mut Worker) -> Result<Option<(u64, u64)>, Failure> {
+    if held(&w.shared.keeper).is_none() {
+        return Ok(None);
+    }
+    let p = w.profile()?;
+    if p.hub().is_some() || p.folder().is_some() {
+        return Ok(None);
+    }
+    let before = p.unsent().map_err(|e| fail::of(&e))?;
+    let received = tick(w);
+    let after = w.profile()?.unsent().map_err(|e| fail::of(&e))?;
+    Ok(Some((before.saturating_sub(after), received)))
+}
+
+/// The door follows who is in the circle now, without waiting for the next
+/// tick: a device just let in is answered at once, and one just removed is
+/// turned away at once (G-680).
+pub(crate) fn follow(w: &mut Worker) {
+    let shared = std::sync::Arc::clone(&w.shared);
+    if held(&shared.keeper).is_none() {
+        return;
+    }
+    let home = w.home();
+    let Ok(p) = w.profile() else { return };
+    if let Some(running) = held(&shared.keeper).as_ref() {
+        hub::follow_circle(p, &running.hub.roster);
+        hub::secret::give_own_hub(p, &home, &running.hub.secrets);
     }
 }
 
