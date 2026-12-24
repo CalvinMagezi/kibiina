@@ -68,6 +68,5 @@ The rows above come from these: `storage_damaged`, `disk_low`,
 when `circle.status` says `safe` and no row above it is true. The list of all
 problems uses `attention.{few_copies,one_place,words_unchecked,words_untested,words_test_old,unsent_records,unsent_pictures,keeper_unreachable,join_request,key_change_pending,two_admins_removed,clock_wrong,disk_low,storage_damaged}`.
 
-**Engine gap:** the contract carries `safe` and `unsent`, but today's engine
-counts no waiting records and gives its reasons as English sentences. The engine
-service has to build both ([G-536](../../../docs/gaps/G-536.md)).
+`safe` is false while records wait to leave this device. `device_added` and
+`device_removed` are said once each, as notices, and are not on this list.

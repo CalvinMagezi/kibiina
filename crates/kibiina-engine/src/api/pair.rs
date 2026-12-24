@@ -324,7 +324,11 @@ pub(crate) fn invite_approve(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, 
             DELIVERY,
             cx.stop,
         )
-        .map_err(failure_of)?;
+        // The device is listed by now, so say that rather than "no network".
+        .map_err(|e| match e {
+            PairError::Unreachable | PairError::Lost => Failure::new("code.not_delivered"),
+            other => failure_of(other),
+        })?;
     sync::changed(w, false, false);
     Ok(Json::obj([("device_id", Json::str(device.to_hex()))]))
 }

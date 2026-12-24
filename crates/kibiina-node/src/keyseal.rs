@@ -3,8 +3,8 @@
 //! An app that has a key store (Android Keystore, macOS keychain, Windows
 //! DPAPI) gives the engine a 32 byte wrap key, and the file is then sealed with
 //! it (ADR-0051). Without one, the file holds the secrets as hex, as before.
-//! Sealing covers this file only: the circle keys in `state.db` are not sealed
-//! by it (G-500).
+//! The circle keys in `state.db` are sealed with the same key
+//! (`sealed_keys.rs`).
 
 use std::fs;
 use std::io::Write;
@@ -25,9 +25,9 @@ const SEALED: &str = "kibiina-sealed-key-1";
 const AAD: &[u8] = b"kibiina/v0/device-key";
 
 /// The key file is sealed and no key was given.
-pub const LOCKED: &str = "this device's key is locked by the Kibiina app";
+pub const LOCKED: &str = crate::sealed_keys::LOCKED;
 /// The key given does not open the file.
-pub const BAD_KEY: &str = "that key does not open this device's secrets";
+pub const BAD_KEY: &str = crate::sealed_keys::BAD_KEY;
 
 /// Whether the device key in `home` is sealed, so a wrap key is needed.
 pub fn is_sealed(home: &Path) -> bool {

@@ -381,8 +381,19 @@ fn one_circle_from_start_to_a_second_device_and_back() {
     b.ok("sync.now", "{}");
     assert!(b.saw("records.changed"));
     assert_eq!(int_of(&b.ok("records.list", "{}"), "total"), 2);
+    // The others read the founder's name, not "creator" (G-842).
+    let names = b.ok("devices.list", "{}");
+    assert!(
+        list(&names, "devices")
+            .iter()
+            .any(|d| str_of(d, "name") == "Record keeper phone"),
+        "{names}"
+    );
     b.ok("records.add", r#"{"text":"Bought two bags of maize bran"}"#);
+    // Marked as still on this phone until a shared place holds it (G-610).
+    let newest_sent = |page: &Json| list(page, "records")[0].get("sent").and_then(Json::as_bool);
     b.ok("sync.now", "{}");
+    assert_eq!(newest_sent(&b.ok("records.list", "{}")), Some(true));
     a.ok("sync.now", "{}");
     assert_eq!(int_of(&a.ok("records.list", "{}"), "total"), 3);
 
@@ -413,6 +424,14 @@ fn one_circle_from_start_to_a_second_device_and_back() {
     );
     a.ok("sync.now", "{}");
     b.ok("sync.now", "{}");
+    // The place the admin named is known on the other device too (G-537).
+    let places = b.ok("devices.list", "{}");
+    assert!(
+        list(&places, "devices")
+            .iter()
+            .any(|d| d.get("place").and_then(Json::as_str) == Some("home")),
+        "{places}"
+    );
     assert_eq!(b.code("records.add", r#"{"text":"x"}"#), "role.not_allowed");
     assert_eq!(
         b.code(
@@ -799,7 +818,128 @@ fn every_fixture_request_gets_an_answer_the_contract_allows() {
     );
 }
 
-const NOT_BUILT: &[&str] = &["records.photo"];
+const NOT_BUILT: &[&str] = &[];
+
+/// G-501. A picture goes on a record, shows at once on another device from the
+/// tiny copy inside the record, and the whole of it comes when asked for.
+#[test]
+fn a_photo_on_a_record_travels_to_another_device() {
+    let dir = scratch("photo");
+    let (ha, hb, shared) = (dir.join("a"), dir.join("b"), dir.join("shared"));
+    std::fs::create_dir_all(&shared).unwrap();
+    let mut a = Engine::start(&ha);
+    a.ok("engine.unlock", KEY);
+    found(&mut a);
+    let mut b = Engine::start(&hb);
+    b.ok("engine.unlock", KEY);
+    join(&mut a, &mut b, "writer");
+    set_folder(&ha, &shared);
+    set_folder(&hb, &shared);
+
+    let hello = a.ok("engine.hello", r#"{"protocol":1}"#);
+    assert!(list(&hello, "features").contains(&Json::str("photos")));
+
+    let mut picture = vec![0xff, 0xd8, 0xff];
+    picture.extend((0..200_000u32).map(|i| (i.wrapping_mul(31) >> 3) as u8));
+    let tiny = [0xff, 0xd8, 0xff, 1, 2, 3, 4];
+    let (at, thumb) = (dir.join("shot.jpg"), dir.join("tiny.jpg"));
+    std::fs::write(&at, &picture).unwrap();
+    std::fs::write(&thumb, tiny).unwrap();
+    std::fs::write(dir.join("not.jpg"), b"words, not a picture").unwrap();
+
+    let ask = |photo: &Path, thumb: &Path| {
+        format!(
+            r#"{{"text":"Cow 4 has a cut","photo_path":{},"thumb_path":{}}}"#,
+            q(photo),
+            q(thumb)
+        )
+    };
+    assert_eq!(
+        a.code("records.add", &ask(&dir.join("not.jpg"), &thumb)),
+        "request.bad_params"
+    );
+    assert_eq!(
+        a.code("records.add", &ask(&dir.join("gone.jpg"), &thumb)),
+        "file.not_found"
+    );
+    assert_eq!(
+        a.code("records.add", &ask(&at, &at)),
+        "file.too_large",
+        "the tiny copy travels inside the record"
+    );
+    assert_eq!(
+        a.code(
+            "records.add",
+            &format!(r#"{{"text":"x","photo_path":{}}}"#, q(&at))
+        ),
+        "request.bad_params"
+    );
+    let id = str_of(&a.ok("records.add", &ask(&at, &thumb)), "id").to_string();
+    a.ok("sync.now", "{}");
+    b.ok("sync.now", "{}");
+
+    let page = b.ok("records.list", "{}");
+    let record = list(&page, "records")[0].clone();
+    assert_eq!(str_of(&record, "text"), "Cow 4 has a cut");
+    assert!(record.get("data").is_none(), "{record}");
+    let small = std::fs::read(str_of(&record, "photo_path")).unwrap();
+    assert_eq!(small, tiny);
+    // The words are searched, not what says where the pieces are.
+    let search = |e: &mut Engine, what: &str| {
+        int_of(
+            &e.ok("records.list", &format!(r#"{{"query":"{what}"}}"#)),
+            "total",
+        )
+    };
+    assert_eq!(search(&mut b, "cut"), 1);
+    assert_eq!(search(&mut b, "chunks"), 0);
+
+    let whole = b.ok("records.photo", &format!(r#"{{"id":"{id}"}}"#));
+    assert_eq!(std::fs::read(str_of(&whole, "path")).unwrap(), picture);
+    // Once here it needs no shared place.
+    std::fs::remove_dir_all(&shared).unwrap();
+    let again = b.ok("records.photo", &format!(r#"{{"id":"{id}"}}"#));
+    assert_eq!(str_of(&again, "path"), str_of(&whole, "path"));
+
+    // With no shared place at all, a carried file takes the picture (G-840).
+    let mut second = picture.clone();
+    second.extend_from_slice(b"another day");
+    std::fs::write(&at, &second).unwrap();
+    let id = str_of(&a.ok("records.add", &ask(&at, &thumb)), "id").to_string();
+    let file = dir.join("carried.circle");
+    let small = dir.join("small.circle");
+    let whole_bytes = int_of(
+        &a.ok("transfer.export", &format!(r#"{{"to":{}}}"#, q(&file))),
+        "bytes",
+    );
+    let small_bytes = int_of(
+        &a.ok(
+            "transfer.export",
+            &format!(r#"{{"to":{},"pictures":false}}"#, q(&small)),
+        ),
+        "bytes",
+    );
+    assert!(
+        whole_bytes > small_bytes + 200_000,
+        "{whole_bytes} {small_bytes}"
+    );
+    b.ok("transfer.import", &format!(r#"{{"from":{}}}"#, q(&file)));
+    let got = b.ok("records.photo", &format!(r#"{{"id":"{id}"}}"#));
+    assert_eq!(std::fs::read(str_of(&got, "path")).unwrap(), second);
+
+    // Another circle's file is named as such, not "nothing new" (G-557).
+    let mut c = Engine::start(&dir.join("c"));
+    c.ok("engine.unlock", KEY);
+    found(&mut c);
+    assert_eq!(
+        c.code("transfer.import", &format!(r#"{{"from":{}}}"#, q(&file))),
+        "file.other_circle"
+    );
+    c.stop();
+    a.stop();
+    b.stop();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
 
 #[test]
 fn a_carried_file_and_the_words_bring_a_blank_device_back() {

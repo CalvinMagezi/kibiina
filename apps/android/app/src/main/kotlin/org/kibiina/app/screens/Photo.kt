@@ -11,6 +11,7 @@ import org.kibiina.app.files.captureFile
 import org.kibiina.app.files.captureUri
 import org.kibiina.app.files.shrinkPicture
 import org.kibiina.app.files.thumbnail
+import org.kibiina.app.files.tinyCopy
 import org.kibiina.app.logic.Words
 import org.kibiina.app.ui.Page
 import org.kibiina.app.ui.Screen
@@ -19,9 +20,10 @@ import org.kibiina.app.ui.Typed
 import java.io.File
 import kotlin.concurrent.thread
 
-/** A picture for a record. Offered only when the engine can keep one (G-501). */
+/** A picture for a record. Offered only when the engine can keep one. */
 class AddPhotoScreen : Screen() {
     private var file: File? = null
+    private var tiny: File? = null
     private var working = false
     private var saving = false
     private var failed: String? = null
@@ -29,6 +31,7 @@ class AddPhotoScreen : Screen() {
 
     override fun closed() {
         file?.delete()
+        tiny?.delete()
         captureFile(nav.app).delete()
     }
 
@@ -78,10 +81,14 @@ class AddPhotoScreen : Screen() {
         failed = null
         nav.render()
         thread {
-            val made = runCatching { shrinkPicture(nav.app, from) }
+            val made = runCatching {
+                val picture = shrinkPicture(nav.app, from)
+                picture to tinyCopy(picture)
+            }
             nav.activity?.runOnUiThread {
                 working = false
-                file = made.getOrNull()
+                file = made.getOrNull()?.first
+                tiny = made.getOrNull()?.second
                 if (file == null) failed = words["screen.add_photo.unreadable"]
                 nav.render()
             }
@@ -92,7 +99,9 @@ class AddPhotoScreen : Screen() {
         if (saving) return
         saving = true
         val text = caption.text.trim().ifEmpty { words["screen.add_photo.untitled"] }
-        ask("records.add", JSONObject().put("text", text).put("photo_path", picture.path)) { r ->
+        val params = JSONObject().put("text", text).put("photo_path", picture.path)
+        tiny?.let { params.put("thumb_path", it.path) }
+        ask("records.add", params) { r ->
             saving = false
             when (r) {
                 is Reply.Ok -> {

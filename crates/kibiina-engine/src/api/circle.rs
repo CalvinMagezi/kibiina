@@ -17,7 +17,14 @@ use crate::road;
 use crate::serve::{App, Worker, held};
 
 /// What this engine can do, for `engine.hello`.
-pub const FEATURES: &[&str] = &["records", "files", "long_code", "pairing", "updates"];
+pub const FEATURES: &[&str] = &[
+    "records",
+    "photos",
+    "files",
+    "long_code",
+    "pairing",
+    "updates",
+];
 
 pub(crate) fn hello(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
     if super::number(p, "protocol") != u64::try_from(PROTOCOL).ok() {
@@ -75,6 +82,8 @@ pub(crate) fn create(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure>
     let p = w.profile()?;
     p.rename_before_joining(&device).map_err(|e| fail::of(&e))?;
     let made = p.init(&circle).map_err(|e| fail::of(&e))?;
+    // So that the others read this name and not "creator" (G-842).
+    p.announce_name().map_err(|e| fail::of(&e))?;
     w.shared.update_state(|s| s.words_unchecked = true);
     sync::changed(w, false, false);
     Ok(Json::obj([

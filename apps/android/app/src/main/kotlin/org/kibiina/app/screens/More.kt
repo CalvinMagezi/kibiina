@@ -537,5 +537,33 @@ class LicencesScreen : Screen() {
             page.heading(name.removePrefix("LICENSE-"))
             page.code(nav.app.assets.open("$folder/$name").bufferedReader().use { it.readText() })
         }
+        page.secondary(words["screen.about.other_software"]) { nav.push(OtherSoftwareScreen()) }
+    }
+}
+
+/** How much of the long list of others' licences is drawn at once, for a phone with little memory. */
+private const val NOTICES_PAGE = 24_000
+
+/** The licences of the software the engine is built from, a page at a time (G-613). */
+class OtherSoftwareScreen : Screen() {
+    private var shown = NOTICES_PAGE
+
+    override fun render(page: Page) {
+        page.back(words["screen.common.back"]) { nav.pop() }
+        page.title(words["screen.about.other_software"])
+        val all = nav.app.assets.open("notices/third-party.txt").bufferedReader().use { it.readText() }
+        // Whole lines only.
+        var from = 0
+        while (from < minOf(shown, all.length)) {
+            val to = all.indexOf('\n', minOf(from + NOTICES_PAGE, all.length) - 1).let { if (it < 0) all.length else it + 1 }
+            page.code(all.substring(from, to))
+            from = to
+        }
+        if (from < all.length) {
+            page.secondary(words["screen.about.more_text"]) {
+                shown = from + NOTICES_PAGE
+                nav.render()
+            }
+        }
     }
 }

@@ -186,6 +186,7 @@ const LONG: &[&str] = &[
     "words.test",
     "words.new",
     "restore.start",
+    "records.photo",
     "invite.approve",
     "join.start",
     "invite.with_code",

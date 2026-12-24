@@ -128,3 +128,39 @@ fn a_planted_link_beside_the_temporary_files_is_not_followed() {
         .unwrap();
     assert_eq!(std::fs::read(&victim).unwrap(), b"precious");
 }
+
+/// G-500. With a key from the phone's key store, the circle keys in the
+/// database are sealed, so copied files give no records.
+#[test]
+fn the_circle_keys_in_the_database_are_sealed_with_the_phones_key() {
+    use kibiina_store::SqliteStore;
+
+    let dir = std::env::temp_dir().join(format!("kibiina-sealed-db-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let stored = |dir: &std::path::Path| {
+        let s = SqliteStore::open(&dir.join("state.db")).unwrap();
+        s.kv_prefix("key/").unwrap()
+    };
+    // Made as an older build made it: the key readable.
+    let mut p = kibiina_node::Profile::open(&dir, "farm phone").unwrap();
+    p.init("example farm").unwrap();
+    p.add("farm.note", "Morning milk: 24 litres").unwrap();
+    drop(p);
+    let plain = stored(&dir)[0].1.clone();
+    assert_eq!(plain.len(), 32);
+
+    // The app gives its key: what is there is sealed, and still reads.
+    let wrap = [5u8; 32];
+    let p = kibiina_node::Profile::open_with(&dir, "farm phone", Some(&wrap)).unwrap();
+    assert_eq!(p.list().unwrap()[0].text, "Morning milk: 24 litres");
+    drop(p);
+    let sealed = stored(&dir)[0].1.clone();
+    assert!(sealed.len() > 32 && !sealed.windows(32).any(|w| w == plain));
+    for name in ["state.db", "state.db-wal"] {
+        let bytes = std::fs::read(dir.join(name)).unwrap_or_default();
+        assert!(!bytes.windows(32).any(|w| w == plain), "{name}");
+    }
+    let p = kibiina_node::Profile::open_with(&dir, "farm phone", Some(&wrap)).unwrap();
+    assert_eq!(p.list().unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}

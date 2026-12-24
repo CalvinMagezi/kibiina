@@ -6,6 +6,7 @@ pub(crate) mod files;
 pub(crate) mod keeper;
 pub(crate) mod pair;
 pub(crate) mod people;
+pub(crate) mod photos;
 pub(crate) mod records;
 pub(crate) mod status;
 pub(crate) mod sync;
@@ -165,6 +166,7 @@ pub(crate) fn run(w: &mut Worker, cx: &Cx, cmd: &str, p: &Json) -> Result<Json, 
         "devices.set_place" => people::set_place(w, p),
         "records.list" => records::list(w, p),
         "records.add" => records::add(w, p),
+        "records.photo" => photos::get(w, cx, p),
         "files.list" => files::list(w),
         "files.keep" => files::keep(w, cx, p),
         "files.fetch_plan" => files::fetch_plan(w, p),

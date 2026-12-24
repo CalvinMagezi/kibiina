@@ -67,5 +67,6 @@ says it supersedes the old one.
 | 0066 | Say when a newer build wrote something | accepted |
 | 0067 | An admin can hand the publisher's fingerprint to the circle | accepted, adds to 0033 |
 | 0068 | Sealed circle apps run where there is no window | accepted, adds to 0058 |
+| 0069 | Photos on records from the app | accepted, follows 0016 |
 
 Format: Context, Decision, Consequences, and what would make us revisit.

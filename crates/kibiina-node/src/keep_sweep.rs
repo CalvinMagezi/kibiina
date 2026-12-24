@@ -115,6 +115,11 @@ fn age_of(store_dir: &Path, name: &str) -> Option<Duration> {
     Some(meta.modified().ok()?.elapsed().unwrap_or_default())
 }
 
+/// Whether the piece at `path` in a store is one of the `named`.
+fn is_named(named: &BTreeSet<String>, path: &str) -> bool {
+    named.contains(path.rsplit('/').next().unwrap_or(path))
+}
+
 impl Profile {
     /// Piece names for one blob: `blobs/<dir>/<hash>`.
     fn sweep_names(&self, blob: &BlobRef) -> Result<Vec<String>, Error> {
@@ -293,6 +298,8 @@ impl Profile {
         if !r.blocked.is_empty() {
             return Ok(r); // a sweep that cannot be sure removes nothing
         }
+        // A picture on a record can be the same bytes as an old kept file.
+        let named = self.named_elsewhere();
 
         // One retired version at a time, so memory stays near one version's
         // pieces. Parts go before the manifest, so a cut sweep never leaves
@@ -309,8 +316,8 @@ impl Profile {
             };
             let mut lost = false;
             for name in n.parts.into_iter().chain(n.manifest) {
-                if keep.contains(&name) {
-                    continue; // a kept version shares this piece
+                if keep.contains(&name) || is_named(&named, &name) {
+                    continue; // a kept version or a record shares this piece
                 }
                 let at = store_dir.join(&name);
                 let Ok(meta) = fs::symlink_metadata(&at) else {
@@ -387,7 +394,8 @@ impl Profile {
             into.extend(n.parts);
             into.extend(n.manifest);
         }
-        gone.retain(|name| !needed.contains(name));
+        let named = self.named_elsewhere();
+        gone.retain(|name| !needed.contains(name) && !is_named(&named, name));
         Ok(gone)
     }
 }

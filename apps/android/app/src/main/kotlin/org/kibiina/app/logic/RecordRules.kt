@@ -9,6 +9,8 @@ data class Record(
     val kind: String,
     val text: String,
     val photoPath: String?,
+    /** False while this phone's record has not left it. */
+    val sent: Boolean = true,
 )
 
 private const val DAY_MS = 86_400_000L
@@ -18,14 +20,6 @@ fun oddDate(ms: Long, nowMs: Long): Boolean = ms > nowMs + DAY_MS
 
 /** A record this phone holds no key for has nothing to show. It is never silently dropped. */
 fun closed(r: Record): Boolean = r.text.isEmpty() && r.photoPath == null
-
-/**
- * The records of this phone that have not left it. The engine counts them but does not mark them
- * (G-610), so they are taken to be this phone's newest [unsent]. [newestFirst] is in the list's
- * order.
- */
-fun notSent(newestFirst: List<Record>, me: String, unsent: Long): Set<String> =
-    newestFirst.asSequence().filter { it.authorId == me }.take(unsent.coerceAtMost(1000).toInt()).map { it.id }.toSet()
 
 /**
  * A correction is a new record that says what it corrects. The engine has no link between the
@@ -45,6 +39,12 @@ fun tooLong(text: String): Boolean = text.toByteArray(Charsets.UTF_8).size > MAX
 
 /** The longest side of a picture kept in a record. */
 const val PHOTO_SIDE = 1600
+
+/** The longest side of the tiny copy that travels inside a record. */
+const val THUMB_SIDE = 200
+
+/** The largest tiny copy the engine takes, in bytes. */
+const val MAX_THUMB_BYTES = 48 * 1024
 
 /** The power of two to read a big picture down by, so that a small phone's memory holds it. */
 fun sampleSize(width: Int, height: Int, side: Int = PHOTO_SIDE): Int {

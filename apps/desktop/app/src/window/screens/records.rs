@@ -1,6 +1,6 @@
 //! Records: the list, one record and a new note
-//! (`apps/design/screens/05-records.md`). Photos are not built in the engine
-//! yet (G-501).
+//! (`apps/design/screens/05-records.md`). A picture opens in the computer's
+//! own viewer. Pictures are added from a phone.
 
 use chrono::Local;
 use eframe::egui::{self, Ui};
@@ -24,6 +24,10 @@ struct Record {
     author_name: String,
     ms: u64,
     text: String,
+    /// The record has a picture: the engine gives its tiny copy.
+    picture: bool,
+    /// False while this computer's record has not left it.
+    sent: bool,
 }
 
 impl Record {
@@ -34,6 +38,8 @@ impl Record {
             author_name: text(v, "author_name"),
             ms: number(v, "ms"),
             text: text(v, "text"),
+            picture: v.get("photo_path").is_some(),
+            sent: v.get("sent").and_then(Json::as_bool).unwrap_or(true),
         }
     }
 
@@ -85,26 +91,6 @@ impl Records {
             "records"
         };
         cx.ask(what, "records.list", Json::Obj(fields));
-    }
-
-    /// This computer's records that have not left it. The engine counts them
-    /// but does not mark them (G-610), so they are taken to be its newest, as
-    /// on the phone. A filtered list cannot say which those are.
-    fn waiting_to_go(&self, cx: &Cx) -> Vec<&str> {
-        let Some(status) = &cx.status else {
-            return Vec::new();
-        };
-        let me = status.device_id.as_str();
-        let others = self.author.as_ref().is_some_and(|(id, _)| id != me);
-        if !self.query.trim().is_empty() || others {
-            return Vec::new();
-        }
-        self.records
-            .iter()
-            .filter(|r| r.author_id == me)
-            .take(usize::try_from(status.unsent).unwrap_or(usize::MAX))
-            .map(|r| r.id.as_str())
-            .collect()
     }
 
     fn reload(&mut self, cx: &mut Cx) {
@@ -225,7 +211,6 @@ impl Screen for Records {
             }
             return;
         }
-        let waiting = self.waiting_to_go(cx);
         let mut open = None;
         for record in &self.records {
             let mut preview: String = record.text.chars().take(PREVIEW).collect();
@@ -233,7 +218,10 @@ impl Screen for Records {
                 preview.push_str("...");
             }
             let mut byline = record.byline(cx, &self.removed);
-            if waiting.contains(&record.id.as_str()) {
+            if record.picture {
+                byline = format!("{byline}. {}", cx.say("screen.add_photo.untitled"));
+            }
+            if !record.sent {
                 byline = format!("{byline}. {}", cx.say("screen.records.not_sent"));
             }
             if widgets::choice(ui, &preview, &byline, false) {
@@ -242,7 +230,12 @@ impl Screen for Records {
         }
         if let Some(record) = open {
             let byline = record.byline(cx, &self.removed);
-            cx.push(RecordView { record, byline });
+            cx.push(RecordView {
+                record,
+                byline,
+                job: Job::default(),
+                later: false,
+            });
         }
         if let Some(next) = self.next.clone()
             && !cx.waiting("more")
@@ -260,17 +253,60 @@ impl Screen for Records {
 struct RecordView {
     record: Record,
     byline: String,
+    /// Getting the picture.
+    job: Job,
+    /// The whole picture has not reached a shared place yet.
+    later: bool,
 }
 
 impl Screen for RecordView {
     fn ui(&mut self, cx: &mut Cx, ui: &mut Ui) {
         widgets::card(ui, |ui| widgets::line(ui, &self.record.text));
         widgets::note(ui, &self.byline);
+        if self.record.picture {
+            if self.later {
+                widgets::note(ui, &cx.say("screen.records.photo_later"));
+            }
+            self.job.show(cx, ui);
+            if !self.job.running()
+                && widgets::quiet_button(ui, &cx.say("screen.record.fetch_photo"))
+            {
+                self.later = false;
+                let params = Json::obj([("id", Json::str(self.record.id.clone()))]);
+                self.job.start(cx, "photo", "records.photo", params);
+            }
+        }
         if cx.status.as_ref().is_some_and(|s| s.role != "reader")
             && widgets::quiet_button(ui, &cx.say("screen.record.correct"))
         {
             cx.replace(AddNote::correcting(self.record.clone()));
         }
+    }
+
+    fn reply(&mut self, cx: &mut Cx, _: &'static str, answer: Answer) {
+        let Some(v) = self.job.end(answer) else {
+            // Not there yet is not a fault.
+            if self
+                .job
+                .error
+                .as_ref()
+                .is_some_and(|f| f.code == "file.not_found")
+            {
+                self.job.error = None;
+                self.later = true;
+            }
+            return;
+        };
+        if !cx.picker.show(std::path::Path::new(&text(&v, "path"))) {
+            self.job.error = Some(Failed {
+                code: "file.not_allowed".into(),
+                params: Json::Obj(Vec::new()),
+            });
+        }
+    }
+
+    fn event(&mut self, _: &mut Cx, name: &str, params: &Json) {
+        self.job.event(name, params);
     }
 
     fn tab(&self) -> Option<Tab> {

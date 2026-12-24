@@ -81,6 +81,23 @@ pub(crate) fn attention(w: &mut Worker) -> Result<(), Failure> {
     let r = report(p, &home)?;
     let unsent = p.unsent().map_err(|e| fail::of(&e))?;
     let mut now: BTreeSet<&'static str> = reasons(&r, &state, unsent, down).into_iter().collect();
+    // Said once each, never cleared: who joined or left (G-850).
+    let comings = w.profile()?.comings().map_err(|e| fail::of(&e))?;
+    for (code, devices) in [
+        ("device_added", &comings.joined),
+        ("device_removed", &comings.left),
+    ] {
+        for (device, name) in devices {
+            w.shared.event(
+                "attention.raised",
+                Json::obj([
+                    ("code", Json::str(code)),
+                    ("device_id", Json::str(device.to_hex())),
+                    ("device_name", Json::str(name.clone())),
+                ]),
+            );
+        }
+    }
     now.extend(super::update::codes(w));
     let before = std::mem::replace(&mut *held(&w.shared.attention), now.clone());
     for code in now.difference(&before) {

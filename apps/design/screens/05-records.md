@@ -65,7 +65,7 @@ main button "Save".
 |-------|-------|
 | Choosing | `screen.add_photo.{take,choose}` |
 | Making it smaller | `screen.add_photo.shrinking` |
-| Preview | `screen.add_photo.{size,caption}`: the size after shrinking (longest side 1600 pixels). With no caption the record says `screen.add_photo.untitled` |
+| Preview | `screen.add_photo.{size,caption}`: the size after shrinking (longest side 1600 pixels). The app also makes the tiny copy that travels in the record. With no caption the record says `screen.add_photo.untitled` |
 | Unreadable picture | `screen.add_photo.unreadable` |
 | Saved | `screen.add_note.saved`; pictures go after notes, `screen.add_photo.sends_later` |
 | Camera refused | Choose a picture only, `screen.permission.camera` |

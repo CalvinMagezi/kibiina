@@ -36,6 +36,11 @@ esac
 cargo build --manifest-path "$here/Cargo.toml" --release --locked --target "$target" -p kibiina-app
 built="$here/target/$target/release"
 
+python="$(command -v python3 || command -v python)"
+notices="$(mktemp -d)/THIRD-PARTY-NOTICES.txt"
+"$python" -I "$root/scripts/notices.py" --manifest "$here/Cargo.toml" --package kibiina-app \
+  --target "$target" --out "$notices"
+
 case "$target" in
   *-apple-darwin)
     version="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$here/Cargo.toml" | head -n 1)"
@@ -44,7 +49,7 @@ case "$target" in
     app="$stage/Kibiina.app/Contents"
     mkdir -p "$app/MacOS"
     cp "$built/kibiina-app" "$app/MacOS/kibiina-app"
-    cp "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$stage/"
+    cp "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$notices" "$stage/"
     ln -s /Applications "$stage/Applications"
     # LSUIElement: in the menu bar, not the Dock.
     cat >"$app/Info.plist" <<PLIST
@@ -70,7 +75,7 @@ PLIST
     ls -l "$out/Kibiina-$chip.dmg"
     ;;
   *-windows-msvc)
-    cp "$built/kibiina-app.exe" "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$out/"
+    cp "$built/kibiina-app.exe" "$root/LICENSE-MIT" "$root/LICENSE-APACHE" "$notices" "$out/"
     ls -l "$out"
     ;;
   *) echo "package.sh: the desktop app ships for macOS and Windows only" >&2; exit 64 ;;

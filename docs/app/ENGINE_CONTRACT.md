@@ -294,10 +294,10 @@ Get the records back on a blank device from the eight words. A carried file is r
 
 ### `records.list`
 
-Records, newest first, up to 100 a page. Kept files are not records. `photo_path` is a small picture, when there is one.
+Records, newest first, up to 100 a page. Kept files are not records. `photo_path` is a small picture, when there is one. `sent` is false while a record of this device has reached no shared place.
 
 - Sends: `before?` (string), `limit?` (number), `query?*` (string), `author_id?` (string)
-- Gets: `records` (list of objects of `id` (string), `author_id` (string), `author_name` (string), `ms` (number), `kind` (string), `text*` (string), `data?*` (string), `photo_path?` (string)), `next?` (string), `total` (number)
+- Gets: `records` (list of objects of `id` (string), `author_id` (string), `author_name` (string), `ms` (number), `kind` (string), `text*` (string), `data?*` (string), `photo_path?` (string), `sent?` (true or false)), `next?` (string), `total` (number)
 
 ### `records.photo`
 
@@ -309,9 +309,9 @@ Get the full photo of a record, from a keeper if it is not here.
 
 ### `records.add`
 
-Write a record. The app compresses a photo first.
+Write a record. For a photo the app gives a small JPEG, PNG or WebP (at most 8 MiB) and a tiny copy of it (at most 48 KiB), which travels in the record.
 
-- Sends: `text*` (string), `kind?` (string), `photo_path?` (string)
+- Sends: `text*` (string), `kind?` (string), `photo_path?` (string), `thumb_path?` (string)
 - Gets: `id` (string)
 - Meanwhile: `progress`
 
@@ -501,9 +501,9 @@ Change some settings. A limit of 0 is no limit.
 
 ### `transfer.export`
 
-Write a `.circle` file to carry.
+Write a `.circle` file to carry. It holds the pictures on records that are here, unless `pictures` is false.
 
-- Sends: `to` (string)
+- Sends: `to` (string), `pictures?` (true or false)
 - Gets: `bytes` (number), `records` (number)
 - Meanwhile: `progress`
 
@@ -696,6 +696,7 @@ Stop serving an app.
 - `code.damaged`: A code or link that does not read.
 - `code.wrong_kind`: A code meant for another step.
 - `code.expired`: The pairing code is too old.
+- `code.not_delivered`: The new device was added but did not get the answer. A new code gives it the answer.
 - `code.wrong_number`: The check numbers differ.
 - `code.other_device`: An invite made for another device.
 - `code.other_version`: Made by a version this one does not read.
@@ -714,6 +715,7 @@ Stop serving an app.
 - `file.not_allowed`: The system would not let the engine read or write there.
 - `file.too_large`: Larger than the engine takes.
 - `file.exists`: Something of that name is there; nothing is written over.
+- `file.other_circle`: The file holds another circle's records.
 - `clock.wrong`: This device's clock cannot be right.
 - `app.unknown`: No such app.
 - `app.needs_publisher`: Compare the publisher's fingerprint first.

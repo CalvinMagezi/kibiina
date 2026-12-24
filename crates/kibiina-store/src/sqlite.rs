@@ -68,6 +68,7 @@ impl SqliteStore {
             .map_err(db_err)?;
         db.execute_batch(
             "PRAGMA synchronous = FULL;
+             PRAGMA secure_delete = ON;
              CREATE TABLE IF NOT EXISTS entries (
                  author BLOB NOT NULL,
                  seq INTEGER NOT NULL,

@@ -414,6 +414,8 @@ fn s29_health_turns_amber_after_35_days_and_red_after_90_without_a_restore_test(
     w.owner
         .set_place(&third.device_id().to_hex()[..8], "home")
         .unwrap();
+    // The places are said in the circle, so send them before the words are tried.
+    w.owner.sync().unwrap();
     assert!(w.owner.restore_test(&w.words, &store).unwrap().equal);
     let now = w.owner.status().unwrap().now_ms;
     assert_eq!(w.owner.status_at(now).unwrap().health.level, Level::Green);
@@ -879,4 +881,45 @@ fn a_carried_file_refuses_wrong_words_replaced_words_and_files_without_a_way_in(
     assert!(matches!(e, kibiina_core::Error::OldWords), "{e}");
     // The device is still blank after all those refusals.
     blank.restore_from_bundle(&fresh_words, &newer).unwrap();
+}
+
+#[test]
+fn others_hear_once_of_a_device_that_joins_or_leaves() {
+    let mut w = world("comings");
+    w.owner.sync().unwrap();
+    w.manager.sync().unwrap();
+    assert_eq!(w.owner.comings().unwrap(), Default::default());
+    assert_eq!(w.manager.comings().unwrap(), Default::default());
+
+    let mut third = Profile::open(&w.t.path("third"), "home laptop").unwrap();
+    let invite = w
+        .owner
+        .invite(&third.join_request_code(), Role::Writer, &[])
+        .unwrap();
+    // A device that has joined but received nothing yet must not later report
+    // the whole circle as new.
+    third.join(&invite, Some(&w.folder)).unwrap();
+    assert_eq!(third.comings().unwrap(), Default::default());
+    w.owner.sync().unwrap();
+    third.sync().unwrap();
+    w.manager.sync().unwrap();
+    assert_eq!(third.comings().unwrap(), Default::default());
+    // The admin who let it in needs no telling.
+    assert_eq!(w.owner.comings().unwrap(), Default::default());
+    let news = w.manager.comings().unwrap();
+    assert_eq!(
+        news.joined,
+        vec![(third.device_id(), "home laptop".to_string())]
+    );
+    assert!(news.left.is_empty());
+    assert_eq!(w.manager.comings().unwrap(), Default::default());
+
+    w.owner.remove(&third.device_id().to_hex()[..8]).unwrap();
+    w.owner.sync().unwrap();
+    w.manager.sync().unwrap();
+    assert_eq!(w.owner.comings().unwrap(), Default::default());
+    let news = w.manager.comings().unwrap();
+    assert!(news.joined.is_empty());
+    assert_eq!(news.left.len(), 1);
+    assert_eq!(news.left[0].0, third.device_id());
 }

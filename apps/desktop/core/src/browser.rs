@@ -33,7 +33,7 @@ pub fn write_redirect(folder: &Path, url: &str) -> std::io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Ask the system to open a file with whatever opens web pages.
+/// Ask the system to open a file with whatever opens files of its kind.
 pub fn open(page: &Path) -> std::io::Result<()> {
     let mut command = if cfg!(target_os = "macos") {
         Command::new("/usr/bin/open")

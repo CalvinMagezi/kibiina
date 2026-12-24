@@ -214,6 +214,7 @@ const RECORD: &[Field] = &[
     secret(req("text", Type::Str)),
     secret(opt("data", Type::Str)),
     opt("photo_path", Type::Str),
+    opt("sent", Type::Bool),
 ];
 
 const KEPT_FILE: &[Field] = &[
@@ -377,12 +378,13 @@ pub const COMMANDS: &[Command] = commands! {
     "records.list" => [opt("before", Type::Str), opt("limit", Type::Uint), secret(opt("query", Type::Str)),
                        opt("author_id", Type::Str)]
         -> &[req("records", Type::List(RECORD)), opt("next", Type::Str), req("total", Type::Uint)], [],
-        "Records, newest first, up to 100 a page. Kept files are not records. `photo_path` is a small picture, when there is one.";
+        "Records, newest first, up to 100 a page. Kept files are not records. `photo_path` is a small picture, when there is one. `sent` is false while a record of this device has reached no shared place.";
     "records.photo" => [req("id", Type::Str)] -> &[req("path", Type::Str)], ["progress"],
         "Get the full photo of a record, from a keeper if it is not here.";
-    "records.add" => [secret(req("text", Type::Str)), opt("kind", Type::Str), opt("photo_path", Type::Str)]
+    "records.add" => [secret(req("text", Type::Str)), opt("kind", Type::Str), opt("photo_path", Type::Str),
+                      opt("thumb_path", Type::Str)]
         -> &[req("id", Type::Str)], ["progress"],
-        "Write a record. The app compresses a photo first.";
+        "Write a record. For a photo the app gives a small JPEG, PNG or WebP (at most 8 MiB) and a tiny copy of it (at most 48 KiB), which travels in the record.";
 
     "files.list" => [] -> &[req("folders", Type::Strs), req("files", Type::List(KEPT_FILE))], [],
         "Kept folders and files. `changed_twice` files were changed on two devices.";
@@ -458,9 +460,9 @@ pub const COMMANDS: &[Command] = commands! {
         -> SETTINGS, [],
         "Change some settings. A limit of 0 is no limit.";
 
-    "transfer.export" => [req("to", Type::Str)]
+    "transfer.export" => [req("to", Type::Str), opt("pictures", Type::Bool)]
         -> &[req("bytes", Type::Uint), req("records", Type::Uint)], ["progress"],
-        "Write a `.circle` file to carry.";
+        "Write a `.circle` file to carry. It holds the pictures on records that are here, unless `pictures` is false.";
     "transfer.import" => [req("from", Type::Str)] -> &[req("new_records", Type::Uint)], ["progress"],
         "Read a `.circle` file.";
     "transfer.readable" => [req("to", Type::Str)]
@@ -586,6 +588,7 @@ pub const ERRORS: &[ErrorCode] = errors! {
     "code.damaged" => [], "A code or link that does not read.";
     "code.wrong_kind" => [], "A code meant for another step.";
     "code.expired" => [], "The pairing code is too old.";
+    "code.not_delivered" => [], "The new device was added but did not get the answer. A new code gives it the answer.";
     "code.wrong_number" => [], "The check numbers differ.";
     "code.other_device" => [], "An invite made for another device.";
     "code.other_version" => [], "Made by a version this one does not read.";
@@ -604,6 +607,7 @@ pub const ERRORS: &[ErrorCode] = errors! {
     "file.not_allowed" => [], "The system would not let the engine read or write there.";
     "file.too_large" => [], "Larger than the engine takes.";
     "file.exists" => [], "Something of that name is there; nothing is written over.";
+    "file.other_circle" => [], "The file holds another circle's records.";
     "clock.wrong" => [], "This device's clock cannot be right.";
     "app.unknown" => [], "No such app.";
     "app.needs_publisher" => [], "Compare the publisher's fingerprint first.";

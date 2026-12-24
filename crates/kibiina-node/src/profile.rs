@@ -29,12 +29,12 @@ use kibiina_store::Persist;
 use kibiina_store::SqliteStore;
 #[cfg(feature = "native")]
 use kibiina_sync::private;
-use kibiina_sync::{BlindStore, DirBlindStore, Keys, MemBlindStore, StoreError, SyncReport};
+use kibiina_sync::{BlindStore, DirBlindStore, Keys, StoreError, SyncReport};
 
-use crate::bundle::{Files, decode_bundle, encode_bundle};
 use crate::code::{Invite, JoinRequest};
 use crate::newer::own_kind;
 use crate::recover::Turn;
+use crate::sealed_keys;
 use crate::snapshot::{
     self, Mark, NoteVerifier, OpenReport, SNAPSHOT_KEY, Snapshot, chain_start, chain_step,
 };
@@ -174,6 +174,8 @@ pub struct Profile {
     pub(crate) label: String,
     pub(crate) circle: Option<Circle>,
     pub(crate) keys: Keys,
+    /// Seals the circle keys in the database (G-500), when an app holds one.
+    wrap: Option<[u8; 32]>,
     /// The key each rotation sealed to this device held, by the rotation's entry.
     /// What a record is sealed under comes from here, so that it is always a key
     /// a valid rotation gave (ADR-0030). Rebuilt when the profile opens.
@@ -223,7 +225,15 @@ impl Profile {
         let store = SqliteStore::open(&db_path)?;
         // SQLite may have made the -wal and -shm files just now.
         make_private(&db_path)?;
-        Self::from_parts(seed, secret, Box::new(store), dir.to_path_buf(), label)
+        let wrap = wrap.copied();
+        Self::from_wrapped(
+            seed,
+            secret,
+            Box::new(store),
+            dir.to_path_buf(),
+            label,
+            wrap,
+        )
     }
 
     /// Make a new device's secrets: a signing seed and an agreement secret.
@@ -240,7 +250,19 @@ impl Profile {
         dir: PathBuf,
         label: &str,
     ) -> Result<Self, Error> {
+        Self::from_wrapped(seed, secret, store, dir, label, None)
+    }
+
+    fn from_wrapped(
+        seed: [u8; 32],
+        secret: [u8; 32],
+        store: Box<dyn Persist>,
+        dir: PathBuf,
+        label: &str,
+        wrap: Option<[u8; 32]>,
+    ) -> Result<Self, Error> {
         let mut p = Self {
+            wrap,
             dir,
             store,
             device: Device::from_secrets(seed, secret),
@@ -289,6 +311,7 @@ impl Profile {
 
     /// The circle keys kept in the database.
     fn load_keys(&mut self) -> Result<(), Error> {
+        let mut sealed_now = false;
         for (k, v) in self.store.kv_prefix("key/")? {
             // "key/3" is the first key of epoch 3, "key/3.1" a second one (ADR-0030).
             let name = &k["key/".len()..];
@@ -297,11 +320,18 @@ impl Profile {
                 .next()
                 .and_then(|n| n.parse().ok())
                 .ok_or(Error::BadEncoding("key name"))?;
-            self.keys.insert(
-                Epoch(epoch),
-                v.try_into()
-                    .map_err(|_| Error::BadEncoding("stored key length"))?,
-            );
+            let (key, plain) = sealed_keys::read(self.wrap.as_ref(), &k, &v)?;
+            // A key kept before this build, or before the phone gave one.
+            if plain && self.wrap.is_some() {
+                let value = sealed_keys::store_as(self.wrap.as_ref(), &k, &key);
+                self.store.kv_set(&k, &value)?;
+                sealed_now = true;
+            }
+            self.keys.insert(Epoch(epoch), key);
+        }
+        if sealed_now {
+            // So the plain copy does not linger in the write-ahead log.
+            self.store.flush()?;
         }
         Ok(())
     }
@@ -651,7 +681,8 @@ impl Profile {
         } else {
             format!("key/{}.{n}", epoch.0)
         };
-        self.store.kv_set(&name, &key)?;
+        let value = sealed_keys::store_as(self.wrap.as_ref(), &name, &key);
+        self.store.kv_set(&name, &value)?;
         if let Some(c) = self.circle.as_mut() {
             c.add_epoch_key(&Suite::default().aead, epoch, key);
         }
@@ -1019,6 +1050,7 @@ impl Profile {
             }
             _ => return Err(Error::Refused("this device may not add members")),
         }
+        self.expect_member(req.device, true)?;
         Ok(Invite {
             circle,
             tag,
@@ -1318,82 +1350,6 @@ impl Profile {
         Ok(self
             .noted_ms(&format!("pushed_through/{place}"))?
             .unwrap_or(0))
-    }
-
-    /// Write a bundle of everything this device holds, for sending by hand.
-    pub fn export(&self) -> Result<Vec<u8>, Error> {
-        let suite = Suite::default();
-        let c = self.need_circle()?;
-        let mem = MemBlindStore::new();
-        let authors: Vec<DeviceId> = c.log().authors().copied().collect();
-        for a in authors {
-            kibiina_sync::push(c, &a, &mem, &self.keys, &suite.crypto(), &OsEntropy)
-                .map_err(|e| Error::Storage(e.to_string()))?;
-        }
-        // A member that is owed a key finds it in the file too (ADR-0039).
-        self.leave_keys(&mem, true)?;
-        // And someone with only the words finds the way in, as in a store: the
-        // carried file is the one restore road with no server (ADR-0065). It is
-        // sealed to the recovery member, so the words are needed to open it.
-        self.publish_pointer(&mem)?;
-        let files: Files = mem
-            .names()
-            .into_iter()
-            .filter_map(|n| mem.get(&n).ok().flatten().map(|b| (n, b)))
-            .collect();
-        Ok(encode_bundle(&files))
-    }
-
-    /// Read a bundle. Everything in it goes through the same checks as a pull.
-    pub fn import(&mut self, bytes: &[u8]) -> Result<SyncReport, Error> {
-        let files = decode_bundle(bytes)?;
-        let mem = MemBlindStore::new();
-        for (name, data) in files {
-            // A name that breaks the rules is a damaged bundle, not a crash.
-            mem.put_if_absent(&name, &data)
-                .map_err(|_| Error::BadEncoding("the bundle has a bad file name"))?;
-        }
-        let suite = Suite::default();
-        let mut report = SyncReport::default();
-        let mut hints = Keys::new();
-        let mut looked = false;
-        for _ in 0..8 {
-            let mut keys = self.keys.clone();
-            for (e, k) in &hints {
-                keys.insert(*e, *k);
-            }
-            let c = self.circle_mut()?;
-            let pulled = kibiina_sync::pull(
-                c,
-                &mem,
-                &keys,
-                &suite.crypto(),
-                now_ms(),
-                &mut BTreeSet::new(),
-            )
-            .map_err(|e| Error::Storage(e.to_string()))?;
-            self.persist_new()?;
-            let mut more = self.refresh_keys()?;
-            more |= self.confirm_keys(&hints)?;
-            // A later round meets again what an earlier one stored: only the
-            // first round's duplicates are news.
-            let duplicates = if report.stored > 0 {
-                report.duplicates
-            } else {
-                pulled.duplicates
-            };
-            report.absorb(pulled);
-            report.duplicates = duplicates;
-            if !looked && self.wants_drop(report.held) {
-                looked = true;
-                hints = self.read_drops(&mem)?;
-                more |= !hints.is_empty();
-            }
-            if !more {
-                break;
-            }
-        }
-        Ok(report)
     }
 
     /// The history that counts, oldest first, with text payloads shown as text.

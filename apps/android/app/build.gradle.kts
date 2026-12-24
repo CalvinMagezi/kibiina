@@ -3,6 +3,7 @@ plugins {
 }
 
 import groovy.json.JsonSlurper
+import javax.inject.Inject
 
 // The engine, built by scripts/build-android-engine.sh. It is a program the app starts, not a
 // library it loads, so it must be unpacked at install (useLegacyPackaging).
@@ -73,6 +74,26 @@ abstract class CopyWords : DefaultTask() {
     }
 }
 
+/** The licences of the crates inside the engine, read from cargo at build time (G-613). */
+abstract class MakeNotices @Inject constructor(private val programs: ExecOperations) : DefaultTask() {
+    @get:InputFile abstract val script: RegularFileProperty
+    @get:InputFile abstract val lock: RegularFileProperty
+    @get:Internal abstract val manifest: RegularFileProperty
+    @get:OutputDirectory abstract val out: DirectoryProperty
+
+    @TaskAction
+    fun make() {
+        programs.exec {
+            commandLine(
+                "python3", "-I", script.get().asFile.path,
+                "--manifest", manifest.get().asFile.path, "--package", "kibiina-cli",
+                "--target", "aarch64-linux-android", "--target", "armv7-linux-androideabi",
+                "--out", out.get().asFile.resolve("notices/third-party.txt").path,
+            )
+        }
+    }
+}
+
 /** The colours (apps/design/tokens.json) as Android colour resources, light and dark. */
 abstract class MakeColours : DefaultTask() {
     @get:InputFile abstract val tokens: RegularFileProperty
@@ -102,6 +123,11 @@ val copyLicences = tasks.register<CopyWords>("copyLicences") {
     words.from(repo.resolve("LICENSE-APACHE"), repo.resolve("LICENSE-MIT"), rootProject.file("licences/LICENSE-ZXing-notice"))
     folder.set("licences")
 }
+val makeNotices = tasks.register<MakeNotices>("makeNotices") {
+    script.set(repo.resolve("scripts/notices.py"))
+    lock.set(repo.resolve("Cargo.lock"))
+    manifest.set(repo.resolve("Cargo.toml"))
+}
 val makeColours = tasks.register<MakeColours>("makeColours") {
     tokens.set(repo.resolve("apps/design/tokens.json"))
 }
@@ -109,6 +135,7 @@ androidComponents {
     onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(copyWords, CopyWords::out)
         variant.sources.assets?.addGeneratedSourceDirectory(copyLicences, CopyWords::out)
+        variant.sources.assets?.addGeneratedSourceDirectory(makeNotices, MakeNotices::out)
         variant.sources.res?.addGeneratedSourceDirectory(makeColours, MakeColours::out)
     }
 }

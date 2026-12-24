@@ -15,6 +15,8 @@ pub struct Note {
     pub kind: String,
     /// `None` when this device does not hold the key yet.
     pub text: Option<String>,
+    /// False while this device's own record has reached no shared place.
+    pub sent: bool,
 }
 
 /// What to show.
@@ -95,7 +97,9 @@ impl Profile {
                     .payload(&e.id)
                     .is_none_or(|p| crate::keep_history::record(&e.header.kind, p).is_none())
                 && query.as_ref().is_none_or(|q| {
-                    text_of(&e.id).is_some_and(|t| t.to_lowercase().contains(q.as_str()))
+                    // The words a person reads, not an app's data.
+                    text_of(&e.id)
+                        .is_some_and(|t| split_record(&t).0.to_lowercase().contains(q.as_str()))
                 })
         });
         // `entries` runs oldest first. A page ends before `before`.
@@ -104,6 +108,7 @@ impl Profile {
             None => entries.len(),
         };
         let start = end.saturating_sub(limit);
+        let (me, through) = (self.device_id(), self.sent_through()?);
         let notes = entries[start..end]
             .iter()
             .rev()
@@ -113,6 +118,7 @@ impl Profile {
                 ms: e.header.hlc.wall_ms,
                 kind: e.header.kind.clone(),
                 text: text_of(&e.id),
+                sent: e.header.author != me || e.header.seq <= through,
             })
             .collect();
         Ok(Notes {
@@ -120,6 +126,24 @@ impl Profile {
             total,
             more: start > 0,
         })
+    }
+
+    /// One record, when it counts.
+    pub fn note(&self, id: &EntryId) -> Result<Option<Note>, Error> {
+        let c = self.need_circle()?;
+        let (me, through) = (self.device_id(), self.sent_through()?);
+        let (_, entries) = c.newest_valid(1, |e| e.id == *id && is_note(e));
+        Ok(entries.first().map(|e| Note {
+            id: e.id,
+            author: e.header.author,
+            ms: e.header.hlc.wall_ms,
+            kind: e.header.kind.clone(),
+            text: c
+                .log()
+                .payload(&e.id)
+                .map(|p| String::from_utf8_lossy(p).into_owned()),
+            sent: e.header.author != me || e.header.seq <= through,
+        }))
     }
 
     /// The kept files that are there now, by path.

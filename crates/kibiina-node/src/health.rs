@@ -10,6 +10,7 @@ use kibiina_core::hlc::is_clock_suspect;
 use kibiina_core::ids::DeviceId;
 use kibiina_core::role::Role;
 
+use crate::people::KIND_PLACE;
 use crate::profile::{Profile, now_ms};
 
 const DAY_MS: u64 = 86_400_000;
@@ -82,9 +83,10 @@ impl Profile {
         self.waiting = waiting;
     }
 
-    /// Name where a device lives ("farm", "home", "offsite"). A note on this
-    /// device only: places are the owner's words. `who` is the start of the id,
-    /// or `me`.
+    /// Name where a device lives ("farm", "home", "offsite"): places are the
+    /// owner's words. Noted here, and said in the circle when this device may
+    /// (its own place, or any as an admin). `who` is the start of the id, or
+    /// `me`.
     pub fn set_place(&mut self, who: &str, place: &str) -> Result<DeviceId, Error> {
         let target = if who == "me" {
             self.device_id()
@@ -105,6 +107,11 @@ impl Profile {
         };
         self.store
             .kv_set(&format!("place/{}", target.to_hex()), place.as_bytes())?;
+        let mine = target == self.device_id() || self.is_admin();
+        if mine && self.circle().is_some() && self.may_write(KIND_PLACE) {
+            let said = format!("{}\n{place}", target.to_hex());
+            self.write_entry(EntryClass::Data, KIND_PLACE, said.as_bytes())?;
+        }
         Ok(target)
     }
 
@@ -228,19 +235,17 @@ impl Profile {
         let me = self.device_id();
         let last_sync = self.store.kv_get("last_sync")?.and_then(|v| be(&v));
         let last_restore = self.store.kv_get("restore_test")?.and_then(|v| be(&v));
+        let places = self.places()?;
         let mut rows = Vec::new();
         let mut replicas = Vec::new();
         for (d, m) in &c.state().members {
             if m.recovery || m.is_removed() {
                 continue;
             }
-            let place = self
-                .store
-                .kv_get(&format!("place/{}", d.to_hex()))?
-                .map_or_else(
-                    || "unnamed".to_string(),
-                    |p| String::from_utf8_lossy(&p).into_owned(),
-                );
+            let place = places
+                .get(d)
+                .cloned()
+                .unwrap_or_else(|| "unnamed".to_string());
             let seen = if *d == me {
                 last_sync
             } else {

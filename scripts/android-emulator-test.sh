@@ -137,6 +137,9 @@ if [ -n "$newer" ]; then
   step check
 fi
 
+say "a picture goes on a record and comes back whole"
+step photo
+
 # What the screen says, one node to a line. The web view's words are in it too.
 screen() {
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || return 1

@@ -31,11 +31,14 @@ pub mod listed;
 mod newer;
 pub mod peek;
 mod people;
+#[cfg(feature = "native")]
+mod photo;
 pub mod profile;
 pub mod recover;
 #[cfg(feature = "native")]
 mod reissue;
 pub mod road;
+mod sealed_keys;
 pub mod snapshot;
 #[cfg(feature = "native")]
 mod view;
