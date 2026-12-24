@@ -11,7 +11,7 @@ Reached from More and from Home when the keeper is away.
 | State | Shows |
 |-------|-------|
 | Normal | `screen.carry.{title,about,save,share}` with the size |
-| Large (over 16 MB) | `screen.carry.large`: chat apps may refuse it |
+| Large (over 16 MB) | `screen.carry.large`: chat apps may refuse it. The file holds the pictures on records, so `screen.carry.without_pictures` makes a smaller one |
 | Saving | `screen.common.progress` |
 | Saved | `screen.carry.saved` with the file name `name-date.circle` |
 | No room | `error.disk.full` |
@@ -30,7 +30,7 @@ tapping the file opens it here.
 | New records | `screen.carry.got` with the count |
 | Nothing new | `screen.carry.nothing_new` (opening the same file twice is fine) |
 | Some entries refused | `screen.carry.refused` with the count |
-| From another circle | `screen.carry.other_circle` |
+| From another circle | `error.file.other_circle` |
 | Damaged or not ours | `screen.carry.damaged` |
 | This device not in a circle | `screen.carry.join_first`, with join and get-records-back buttons |
 

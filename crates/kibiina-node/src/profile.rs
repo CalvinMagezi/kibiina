@@ -29,9 +29,8 @@ use kibiina_store::Persist;
 use kibiina_store::SqliteStore;
 #[cfg(feature = "native")]
 use kibiina_sync::private;
-use kibiina_sync::{BlindStore, DirBlindStore, Keys, MemBlindStore, StoreError, SyncReport};
+use kibiina_sync::{BlindStore, DirBlindStore, Keys, StoreError, SyncReport};
 
-use crate::bundle::{Files, decode_bundle, encode_bundle};
 use crate::code::{Invite, JoinRequest};
 use crate::newer::own_kind;
 use crate::recover::Turn;
@@ -1318,82 +1317,6 @@ impl Profile {
         Ok(self
             .noted_ms(&format!("pushed_through/{place}"))?
             .unwrap_or(0))
-    }
-
-    /// Write a bundle of everything this device holds, for sending by hand.
-    pub fn export(&self) -> Result<Vec<u8>, Error> {
-        let suite = Suite::default();
-        let c = self.need_circle()?;
-        let mem = MemBlindStore::new();
-        let authors: Vec<DeviceId> = c.log().authors().copied().collect();
-        for a in authors {
-            kibiina_sync::push(c, &a, &mem, &self.keys, &suite.crypto(), &OsEntropy)
-                .map_err(|e| Error::Storage(e.to_string()))?;
-        }
-        // A member that is owed a key finds it in the file too (ADR-0039).
-        self.leave_keys(&mem, true)?;
-        // And someone with only the words finds the way in, as in a store: the
-        // carried file is the one restore road with no server (ADR-0065). It is
-        // sealed to the recovery member, so the words are needed to open it.
-        self.publish_pointer(&mem)?;
-        let files: Files = mem
-            .names()
-            .into_iter()
-            .filter_map(|n| mem.get(&n).ok().flatten().map(|b| (n, b)))
-            .collect();
-        Ok(encode_bundle(&files))
-    }
-
-    /// Read a bundle. Everything in it goes through the same checks as a pull.
-    pub fn import(&mut self, bytes: &[u8]) -> Result<SyncReport, Error> {
-        let files = decode_bundle(bytes)?;
-        let mem = MemBlindStore::new();
-        for (name, data) in files {
-            // A name that breaks the rules is a damaged bundle, not a crash.
-            mem.put_if_absent(&name, &data)
-                .map_err(|_| Error::BadEncoding("the bundle has a bad file name"))?;
-        }
-        let suite = Suite::default();
-        let mut report = SyncReport::default();
-        let mut hints = Keys::new();
-        let mut looked = false;
-        for _ in 0..8 {
-            let mut keys = self.keys.clone();
-            for (e, k) in &hints {
-                keys.insert(*e, *k);
-            }
-            let c = self.circle_mut()?;
-            let pulled = kibiina_sync::pull(
-                c,
-                &mem,
-                &keys,
-                &suite.crypto(),
-                now_ms(),
-                &mut BTreeSet::new(),
-            )
-            .map_err(|e| Error::Storage(e.to_string()))?;
-            self.persist_new()?;
-            let mut more = self.refresh_keys()?;
-            more |= self.confirm_keys(&hints)?;
-            // A later round meets again what an earlier one stored: only the
-            // first round's duplicates are news.
-            let duplicates = if report.stored > 0 {
-                report.duplicates
-            } else {
-                pulled.duplicates
-            };
-            report.absorb(pulled);
-            report.duplicates = duplicates;
-            if !looked && self.wants_drop(report.held) {
-                looked = true;
-                hints = self.read_drops(&mem)?;
-                more |= !hints.is_empty();
-            }
-            if !more {
-                break;
-            }
-        }
-        Ok(report)
     }
 
     /// The history that counts, oldest first, with text payloads shown as text.

@@ -51,9 +51,17 @@ class CarryScreen : Screen() {
         page.main(words["screen.carry.share"], !working) {
             export { shareFile(nav, it, "application/octet-stream", words["screen.carry.share"]) }
         }
+        // Pictures are what makes it big.
+        if (large && !working && "photos" in nav.features) {
+            page.quiet(words["screen.carry.without_pictures"]) {
+                export(pictures = false) {
+                    shareFile(nav, it, "application/octet-stream", words["screen.carry.share"])
+                }
+            }
+        }
     }
 
-    private fun export(then: (File) -> Unit) {
+    private fun export(pictures: Boolean = true, then: (File) -> Unit) {
         if (working) return
         working = true
         said = null
@@ -63,7 +71,7 @@ class CarryScreen : Screen() {
         folder.deleteRecursively()
         folder.mkdirs()
         val to = File(folder, carryName(nav.status?.optString("circle_name").orEmpty(), System.currentTimeMillis()))
-        ask("transfer.export", JSONObject().put("to", to.path)) { r ->
+        ask("transfer.export", JSONObject().put("to", to.path).put("pictures", pictures)) { r ->
             working = false
             when (r) {
                 is Reply.Ok -> {

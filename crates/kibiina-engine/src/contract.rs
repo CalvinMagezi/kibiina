@@ -459,9 +459,9 @@ pub const COMMANDS: &[Command] = commands! {
         -> SETTINGS, [],
         "Change some settings. A limit of 0 is no limit.";
 
-    "transfer.export" => [req("to", Type::Str)]
+    "transfer.export" => [req("to", Type::Str), opt("pictures", Type::Bool)]
         -> &[req("bytes", Type::Uint), req("records", Type::Uint)], ["progress"],
-        "Write a `.circle` file to carry.";
+        "Write a `.circle` file to carry. It holds the pictures on records that are here, unless `pictures` is false.";
     "transfer.import" => [req("from", Type::Str)] -> &[req("new_records", Type::Uint)], ["progress"],
         "Read a `.circle` file.";
     "transfer.readable" => [req("to", Type::Str)]
@@ -605,6 +605,7 @@ pub const ERRORS: &[ErrorCode] = errors! {
     "file.not_allowed" => [], "The system would not let the engine read or write there.";
     "file.too_large" => [], "Larger than the engine takes.";
     "file.exists" => [], "Something of that name is there; nothing is written over.";
+    "file.other_circle" => [], "The file holds another circle's records.";
     "clock.wrong" => [], "This device's clock cannot be right.";
     "app.unknown" => [], "No such app.";
     "app.needs_publisher" => [], "Compare the publisher's fingerprint first.";

@@ -881,6 +881,42 @@ fn a_photo_on_a_record_travels_to_another_device() {
     std::fs::remove_dir_all(&shared).unwrap();
     let again = b.ok("records.photo", &format!(r#"{{"id":"{id}"}}"#));
     assert_eq!(str_of(&again, "path"), str_of(&whole, "path"));
+
+    // With no shared place at all, a carried file takes the picture (G-840).
+    let mut second = picture.clone();
+    second.extend_from_slice(b"another day");
+    std::fs::write(&at, &second).unwrap();
+    let id = str_of(&a.ok("records.add", &ask(&at, &thumb)), "id").to_string();
+    let file = dir.join("carried.circle");
+    let small = dir.join("small.circle");
+    let whole_bytes = int_of(
+        &a.ok("transfer.export", &format!(r#"{{"to":{}}}"#, q(&file))),
+        "bytes",
+    );
+    let small_bytes = int_of(
+        &a.ok(
+            "transfer.export",
+            &format!(r#"{{"to":{},"pictures":false}}"#, q(&small)),
+        ),
+        "bytes",
+    );
+    assert!(
+        whole_bytes > small_bytes + 200_000,
+        "{whole_bytes} {small_bytes}"
+    );
+    b.ok("transfer.import", &format!(r#"{{"from":{}}}"#, q(&file)));
+    let got = b.ok("records.photo", &format!(r#"{{"id":"{id}"}}"#));
+    assert_eq!(std::fs::read(str_of(&got, "path")).unwrap(), second);
+
+    // Another circle's file is named as such, not "nothing new" (G-557).
+    let mut c = Engine::start(&dir.join("c"));
+    c.ok("engine.unlock", KEY);
+    found(&mut c);
+    assert_eq!(
+        c.code("transfer.import", &format!(r#"{{"from":{}}}"#, q(&file))),
+        "file.other_circle"
+    );
+    c.stop();
     a.stop();
     b.stop();
     std::fs::remove_dir_all(&dir).unwrap();

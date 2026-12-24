@@ -8,11 +8,15 @@ use std::collections::BTreeSet;
 use std::fs;
 
 use kibiina_core::Error;
+use kibiina_core::crypto::Hasher;
 use kibiina_core::entry::EntryClass;
 use kibiina_core::hex;
+use kibiina_core::ids::Epoch;
+use kibiina_crypto::Suite;
 use kibiina_sync::BlindStore;
 
-use crate::blob::{BlobRef, SealedChunks};
+use crate::blob::{BlobRef, LABEL_BLOB_CHUNK, SealedChunks};
+use crate::bundle::Files;
 use crate::keep::write_atomic;
 use crate::profile::{Profile, io};
 
@@ -43,6 +47,55 @@ impl Profile {
             Some(sealed) => self.blob_open(blob, &sealed).map(Some),
             None => Ok(None),
         }
+    }
+
+    /// The pieces on this device that a record names, under the names a store
+    /// would give them, for a carried file.
+    pub(crate) fn pieces_to_carry(&self) -> Result<Files, Error> {
+        let named = self.named_elsewhere();
+        let mut files = Files::new();
+        for epoch in 0..=self.need_circle()?.state().epoch.0 {
+            let Ok(dir) = self.blob_dir(Epoch(epoch)) else {
+                continue; // a key this device never held
+            };
+            let stash = self.stash_dir(Epoch(epoch));
+            for name in &named {
+                if let Ok(bytes) = fs::read(stash.join(name)) {
+                    files.push((format!("{dir}{name}"), bytes));
+                }
+            }
+        }
+        Ok(files)
+    }
+
+    /// Keep the pieces a carried file brought, when a record here names them
+    /// and the bytes are what the name says. Anything else is left: a file
+    /// from a stranger must not fill the disk.
+    pub(crate) fn take_pieces(&self, files: &Files) -> Result<(), Error> {
+        let suite = Suite::default();
+        let named = self.named_elsewhere();
+        let dirs: Vec<(Epoch, String)> = (0..=self.need_circle()?.state().epoch.0)
+            .filter_map(|e| Some((Epoch(e), self.blob_dir(Epoch(e)).ok()?)))
+            .collect();
+        for (path, bytes) in files {
+            let Some((epoch, name)) = dirs
+                .iter()
+                .find_map(|(e, dir)| path.strip_prefix(dir.as_str()).map(|n| (*e, n)))
+            else {
+                continue;
+            };
+            let honest = named.contains(name)
+                && hex::encode(&suite.hasher.hash(LABEL_BLOB_CHUNK, &[bytes])) == name;
+            if honest {
+                let stash = self.stash_dir(epoch);
+                fs::create_dir_all(&stash).map_err(io)?;
+                let at = stash.join(name);
+                if !at.is_file() {
+                    write_atomic(&at, bytes)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// The names of pieces that something other than a kept file points at: a

@@ -17,7 +17,7 @@ The farm and estate apps need pictures: a page of an old record book, a sick ani
 ## Consequences
 
 - A record with a picture is about 10 to 20 KB more in the log than a plain one, so a slow link shows the list before any picture arrives.
-- A picture carried in a `.circle` file is the tiny one (G-840).
+- A `.circle` file takes the pictures on records that are on the device, sealed, under the names a store would give them. An import keeps only the pieces a record names and whose bytes match the name. An older build passes them by.
 - The computer app shows pictures in the computer's own viewer and does not add them.
 - Old records naming pieces keep those pieces in a keeper for good. Removing a picture is not built.
 - Search reads a record's words, not the data after them.

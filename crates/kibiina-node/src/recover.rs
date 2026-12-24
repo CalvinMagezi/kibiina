@@ -1159,6 +1159,8 @@ impl Profile {
             ),
             other => other,
         })?;
+        #[cfg(feature = "native")]
+        self.take_pieces(&files)?;
         // Nothing has left this device, so it has not synced.
         self.store.kv_set("last_sync", &[])?;
         let held: std::collections::BTreeSet<String> =

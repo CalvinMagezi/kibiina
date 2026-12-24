@@ -67,7 +67,12 @@ pub(crate) fn export(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure>
         return Err(Failure::new("file.exists"));
     }
     cx.progress("write");
-    let bytes = prof.export().map_err(|e| fail::of(&e))?;
+    let bytes = if super::flag(p, "pictures") == Some(false) {
+        prof.export_without_pictures()
+    } else {
+        prof.export()
+    }
+    .map_err(|e| fail::of(&e))?;
     let records = count(prof)?;
     write_carried(&to, &bytes).map_err(|e| fail::file(&e))?;
     Ok(Json::obj([
@@ -82,6 +87,9 @@ pub(crate) fn import(w: &mut Worker, cx: &Cx, p: &Json) -> Result<Json, Failure>
     let prof = circle(w)?;
     cx.progress("check");
     let before = count(prof)?;
+    if prof.bundle_is_foreign(&bytes).map_err(|e| fail::of(&e))? {
+        return Err(Failure::new("file.other_circle"));
+    }
     prof.import(&bytes).map_err(|e| fail::of(&e))?;
     let new = count(prof)?.saturating_sub(before);
     if new > 0 {
