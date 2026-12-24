@@ -476,6 +476,8 @@
   "screen.about.title": "Ebikwata ku app",
   "screen.about.version": "Vaasoni {version}",
   "screen.about.licences": "Layisinsi",
+  "screen.about.other_software": "Sofutiweya w'abalala",
+  "screen.about.more_text": "Laga ebisingawo",
   "screen.about.what": "Ebiwandiiko ebikuumibwa awamu essimu zammwe, awatali kkampuni wakati.",
   "screen.damaged.export": "Tereka ebisobola okusomebwa",
   "screen.damaged.restore": "Komyawo ebiwandiiko byange",

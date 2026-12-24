@@ -197,6 +197,7 @@ class SmokeInstrumentation : Instrumentation() {
             "delete" to { DeleteScreen() },
             "about" to { AboutScreen() },
             "licences" to { LicencesScreen() },
+            "other_software" to { OtherSoftwareScreen() },
             "damaged" to { DamagedScreen() },
         )
         for ((name, make) in screens) {

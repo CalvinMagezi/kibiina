@@ -19,6 +19,7 @@ on:
       - 'scripts/android-emulator-test.sh'
       - 'examples/milk-log/**'
       - 'scripts/gradle.sh'
+      - 'scripts/notices.py'
       - '.github/workflows/app.yml'
   # A pull request is built only when it changes the apps or how they are built. Changes to the
   # crates are built once they reach main, which keeps the shared runner queue short.
@@ -33,6 +34,7 @@ on:
       - 'scripts/android-emulator-test.sh'
       - 'examples/milk-log/**'
       - 'scripts/gradle.sh'
+      - 'scripts/notices.py'
       - '.github/workflows/app.yml'
   workflow_dispatch:
 
@@ -70,9 +72,9 @@ jobs:
             # The checkout is the pull request merged into its base: its first parent is the base.
             files="$(git diff --name-only HEAD^1 HEAD)"
             shared='^(Cargo\.lock|\.github/workflows/app\.yml|apps/(strings|design)/)'
-            droid='^apps/android/|^examples/milk-log/|^scripts/(build-android-engine|android-emulator-test|gradle|build-number)\.sh$'
+            droid='^apps/android/|^examples/milk-log/|^scripts/(build-android-engine|android-emulator-test|gradle|build-number)\.sh$|^scripts/notices\.py$'
             grep -qE "$shared|$droid" <<<"$files" || android=false
-            grep -qE "$shared|^apps/desktop/|^scripts/(package\.sh|build-number\.sh|windows-install-test\.ps1)$" <<<"$files" || desktop=false
+            grep -qE "$shared|^apps/desktop/|^scripts/(package\.sh|build-number\.sh|windows-install-test\.ps1|notices\.py)$" <<<"$files" || desktop=false
           fi
           echo "android=$android" >> "$GITHUB_OUTPUT"
           echo "desktop=$desktop" >> "$GITHUB_OUTPUT"

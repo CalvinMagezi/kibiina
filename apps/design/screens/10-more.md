@@ -141,3 +141,5 @@ Uninstalling the app deletes the local copy too; Android backup of app data is o
 ## About `about`
 
 `screen.about.{title,version,licences,what}`: version, licences (offline), one line on what Kibiina is.
+The licences screen ends with `screen.about.other_software`: the licences of the software inside the
+engine, made at build time (`scripts/notices.py`), shown a page at a time (`screen.about.more_text`).

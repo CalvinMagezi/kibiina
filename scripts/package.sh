@@ -83,6 +83,13 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$name" "$out"
 cp "$bin" LICENSE-MIT LICENSE-APACHE docs/INSTALL.md "$stage/$name/"
+# What others' licences ask to travel with the program (G-613).
+chips=("$target")
+[ "$target" = universal-apple-darwin ] && chips=(aarch64-apple-darwin x86_64-apple-darwin)
+targets=()
+for t in "${chips[@]}"; do targets+=(--target "$t"); done
+"$(command -v python3 || command -v python)" -I scripts/notices.py --package kibiina-cli \
+  "${targets[@]}" --out "$stage/$name/THIRD-PARTY-NOTICES.txt"
 cp scripts/device-smoke.sh "$stage/$name/kibiina-device-check"
 cp scripts/hub-service.sh "$stage/$name/kibiina-hub-service"
 # The lab kit travels with the command, so a lab needs no clone and no second download.

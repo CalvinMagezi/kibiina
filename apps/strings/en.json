@@ -476,6 +476,8 @@
   "screen.about.title": "About",
   "screen.about.version": "Version {version}",
   "screen.about.licences": "Licences",
+  "screen.about.other_software": "Software by others",
+  "screen.about.more_text": "Show more",
   "screen.about.what": "Records kept together by your own phones, with no company in the middle.",
   "screen.damaged.export": "Save what can be read",
   "screen.damaged.restore": "Get my records back",
