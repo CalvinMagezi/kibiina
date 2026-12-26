@@ -283,6 +283,31 @@ To build the site:
 A new version installed while the server runs is served at once. Nobody's
 browser confirms it, so look at the site and use `app rollback` if it is wrong.
 
+### More than one device serving it
+
+A site can stay up when one device is off, if several serve it. Put each device
+in the circle, install the site on each once with the publisher's pin, and run
+`app serve --public-host` on each. Whatever ends TLS in front of them has to
+send a visitor to one that is awake (`hq edge` does this when a name lists
+several devices).
+
+So that a release reaches them all by itself, run this beside the server on
+each device:
+
+```sh
+while true; do
+  kibiina sync
+  kibiina app update --app site
+  sleep 300
+done
+```
+
+A new release is then put into the circle once (`app put`, then `sync`) and each
+device serves it within about five minutes. Add `--yes` to `app update` to fetch
+over a road that costs data without being asked. Devices do not change at the
+same moment, so for a few minutes a visitor can get a page from one version and
+a file from another. Reload fixes it.
+
 ## When an update goes wrong
 
 - **The new version does not start.** Open it a few times, about half a minute apart. The old one comes back by the fourth time, with no signal. `kibiina app status` says which version was put aside. `app serve` must be running.
