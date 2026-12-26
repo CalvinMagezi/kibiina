@@ -897,7 +897,17 @@ fn a_photo_on_a_record_travels_to_another_device() {
     let whole = b.ok("records.photo", &format!(r#"{{"id":"{id}"}}"#));
     assert_eq!(std::fs::read(str_of(&whole, "path")).unwrap(), picture);
     // Once here it needs no shared place.
-    std::fs::remove_dir_all(&shared).unwrap();
+    // A background round may still be writing there, and the removal then fails
+    // (seen on Windows, G-854). Start no new round and wait out the last one.
+    a.ok("sync.pause", "{}");
+    b.ok("sync.pause", "{}");
+    for left in (0..100).rev() {
+        match std::fs::remove_dir_all(&shared) {
+            Ok(()) => break,
+            Err(_) if left > 0 => std::thread::sleep(std::time::Duration::from_millis(100)),
+            Err(e) => panic!("{e}"),
+        }
+    }
     let again = b.ok("records.photo", &format!(r#"{{"id":"{id}"}}"#));
     assert_eq!(str_of(&again, "path"), str_of(&whole, "path"));
 
