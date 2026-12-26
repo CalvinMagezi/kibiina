@@ -11,6 +11,7 @@ pub mod install;
 pub mod keyfile;
 mod pack;
 pub mod page;
+mod public;
 pub mod sandbox;
 mod sealed;
 pub mod secrets;

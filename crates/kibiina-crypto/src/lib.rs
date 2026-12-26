@@ -27,6 +27,13 @@ use kibiina_core::ids::DeviceId;
 use kibiina_core::suite::{SUITE_HYBRID, SUITE_X25519};
 use sha2::{Digest, Sha256};
 
+/// Plain SHA-256, with no domain label. Only for formats that others define,
+/// such as the hash of a script in a web page's policy. Everything of our own
+/// uses [`Sha256Hasher`].
+pub fn sha256(bytes: &[u8]) -> [u8; 32] {
+    Sha256::digest(bytes).into()
+}
+
 /// SHA-256 with domain labels.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Sha256Hasher;

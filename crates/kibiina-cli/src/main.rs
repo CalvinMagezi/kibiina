@@ -306,7 +306,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--pin" => a.pin = Some(value()?),
             "--allow-secret" => a.allow_secrets.push(value()?),
             "--app" | "--version" | "--key" | "--entry" | "--port" | "--prev" | "--last-good"
-            | "--witness" | "--need" | "--same-as" => {
+            | "--witness" | "--need" | "--same-as" | "--public-host" => {
                 a.app_opts.push((flag.to_string(), value()?));
             }
             "--role" => a.role = value()?,

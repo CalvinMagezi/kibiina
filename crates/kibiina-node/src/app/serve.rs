@@ -18,6 +18,9 @@
 //! under `/.kibiina/` that name the release: "opening" and "started"
 //! (`trial.rs`). They need a header of our own, which a page from another
 //! origin cannot send without a preflight this server refuses.
+//!
+//! None of that holds for a website, whose visitors are strangers. Public
+//! serving is a separate road through this server (`public.rs`, ADR-0070).
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -25,10 +28,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::install::{Installed, Installer, Refusal};
 use super::page::{START_PATH, WORKER_PATH, remove_worker_script, start_script, worker_script};
+use super::public;
 use super::sandbox::{self, Sandbox};
 use super::sealed;
 use super::trial::Opening;
@@ -36,6 +40,8 @@ use crate::keep::write_atomic;
 
 const MAX_HEAD: usize = 16 << 10;
 const MAX_CONNECTIONS: usize = 16;
+/// How long a stranger has to send the request head.
+const PUBLIC_HEAD_TIME: Duration = Duration::from_secs(10);
 /// The page may run only scripts that are files of the signed release (no
 /// inline script, no `eval`), so text from another device that reaches the page
 /// as HTML cannot run. Styles may be inline, pictures may be data or blob
@@ -89,7 +95,7 @@ pub fn remember_port(root: &Path, app: &str, port: u16) -> Result<(), Refusal> {
         .map_err(|e| Refusal::Disk(format!("{e:?}")))
 }
 
-struct Shared {
+pub(super) struct Shared {
     root: PathBuf,
     app: String,
     port: u16,
@@ -100,6 +106,8 @@ struct Shared {
     trial: Mutex<()>,
     /// Set when this server runs the app inside the Kibiina app (ADR-0058).
     sandbox: Option<Arc<Sandbox>>,
+    /// Set when visitors are strangers: the host names they may ask for.
+    public: Option<Vec<String>>,
 }
 
 /// A running server. Dropping it stops it.
@@ -112,7 +120,24 @@ pub struct Server {
 impl Server {
     /// Start on `127.0.0.1:port` (0 picks a free port).
     pub fn start(root: PathBuf, app: &str, port: u16) -> std::io::Result<Self> {
-        Self::serve(root, app, port, None)
+        Self::serve(root, app, port, None, None)
+    }
+
+    /// Serve a website to strangers, for a forwarder on this machine that
+    /// ends TLS for `hosts` (ADR-0070). Still the loopback address only.
+    pub fn start_public(
+        root: PathBuf,
+        app: &str,
+        port: u16,
+        hosts: &[String],
+    ) -> std::io::Result<Self> {
+        if hosts.is_empty() || !hosts.iter().all(|h| public::is_host_name(h)) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "a public host is a lower case name such as example.com, with no port",
+            ));
+        }
+        Self::serve(root, app, port, None, Some(hosts.to_vec()))
     }
 
     /// The same for an app inside the Kibiina app: no network for its pages,
@@ -123,7 +148,7 @@ impl Server {
         port: u16,
         sandbox: Arc<Sandbox>,
     ) -> std::io::Result<Self> {
-        Self::serve(root, app, port, Some(sandbox))
+        Self::serve(root, app, port, Some(sandbox), None)
     }
 
     fn serve(
@@ -131,7 +156,13 @@ impl Server {
         app: &str,
         port: u16,
         sandbox: Option<Arc<Sandbox>>,
+        public: Option<Vec<String>>,
     ) -> std::io::Result<Self> {
+        let most = if public.is_some() {
+            public::MAX_CONNECTIONS
+        } else {
+            MAX_CONNECTIONS
+        };
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         listener.set_nonblocking(true)?;
         let addr = listener.local_addr()?;
@@ -144,6 +175,7 @@ impl Server {
             cache: Mutex::new(None),
             trial: Mutex::new(()),
             sandbox,
+            public,
         });
         let s = Arc::clone(&shared);
         let handle = std::thread::spawn(move || {
@@ -156,7 +188,7 @@ impl Server {
                         if conn.set_nonblocking(false).is_err() {
                             continue;
                         }
-                        if s.open.fetch_add(1, Ordering::SeqCst) >= MAX_CONNECTIONS {
+                        if s.open.fetch_add(1, Ordering::SeqCst) >= most {
                             s.open.fetch_sub(1, Ordering::SeqCst);
                             continue; // too many at once: drop it
                         }
@@ -201,7 +233,7 @@ impl Drop for Server {
     }
 }
 
-fn content_type(path: &str) -> &'static str {
+pub(super) fn content_type(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or("") {
         "html" | "htm" => "text/html; charset=utf-8",
         "js" | "mjs" => "text/javascript; charset=utf-8",
@@ -243,7 +275,7 @@ fn reply(
 }
 
 /// The running version, read again only when the `state` file changed.
-fn running(s: &Shared) -> Result<Option<Installed>, Refusal> {
+pub(super) fn running(s: &Shared) -> Result<Option<Installed>, Refusal> {
     let inst = Installer::open(&s.root, &s.app)?;
     let mut state = std::fs::read(s.root.join(&s.app).join("state")).unwrap_or_default();
     state.extend(std::fs::read(s.root.join(&s.app).join("trial")).unwrap_or_default());
@@ -260,12 +292,21 @@ fn running(s: &Shared) -> Result<Option<Installed>, Refusal> {
     Ok(now)
 }
 
+pub(super) fn installer(s: &Shared) -> Result<Installer, Refusal> {
+    Installer::open(&s.root, &s.app)
+}
+
 fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
     conn.set_read_timeout(Some(Duration::from_secs(5)))?;
     conn.set_write_timeout(Some(Duration::from_secs(10)))?;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 2048];
+    let began = Instant::now();
     while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+        // A stranger sending a byte at a time may not hold a place for good.
+        if s.public.is_some() && began.elapsed() > PUBLIC_HEAD_TIME {
+            return Ok(());
+        }
         if buf.len() > MAX_HEAD {
             return reply(
                 &mut conn,
@@ -305,6 +346,14 @@ fn handle(s: &Shared, mut conn: TcpStream) -> std::io::Result<()> {
             .find(|(k, _)| k == name)
             .map(|(_, v)| v.as_str())
     };
+    if let Some(hosts) = &s.public {
+        let request = public::Request {
+            method,
+            target,
+            headers: &headers,
+        };
+        return public::answer(s, hosts, &mut conn, &request);
+    }
     let head_only = method == "HEAD";
     let word = match target {
         "/.kibiina/started" | "/.kibiina/starting" if method == "POST" => Some(target),
@@ -609,7 +658,7 @@ fn take_word(s: &Shared, started: bool, id: [u8; 32]) -> Result<bool, Refusal> {
 
 /// `%20` and friends, so a name with a space or a letter outside ASCII is
 /// found (G-373). The result is only ever compared with the signed list.
-fn percent_decode(path: &str) -> Option<String> {
+pub(super) fn percent_decode(path: &str) -> Option<String> {
     let mut out = Vec::with_capacity(path.len());
     let mut bytes = path.bytes();
     while let Some(b) = bytes.next() {

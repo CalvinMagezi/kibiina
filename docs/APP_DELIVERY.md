@@ -251,6 +251,38 @@ window.kibiinaStarted?.();
 - Keep to the limits: 1,000 files, 64 MiB, 32 MiB a file (G-236). The worker keeps a second copy in the browser (G-378).
 - Keep data in the app's own circle, not in the bundle (ADR-0035 point 4).
 
+## A public website (ADR-0070)
+
+`app serve` is for the person holding the device. To put a site in front of
+strangers, name the host it answers to:
+
+```sh
+kibiina app pack ./out --app site --version 1 --key publisher.key --out site-1.kibapp
+kibiina app install site-1.kibapp --pin <fingerprint>
+kibiina app serve --app site --public-host example.com --public-host www.example.com --port 8790
+```
+
+It still listens on `127.0.0.1` only. Something on the same machine must end TLS
+and pass requests to that port: `hq edge` with the port listed under
+`edge_apps`, or any TLS proxy. Visitors can only read. No worker is put in
+their browser.
+
+To build the site:
+
+- Export it as plain files. For Next.js set `output: "export"` and
+  `images.unoptimized`, and mark `icon`, `apple-icon`, `opengraph-image`,
+  `robots` and `sitemap` with `export const dynamic = "force-static"`.
+  Redirects written in the server's config do not survive an export.
+- To save visitors' data, put a `.br` or `.gz` copy beside each large text file
+  before packing.
+- Inline scripts in pages work. Inline `onclick` handlers do not.
+- The pages may not load scripts, pictures, fonts or frames from other sites.
+- The note from `app pack` about "when it has started" can be ignored for a
+  website.
+
+A new version installed while the server runs is served at once. Nobody's
+browser confirms it, so look at the site and use `app rollback` if it is wrong.
+
 ## When an update goes wrong
 
 - **The new version does not start.** Open it a few times, about half a minute apart. The old one comes back by the fourth time, with no signal. `kibiina app status` says which version was put aside. `app serve` must be running.
