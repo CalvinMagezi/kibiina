@@ -830,7 +830,18 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                 .transpose()?;
             let port = choose_port(&apps, inst.app(), asked).map_err(|x| x.to_string())?;
             let before = remembered_port(&apps, inst.app());
-            let srv = Server::start(apps.clone(), inst.app(), port).map_err(|x| {
+            let hosts: Vec<String> = a
+                .app_opts
+                .iter()
+                .filter(|(k, _)| k == "--public-host")
+                .map(|(_, v)| v.to_ascii_lowercase())
+                .collect();
+            let srv = if hosts.is_empty() {
+                Server::start(apps.clone(), inst.app(), port)
+            } else {
+                Server::start_public(apps.clone(), inst.app(), port, &hosts)
+            }
+            .map_err(|x| {
                 format!("could not listen on port {port}: {x}. It may be running already")
             })?;
             let port = srv.addr().port();
@@ -840,10 +851,16 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
                 );
             }
             remember_port(&apps, inst.app(), port).map_err(|x| x.to_string())?;
-            println!(
-                "Open http://localhost:{} in the browser on this device. Only this device can reach it. Press Ctrl-C to stop.",
-                srv.addr().port()
-            );
+            if hosts.is_empty() {
+                println!(
+                    "Open http://localhost:{port} in the browser on this device. Only this device can reach it. Press Ctrl-C to stop."
+                );
+            } else {
+                println!(
+                    "Public site for {} on port {port}. Point a forwarder on this device at that port. Anyone who reaches the name can read every file in the release. Press Ctrl-C to stop.",
+                    hosts.join(" and ")
+                );
+            }
             srv.wait();
             Ok(())
         }
@@ -869,6 +886,9 @@ pub fn run_offline(home: &Path, a: &Args) -> Result<(), String> {
             println!("kibiina app update --app NAME [--pin FP] (from the circle)");
             println!("kibiina app share-publisher --app NAME   (admin: so joiners need no --pin)");
             println!("kibiina app status | rollback | clean | serve --app NAME [--port N]");
+            println!(
+                "kibiina app serve --app NAME --public-host example.com   (a website, behind a forwarder)"
+            );
             Ok(())
         }
         other => Err(format!("unknown app command {other:?}; try `kibiina app`")),

@@ -68,5 +68,6 @@ says it supersedes the old one.
 | 0067 | An admin can hand the publisher's fingerprint to the circle | accepted, adds to 0033 |
 | 0068 | Sealed circle apps run where there is no window | accepted, adds to 0058 |
 | 0069 | Photos on records from the app | accepted, follows 0016 |
+| 0070 | Serving a website to strangers, behind a forwarder on the same machine | proposed, adds to 0034 |
 
 Format: Context, Decision, Consequences, and what would make us revisit.
