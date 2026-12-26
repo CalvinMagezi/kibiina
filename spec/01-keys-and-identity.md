@@ -48,6 +48,8 @@ with it.
 | `circle/v0/recovery-keys` | Deriving the recovery key pair. The Argon2id salt, and with `/sign` and `/agree` the two HKDF info strings |
 | `circle/v0/blob-key` | Per-blob encryption key, nonces, content hash and the blob directory tag (spec 07) |
 | `circle/v0/blob-chunk` | The name of a sealed blob chunk |
+| `circle/v0/keep-big` | What identifies a file kept as parts: its size and each part's hash (ADR-0036, ADR-0071) |
+| `circle/v0/db-cut` | The keyed table that says where a database dump is cut into parts (ADR-0071) |
 | `circle/v0/checkpoint` | Checkpoint hash |
 | `circle/v0/invite-check` | Four-byte check on request and invite codes (typo detection, not security) |
 | `circle/v0/key-check` | The check that names an epoch key in a control entry (spec 02) |

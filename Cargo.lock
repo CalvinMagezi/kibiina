@@ -913,6 +913,7 @@ dependencies = [
  "kibiina-qr",
  "kibiina-sync",
  "rpassword",
+ "rusqlite",
  "rustix",
 ]
 

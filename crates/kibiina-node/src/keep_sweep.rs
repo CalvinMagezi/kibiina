@@ -298,8 +298,10 @@ impl Profile {
         if !r.blocked.is_empty() {
             return Ok(r); // a sweep that cannot be sure removes nothing
         }
-        // A picture on a record can be the same bytes as an old kept file.
+        // A picture on a record can be the same bytes as an old kept file, and
+        // so can a part of a kept database.
         let named = self.named_elsewhere();
+        keep.extend(self.db_piece_names(&[&store])?);
 
         // One retired version at a time, so memory stays near one version's
         // pieces. Parts go before the manifest, so a cut sweep never leaves
@@ -395,6 +397,9 @@ impl Profile {
             into.extend(n.manifest);
         }
         let named = self.named_elsewhere();
+        if !gone.is_empty() {
+            needed.extend(self.db_piece_names(&[])?);
+        }
         gone.retain(|name| !needed.contains(name) && !is_named(&named, name));
         Ok(gone)
     }

@@ -71,3 +71,4 @@ says it supersedes the old one.
 | 0070 | Serving a website to strangers, behind a forwarder on the same machine | proposed, adds to 0034 |
 
 Format: Context, Decision, Consequences, and what would make us revisit.
+| 0071 | A database is kept as snapshots with one home, which a person moves | proposed, built on 0036 |

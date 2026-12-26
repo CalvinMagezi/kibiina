@@ -26,7 +26,8 @@ A blob is at most 32 MiB. A folder keeper that must hold a bigger file (a backup
 cuts it into parts of 32 MiB, seals each as a blob and stores a list of the parts
 in one more blob, the manifest. The entry carries the manifest's reference and a
 hash over every part's content hash. This is the app's layer, not the protocol's
-(ADR-0004, ADR-0036). The cap there is 16 GiB. Nothing in this spec changes.
+(ADR-0004, ADR-0036). The cap there is 16 GiB. Copies of a database use the same
+manifest with smaller parts (ADR-0071). Nothing in this spec changes.
 
 ## Behaviour
 

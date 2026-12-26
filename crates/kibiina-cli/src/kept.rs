@@ -224,6 +224,10 @@ pub fn list(p: &Profile) -> Result<(), String> {
     for r in &rows {
         // A kept-file record is a list of piece names. Say what happened
         // instead (G-320).
+        // Records of kept databases are piece names too: `db list` shows them.
+        if r.kind.starts_with("kibiina.db.") {
+            continue;
+        }
         let text = match record(&r.kind, r.text.as_bytes()) {
             Some(Record::Note) => continue,
             Some(Record::Saved { path, size }) => {

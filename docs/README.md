@@ -11,6 +11,7 @@ Pick the line that sounds like you.
 | A coding session (human or AI) picking this up cold | `../CLAUDE.md`, `HANDOVER.md`, `NEXT.md` |
 | Reviewing the security | `THREAT_MODEL.md`, `RED-TEAM-2026-12.md`, `../SECURITY.md`, `adr/0006-*`, `../spec/` |
 | Building an app on top | `CONSUMERS.md`, `IDEAS.md`, `ESTATE.md`, `../spec/README.md`, `../packages/kibiina-web` |
+| Keeping an app's database on your own devices | `DATABASES.md`, `HUB.md` |
 | Choosing where the app page and backups live | `HOSTING.md`, `HUB.md` |
 | Cutting a release | `RELEASING.md` |
 | Working on the Kibiina app | `app/PLAN.md`, `app/SCREENS.md`, `app/ENGINE_CONTRACT.md`, `app/DEPENDENCIES.md`, `app/DESKTOP_TOOLKIT.md`, `adr/0050-*` |
@@ -32,6 +33,7 @@ Pick the line that sounds like you.
 | `LAB-RUN-1.md` | the first morning on real devices: commands, expected output, time budgets, where results go |
 | `RELEASING.md` | how a release is made and what it does not yet promise |
 | `HOSTING.md` | where the static page and the blind store can live |
+| `DATABASES.md` | keeping an app's database in a circle, and bringing it up on another device |
 | `HUB.md` | the hub: one command to serve a circle's sealed files to other devices, and how it stays safe on a poor road |
 | `APP_DELIVERY.md` | hosting an app in a circle: signed releases, three roads, an installer that switches in one step and goes back, and the app served from the device's own storage (proposed, ADR-0033 to 0035) |
 | `PILOT-UGANDA.md` | a plan for the first field pilot in Uganda: three candidates ranked, the numbers that would prove it, the risks, and what must be built or measured first |

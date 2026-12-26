@@ -197,7 +197,12 @@ pub(crate) fn decode(payload: &[u8]) -> Result<Decoded, Error> {
 }
 
 fn encode_manifest(parts: &[BlobRef]) -> Vec<u8> {
-    let mut s = format!("{MANIFEST_MAGIC}\n");
+    encode_parts(MANIFEST_MAGIC, parts)
+}
+
+/// A list of parts, under the first line that says what kind of list it is.
+pub(crate) fn encode_parts(magic: &str, parts: &[BlobRef]) -> Vec<u8> {
+    let mut s = format!("{magic}\n");
     for p in parts {
         s.push_str(&format!(
             "part {} {} {}\n",
@@ -228,9 +233,21 @@ pub(crate) fn decode_manifest(bytes: &[u8], big: &BigRef) -> Result<Vec<BlobRef>
 /// The shape of a manifest for a file of `total` bytes: parts of the right
 /// size, adding up to the total. The hashes are checked by [`decode_manifest`].
 pub(crate) fn parse_manifest(bytes: &[u8], total: u64) -> Result<Vec<BlobRef>, Error> {
+    parse_parts(bytes, MANIFEST_MAGIC, total, PART_BYTES, PART_BYTES)
+}
+
+/// [`parse_manifest`] for a list whose parts are `min` to `max` bytes long,
+/// the last one any size up to `max`.
+pub(crate) fn parse_parts(
+    bytes: &[u8],
+    magic: &str,
+    total: u64,
+    min: usize,
+    max: usize,
+) -> Result<Vec<BlobRef>, Error> {
     let text = std::str::from_utf8(bytes).map_err(|_| bad())?;
     let mut lines = text.strip_suffix('\n').ok_or_else(bad)?.split('\n');
-    if lines.next() != Some(MANIFEST_MAGIC) {
+    if lines.next() != Some(magic) {
         return Err(bad());
     }
     let mut parts: Vec<BlobRef> = Vec::new();
@@ -240,13 +257,13 @@ pub(crate) fn parse_manifest(bytes: &[u8], total: u64) -> Result<Vec<BlobRef>, E
         let size: u64 = f.next().ok_or_else(bad)?.parse().map_err(|_| bad())?;
         let epoch: u32 = f.next().ok_or_else(bad)?.parse().map_err(|_| bad())?;
         let content = hex::decode_array::<32>(f.next().ok_or_else(bad)?)?;
-        if f.next().is_some() || size == 0 || size > PART_BYTES as u64 {
+        if f.next().is_some() || size == 0 || size > max as u64 {
             return Err(bad());
         }
-        // Every part but the last is full, so a hostile list cannot hide a
-        // short part, and the part count is bounded by the total.
-        if parts.last().is_some_and(|p| p.size != PART_BYTES as u64)
-            || parts.len() as u64 >= total.div_ceil(PART_BYTES as u64)
+        // Every part but the last is at least `min`, so a hostile list cannot
+        // hide short parts, and the part count is bounded by the total.
+        if parts.last().is_some_and(|p| p.size < min as u64)
+            || parts.len() as u64 >= total.div_ceil(min as u64)
         {
             return Err(bad());
         }

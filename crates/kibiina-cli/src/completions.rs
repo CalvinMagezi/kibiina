@@ -13,6 +13,8 @@ const OPTIONS: &[&str] = &[
     "--prune",
     "--every",
     "--out",
+    "--sqlite",
+    "--version",
 ];
 
 fn names() -> Vec<&'static str> {
