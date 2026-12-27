@@ -36,3 +36,7 @@ fs4 = "~1.0.0"
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# Makes the made up databases that `kibiina db` is tested with.
+rusqlite = { version = "=0.43.0", features = ["bundled"] }

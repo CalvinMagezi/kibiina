@@ -14,6 +14,60 @@ use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, 
 
 use crate::{Appended, Persist, Store};
 
+/// Write a consistent copy of the database `src` to `dest`, a new file, while
+/// another program may be using `src` (SQLite's online backup). Pages keep
+/// their places, so a small change in `src` is a small change in the copy. The
+/// copy is checked before it is called good.
+pub fn snapshot_database(src: &Path, dest: &Path) -> Result<(), Error> {
+    use rusqlite::OpenFlags;
+    // Read and write, never create: a database in WAL mode may need its shared
+    // memory file made before it can be read at all.
+    let from = Connection::open_with_flags(src, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|e| Error::Storage(format!("cannot open {}: {e}", src.display())))?;
+    from.busy_timeout(std::time::Duration::from_secs(30))
+        .map_err(db_err)?;
+    let mut to = Connection::open(dest).map_err(db_err)?;
+    {
+        let backup = rusqlite::backup::Backup::new(&from, &mut to).map_err(db_err)?;
+        // Everything in one step holds one read view. A writer in WAL mode goes
+        // on meanwhile; one without WAL waits, which for a small app is brief.
+        let mut tries = 0;
+        loop {
+            match backup.step(-1).map_err(db_err)? {
+                rusqlite::backup::StepResult::Done => break,
+                _ if tries < 300 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                _ => return Err(Error::Storage("the database stayed busy".into())),
+            }
+        }
+    }
+    // One file with nothing beside it.
+    let _: String = to
+        .query_row("PRAGMA journal_mode = DELETE", [], |r| r.get(0))
+        .map_err(db_err)?;
+    check_database_open(&to)
+}
+
+/// Whether the SQLite database at `path` is whole, by SQLite's own check.
+pub fn check_database(path: &Path) -> Result<(), Error> {
+    let db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(db_err)?;
+    check_database_open(&db)
+}
+
+fn check_database_open(db: &Connection) -> Result<(), Error> {
+    let said: String = db
+        .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
+        .map_err(db_err)?;
+    if said == "ok" {
+        Ok(())
+    } else {
+        Err(Error::Storage(format!("the database is damaged: {said}")))
+    }
+}
+
 /// A store backed by one SQLite file in WAL mode.
 pub struct SqliteStore {
     db: Connection,

@@ -9,6 +9,9 @@ pub mod bundle;
 pub mod card;
 pub mod checkpoint;
 pub mod code;
+/// A database kept as snapshots, with one home at a time (ADR-0071).
+#[cfg(feature = "native")]
+pub mod db;
 mod drops;
 pub mod health;
 #[cfg(feature = "native")]
