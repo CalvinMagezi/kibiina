@@ -9,6 +9,7 @@ mod doctor;
 mod fetch;
 mod friendly;
 mod kept;
+mod machine;
 mod pair;
 mod rounds;
 mod setup;
@@ -39,7 +40,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "init",
-        "start a new circle on this device: init <name> [--folder F]",
+        "start a new circle on this device: init <name> [--folder F] [--json]",
         "",
     ),
     (
@@ -49,7 +50,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "invite",
-        "let a device in: invite <request code or @file> [--role R] [--kinds a,b] [--out FILE] [--yes]",
+        "let a device in: invite <request code or @file> [--role R] [--kinds a,b] [--out FILE] [--yes] [--with-link]",
         "",
     ),
     (
@@ -140,7 +141,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "name where a device lives: place <start of id | me> <farm|home|...>",
         "",
     ),
-    ("status", "show copies, places and health", ""),
+    (
+        "status",
+        "show copies, places and health: status [--json]",
+        "",
+    ),
     (
         "check",
         "check every signature on this device now (opening is fast because it need not)",
@@ -243,6 +248,10 @@ struct Args {
     days: Option<u64>,
     keep: Option<usize>,
     yes: bool,
+    /// `status --json` and `init --json`: one line for a program to read.
+    json: bool,
+    /// `invite --with-link`: also print the hub's line, for the new device.
+    with_link: bool,
     ignore_space: bool,
     show: bool,
     take_over: bool,
@@ -281,6 +290,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         days: None,
         keep: None,
         yes: false,
+        json: false,
+        with_link: false,
         ignore_space: false,
         show: false,
         take_over: false,
@@ -336,6 +347,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
                     })?);
             }
             "--yes" => a.yes = true,
+            "--json" => a.json = true,
+            "--with-link" => a.with_link = true,
             "--ignore-space" => a.ignore_space = true,
             "--hub" if next.is_none_or(|v| v.starts_with("--")) => a.hub_check = true,
             "--show" => a.show = true,
@@ -650,6 +663,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         }
         _ => {}
     }
+    if a.json && !matches!(cmd, "status" | "init") {
+        return Err("--json works with status and init".into());
+    }
     let home = home_dir(a)?;
     friendly::make_home_private(&home)?;
     if cmd == "engine" {
@@ -682,6 +698,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         // A hub that only serves needs no circle and no device key.
         return hub::serve(&home, &a.hub_opts, None, !a.no_line, |_, _, _| {});
     }
+    if cmd == "status" && a.json {
+        return machine::state(&home, &a.label);
+    }
     let mut p = Profile::open(&home, &a.label).map_err(e)?;
     friendly::say_how_far(&mut p);
     // The name is fixed when a home is first opened, and any command opens it.
@@ -693,12 +712,21 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         p.set_folder(f).map_err(e)?;
     }
     if let Some(h) = &a.hub {
-        hub::link(&mut p, &home, h)?;
+        // A line sealed to this device, as `invite --with-link` prints it.
+        if h.starts_with(kibiina_node::linkcode::PREFIX) {
+            let line = p.open_line(h).map_err(e)?;
+            hub::link(&mut p, &home, &line)?;
+        } else {
+            hub::link(&mut p, &home, h)?;
+        }
     }
     match cmd {
         "init" => {
             let name = need(0, "a name for the circle")?;
             name_if_unnamed(&mut p, a, "device")?;
+            if a.json {
+                return machine::init(&mut p, &name);
+            }
             let made = p.init(&name).map_err(e)?;
             println!(
                 "Circle started. This device ({}) is its admin.",
@@ -1037,7 +1065,12 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             let request = friendly::read_code(&a.positional)?;
             friendly::expect_kind(&request, "request")?;
             confirm_request(&p, &request, &a.role, a.yes)?;
-            let code = p.invite(&request, role, &a.kinds).map_err(e)?;
+            // Asked again for a device already let in, as when the answer was
+            // lost on the way, it gives the keys again and adds nothing.
+            let code = match p.invite_again(&request).map_err(e)? {
+                Some(again) => again,
+                None => p.invite(&request, role, &a.kinds).map_err(e)?,
+            };
             // The hub must know the new device before it first calls.
             if let Some(m) = hub::push_roster(&p, &home) {
                 println!("{m}");
@@ -1051,6 +1084,12 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 println!("the folder carries the news:");
                 println!("{code}");
             }
+            if a.with_link
+                && let Some(line) = kibiina_engine::hub::member_line(&p, &home)
+            {
+                let sealed = kibiina_node::linkcode::seal_line(&request, &line).map_err(e)?;
+                println!("{}{sealed}", machine::LINK_PREFIX);
+            }
             friendly::next(&["Here: kibiina sync    (so the folder carries the news)"]);
         }
         "join" => {
@@ -1058,7 +1097,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             friendly::expect_kind(&code, "invite")?;
             let inv = p.join(&code, a.folder.as_deref()).map_err(e)?;
             println!("Joined the circle \"{}\".", clean(&inv.tag));
-            if p.folder().is_some() {
+            if p.folder().is_some() || p.hub().is_some() {
                 friendly::next(&["kibiina sync", "kibiina list"]);
             } else {
                 println!("This device does not know the shared folder yet.");

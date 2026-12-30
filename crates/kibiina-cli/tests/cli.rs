@@ -1731,3 +1731,54 @@ fn a_carried_file_and_the_words_restore_with_no_folder() {
     let (_, list, _) = kibiina(&["list", "--home", &new]);
     assert!(list.contains("the first calf"), "{list}");
 }
+
+/// What HQ drives to let a device in: state as JSON, the words once, the invite
+/// and the hub's line, and asking again adds nothing.
+#[test]
+fn a_program_can_start_a_circle_and_let_a_device_in() {
+    let base = std::env::temp_dir().join(format!("kibiina-cli-json-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).unwrap();
+    let p = |s: &str| base.join(s).to_string_lossy().into_owned();
+    let (home_a, home_b) = (p("a"), p("b"));
+
+    // Looking at a computer that never ran Kibiina makes no key on it.
+    let (code, out, err) = kibiina(&["status", "--json", "--home", &home_b]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out.trim(), r#"{"v":1,"circle":false}"#);
+    assert!(!base.join("b").join("device.key").exists());
+
+    let (code, out, err) = kibiina(&["init", "home", "--json", "--home", &home_a]);
+    assert_eq!(code, Some(0), "{err}");
+    assert_eq!(out.lines().count(), 1, "{out}");
+    assert!(out.contains(r#""circle_name":"home""#) && out.contains(r#""words":[""#));
+
+    let (_, out, _) = kibiina(&["request", "--home", &home_b, "--label", "old-laptop"]);
+    let request = out.lines().last().unwrap().to_string();
+    let invite = |extra: &[&str]| {
+        let mut args = vec![
+            "invite", &request, "--role", "writer", "--yes", "--home", &home_a,
+        ];
+        args.extend_from_slice(extra);
+        let (code, out, err) = kibiina(&args);
+        assert_eq!(code, Some(0), "{err}");
+        out
+    };
+    // With no hub there is no line to print.
+    let out = invite(&["--with-link"]);
+    assert!(!out.contains("kibiina-link: "), "{out}");
+    let code_line = out.lines().find(|l| l.starts_with("kib1-inv-")).unwrap();
+    let (code, _, err) = kibiina(&["join", code_line, "--home", &home_b]);
+    assert_eq!(code, Some(0), "{err}");
+    invite(&[]);
+
+    let (_, out, _) = kibiina(&["status", "--json", "--home", &home_a]);
+    assert!(out.contains(r#""role":"admin""#), "{out}");
+    assert!(out.contains(r#""road":"none""#), "{out}");
+    assert_eq!(out.matches(r#""name":"old-laptop""#).count(), 1, "{out}");
+
+    let (code, _, err) = kibiina(&["members", "--json", "--home", &home_a]);
+    assert_ne!(code, Some(0));
+    assert!(err.contains("--json works with status and init"), "{err}");
+    let _ = std::fs::remove_dir_all(&base);
+}

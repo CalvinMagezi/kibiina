@@ -11,7 +11,6 @@ use kibiina_core::cbor::{Dec, Enc};
 use kibiina_core::crypto::Entropy;
 use kibiina_core::role::Role;
 use kibiina_crypto::{OsEntropy, Suite, channel, hubkey};
-use kibiina_net::HubUrl;
 use kibiina_net::pair::{self, Dial, Host, Invitation, Joiner, Keys, PairError, Patience, Refusal};
 use kibiina_node::code::{Invite, JoinRequest, Ticket, clean_pasted};
 
@@ -242,14 +241,7 @@ fn keeper_line(w: &mut Worker) -> Result<Option<String>, Failure> {
         return Ok(Some(line));
     }
     let home = w.home();
-    let Some(address) = w.profile()?.hub().map(str::to_string) else {
-        return Ok(None);
-    };
-    let secret = hub::secret::newest(&home);
-    Ok(HubUrl::parse(&address)
-        .ok()
-        .zip(secret)
-        .map(|(url, secret)| url.with_token(&secret)))
+    Ok(hub::member_line(w.profile()?, &home))
 }
 
 fn payload(invite: &str, line: &str, records: &[u8]) -> Vec<u8> {

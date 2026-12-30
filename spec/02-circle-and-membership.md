@@ -26,6 +26,12 @@ Both codes are `kib1-`, a kind word and base32 with a four-byte check, so a
 mistyped or cut-off code is refused with a plain message. The device id
 fingerprint, not only the label, must be shown to the person who approves (G-023).
 
+**The hub's line.** An admin MAY send the line of the circle's hub as a third
+code, `kib1-link-`: the line in UTF-8, sealed to the agreement key in the
+request (spec 01), with the same check as the other codes. Only that device can
+open it, so whatever carries it learns nothing (ADR-0072). The box is not
+signed: a changed one can only point the device at a hub that reads nothing.
+
 **The check number.** A request travels by chat or file, where someone can put
 their own in its place, or change only the agreement key and keep the device id.
 The second is the worse one: the circle's keys are sealed to that key. So the

@@ -30,6 +30,7 @@ pub mod keep_space;
 pub mod keep_sweep;
 #[cfg(feature = "native")]
 pub mod keyseal;
+pub mod linkcode;
 pub mod listed;
 mod newer;
 pub mod peek;
