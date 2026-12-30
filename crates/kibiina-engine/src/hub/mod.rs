@@ -111,6 +111,14 @@ pub fn link(p: &mut Profile, home: &Path, address: &str) -> Result<HubUrl, Fault
     Ok(url)
 }
 
+/// The line another device uses to reach the hub this one syncs with. `None`
+/// when it has no hub or keeps no secret for it. It is a secret: hand it only to
+/// a device that is being let in.
+pub fn member_line(p: &Profile, home: &Path) -> Option<String> {
+    let url = HubUrl::parse(p.hub()?).ok()?;
+    Some(url.with_token(&secret::newest(home)?))
+}
+
 /// The road to a hub. On the secure road `device_secret` is this device's key,
 /// or on a restore the recovery member's.
 pub fn hub_road(addr: &str, home: &Path, device_secret: &[u8; 32]) -> Result<Road, String> {

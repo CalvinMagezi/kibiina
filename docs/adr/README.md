@@ -72,3 +72,4 @@ says it supersedes the old one.
 
 Format: Context, Decision, Consequences, and what would make us revisit.
 | 0071 | A database is kept as snapshots with one home, which a person moves | proposed, built on 0036 |
+| 0072 | A program can let a device in, and never sees the hub's secret | proposed, built on 0013 |
