@@ -10,7 +10,7 @@ publish.workspace = true
 
 [dependencies]
 kibiina-core = { path = "../kibiina-core" }
-rusqlite = { version = "=0.43.0", features = ["backup", "bundled"], optional = true }
+rusqlite = { version = "=0.44.0", features = ["backup", "bundled"], optional = true }
 
 [features]
 default = ["sqlite"]
