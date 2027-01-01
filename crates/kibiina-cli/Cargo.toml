@@ -22,7 +22,7 @@ kibiina-qr = { path = "../kibiina-qr" }
 kibiina-node = { path = "../kibiina-node" }
 kibiina-sync = { path = "../kibiina-sync" }
 # Reads the recovery words without showing them (G-035).
-rpassword = "7.5"
+rpassword = "8.0"
 
 [target.'cfg(unix)'.dependencies]
 # Asks how much disk is free before a fetch (G-281). A safe wrapper, so the
@@ -32,11 +32,11 @@ rustix = { version = "1", features = ["fs"] }
 [target.'cfg(windows)'.dependencies]
 # The same question on Windows, again through a safe wrapper.
 # 1.0 reuses the `windows-sys` that is already in the tree.
-fs4 = "~1.0.0"
+fs4 = "~1.1.1"
 
 [lints]
 workspace = true
 
 [dev-dependencies]
 # Makes the made up databases that `kibiina db` is tested with.
-rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
