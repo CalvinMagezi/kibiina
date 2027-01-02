@@ -951,6 +951,129 @@ fn a_photo_on_a_record_travels_to_another_device() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// ADR-0073. A program gives machine readable data with the words, with or
+/// without a picture, and a list gives it back exactly as it was given.
+#[test]
+fn data_goes_on_a_record_with_or_without_a_photo() {
+    let dir = scratch("data-beside");
+    let mut a = Engine::start(&dir.join("a"));
+    a.ok("engine.unlock", KEY);
+    found(&mut a);
+    let mut picture = vec![0xff, 0xd8, 0xff];
+    picture.extend((0..3_000u32).map(|i| (i.wrapping_mul(31) >> 3) as u8));
+    let tiny = [0xff, 0xd8, 0xff, 1, 2, 3, 4];
+    let (at, thumb) = (dir.join("shot.jpg"), dir.join("tiny.jpg"));
+    std::fs::write(&at, &picture).unwrap();
+    std::fs::write(&thumb, tiny).unwrap();
+    let paths = format!(r#""photo_path":{},"thumb_path":{}"#, q(&at), q(&thumb));
+    let js = |s: &str| Json::str(s).to_string();
+    let mark = kibiina_node::DATA_MARK;
+    // Not JSON, with quotes, a line end and a letter beyond ASCII: kept as given.
+    let sensor = "temp=21.5;note=\"wet\"\nlast=\u{e9}";
+
+    let id_of = |r: Json| str_of(&r, "id").to_string();
+    let with_both = id_of(a.ok(
+        "records.add",
+        &format!(r#"{{"text":"Pen 2 camera","data":{},{paths}}}"#, js(sensor)),
+    ));
+    let photo_alone = id_of(a.ok(
+        "records.add",
+        &format!(r#"{{"text":"Pen 2 camera",{paths}}}"#),
+    ));
+    let data_alone = id_of(a.ok(
+        "records.add",
+        &format!(r#"{{"text":"Pen 2 sensor","data":{}}}"#, js(sensor)),
+    ));
+    // The mark in the words is the older way to give data: the same bytes.
+    let by_mark = id_of(a.ok(
+        "records.add",
+        &format!(
+            r#"{{"text":{}}}"#,
+            js(&format!("Pen 2 sensor{mark}{sensor}"))
+        ),
+    ));
+
+    let page = a.ok("records.list", "{}");
+    let find = |id: &str| {
+        list(&page, "records")
+            .iter()
+            .find(|r| str_of(r, "id") == id)
+            .unwrap_or_else(|| panic!("no record {id}"))
+            .clone()
+    };
+    let both = find(&with_both);
+    assert_eq!(str_of(&both, "text"), "Pen 2 camera");
+    assert_eq!(str_of(&both, "data"), sensor);
+    assert_eq!(std::fs::read(str_of(&both, "photo_path")).unwrap(), tiny);
+    let alone = find(&photo_alone);
+    assert_eq!(str_of(&alone, "text"), "Pen 2 camera");
+    assert!(alone.get("data").is_none(), "{alone}");
+    assert!(alone.get("photo_path").is_some(), "{alone}");
+    let plain = find(&data_alone);
+    assert_eq!(str_of(&plain, "text"), "Pen 2 sensor");
+    assert_eq!(str_of(&plain, "data"), sensor);
+    assert!(plain.get("photo_path").is_none(), "{plain}");
+    assert_eq!(str_of(&find(&by_mark), "data"), sensor);
+    // The whole picture still opens from a record that has data beside it.
+    let whole = a.ok("records.photo", &format!(r#"{{"id":"{with_both}"}}"#));
+    assert_eq!(std::fs::read(str_of(&whole, "path")).unwrap(), picture);
+
+    // Each refusal names its param.
+    let mut refused = |params: String, code: &str, param: &str| {
+        let err = a
+            .ask("records.add", &params)
+            .expect_err(&format!("worked: {params}"));
+        assert_eq!(str_of(&err, "code"), code, "{params}");
+        let got = err
+            .get("params")
+            .and_then(|p| p.get("param"))
+            .and_then(Json::as_str)
+            .unwrap_or_default();
+        assert_eq!(got, param, "{params}");
+    };
+    let bad = "request.bad_params";
+    refused(r#"{"text":"x","data":""}"#.into(), bad, "data");
+    refused(r#"{"text":"x","data":19}"#.into(), bad, "data");
+    refused(
+        format!(r#"{{"text":"x","data":{}}}"#, js(&format!("a{mark}b"))),
+        bad,
+        "data",
+    );
+    refused(
+        format!(
+            r#"{{"text":"x","data":{},{paths}}}"#,
+            js(&format!("a{mark}b"))
+        ),
+        bad,
+        "data",
+    );
+    // Words that hold the mark already, and data besides.
+    refused(
+        format!(r#"{{"text":{},"data":"y"}}"#, js(&format!("x{mark}z"))),
+        bad,
+        "data",
+    );
+    // With a picture the mark in the words is refused, as before.
+    refused(
+        format!(r#"{{"text":{},{paths}}}"#, js(&format!("x{mark}z"))),
+        bad,
+        "text",
+    );
+    // Words and data together stay within 32 KiB.
+    let big = "d".repeat(20 * 1024);
+    refused(
+        format!(r#"{{"text":{},"data":{}}}"#, js(&big), js(&big)),
+        "file.too_large",
+        "",
+    );
+    a.ok(
+        "records.add",
+        &format!(r#"{{"text":"x","data":{}}}"#, js(&big)),
+    );
+    a.stop();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 #[test]
 fn a_carried_file_and_the_words_bring_a_blank_device_back() {
     let dir = scratch("carried");

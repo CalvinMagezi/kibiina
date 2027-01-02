@@ -50,8 +50,9 @@ pub(crate) fn list(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
             let whole = n.text.unwrap_or_default();
             let shot = photos::of(&whole);
             let (words, data) = match &shot {
-                // What says where the pieces are is not the app's business.
-                Some(s) => (s.words.as_str(), None),
+                // What says where the pieces are is not the app's business,
+                // but the app's own data beside them is (ADR-0073).
+                Some(s) => (s.words.as_str(), s.data.as_deref()),
                 None => split_record(&whole),
             };
             let mut record = vec![
@@ -102,15 +103,21 @@ pub(crate) fn add(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
         ));
     }
     let body = text(p, "text");
+    let bad = |param: &str| Failure::with("request.bad_params", "param", Json::str(param));
+    let data = match p.get("data") {
+        None | Some(Json::Null) => None,
+        Some(v) => Some(v.as_str().ok_or_else(|| bad("data"))?),
+    };
     // With a picture, the mark between words and data is ours to place.
     if body.trim().is_empty() || (photo.is_some() && body.contains(DATA_MARK)) {
-        return Err(Failure::with(
-            "request.bad_params",
-            "param",
-            Json::str("text"),
-        ));
+        return Err(bad("text"));
     }
-    if body.len() > MAX_TEXT {
+    // Data is a string kept as given: not empty, and with no second mark.
+    // Words that hold the mark already are the older way to give data.
+    if data.is_some_and(|d| d.is_empty() || d.contains(DATA_MARK) || body.contains(DATA_MARK)) {
+        return Err(bad("data"));
+    }
+    if body.len() + data.map_or(0, str::len) > MAX_TEXT {
         return Err(Failure::new("file.too_large"));
     }
     let kind = text_opt(p, "kind").unwrap_or(KIND);
@@ -130,19 +137,18 @@ pub(crate) fn add(w: &mut Worker, p: &Json) -> Result<Json, Failure> {
         return Err(Failure::new("role.not_allowed"));
     }
     // The pieces are safe here before the record that names them exists.
-    let with_photo;
-    let body = match photo.zip(thumb) {
-        Some((photo, thumb)) => {
-            with_photo = photos::prepare(prof, body, photo, thumb)?;
-            with_photo.as_str()
-        }
-        None => body,
+    let record = match photo.zip(thumb) {
+        Some((photo, thumb)) => photos::prepare(prof, body, photo, thumb, data)?,
+        None => match data {
+            Some(d) => format!("{body}{DATA_MARK}{d}"),
+            None => body.to_string(),
+        },
     };
-    let entry = match prof.add(kind, body) {
+    let entry = match prof.add(kind, &record) {
         // Another process wrote at the same moment: read it and try once more.
         Err(Error::Fork { .. }) => {
             prof.catch_up().map_err(|e| fail::of(&e))?;
-            prof.add(kind, body)
+            prof.add(kind, &record)
         }
         r => r,
     }

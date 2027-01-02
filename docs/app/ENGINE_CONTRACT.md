@@ -309,9 +309,9 @@ Get the full photo of a record, from a keeper if it is not here.
 
 ### `records.add`
 
-Write a record. For a photo the app gives a small JPEG, PNG or WebP (at most 8 MiB) and a tiny copy of it (at most 48 KiB), which travels in the record.
+Write a record. For a photo the app gives a small JPEG, PNG or WebP (at most 8 MiB) and a tiny copy of it (at most 48 KiB), which travels in the record. `data` is a string kept as given, never read by the engine, with or without a photo, and a list gives it back as `data`. It is not empty, holds no U+001E, and `text` then holds none either. Words and data together are at most 32 KiB.
 
-- Sends: `text*` (string), `kind?` (string), `photo_path?` (string), `thumb_path?` (string)
+- Sends: `text*` (string), `kind?` (string), `photo_path?` (string), `thumb_path?` (string), `data?*` (string)
 - Gets: `id` (string)
 - Meanwhile: `progress`
 
