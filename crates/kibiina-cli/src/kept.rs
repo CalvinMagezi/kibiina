@@ -55,10 +55,12 @@ pub fn apart(other: &Rival, names: &BTreeMap<DeviceId, String>) -> String {
     }
 }
 
-pub fn keep(p: &mut Profile, root: &Path, prune: bool) -> Result<(), String> {
-    let r = p
-        .keep_folder(root, prune)
-        .map_err(|e| friendly::plain(&e))?;
+pub fn keep(p: &mut Profile, root: &Path, name: Option<&str>, prune: bool) -> Result<(), String> {
+    let r = match name {
+        Some(name) => p.keep_folder_named(root, name, prune),
+        None => p.keep_folder(root, prune),
+    }
+    .map_err(|e| friendly::plain(&e))?;
     println!(
         "Kept. {} new, {} changed, {} removed, {} unchanged ({} bytes sealed).",
         r.added, r.changed, r.removed, r.unchanged, r.bytes_sealed
@@ -68,8 +70,19 @@ pub fn keep(p: &mut Profile, root: &Path, prune: bool) -> Result<(), String> {
     }
     for path in &r.behind {
         println!(
-            "  not sent: {} is unchanged here and newer elsewhere. Get it with: kibiina fetch <folder>",
-            clean(path)
+            "  not sent: {} is unchanged here and newer elsewhere. Get it with: kibiina fetch <folder>{}",
+            clean(path),
+            name.map(|n| format!(" --name {}", clean(n)))
+                .unwrap_or_default()
+        );
+    }
+    if !r.never_here.is_empty() {
+        for path in r.never_here.iter().take(10) {
+            println!("  not removed: {}", clean(path));
+        }
+        println!(
+            "  {} kept files were never in this folder, so --prune left them. To delete one: fetch into this folder, delete it, then keep --prune again.",
+            r.never_here.len()
         );
     }
     let names = names(p);

@@ -141,6 +141,7 @@ pub fn run(
     p: &Profile,
     home: &Path,
     root: &Path,
+    name: Option<&str>,
     yes: bool,
     ignore_space: bool,
 ) -> Result<(), String> {
@@ -161,16 +162,19 @@ pub fn run(
         paid: paid.map(|r| r.store.as_ref()),
         room: (!ignore_space).then_some(&free_bytes),
     };
-    let r = p
-        .keep_fetch_asking(root, &places, &mut |needed| {
-            // Without a hub there is nothing to pay for and nothing to say.
-            let go = paid.is_none() || agree(needed, yes);
-            if go {
-                word = Some(hub::Ticker::for_person(stats.clone()));
-            }
-            go
-        })
-        .map_err(|e| crate::friendly::plain(&e))?;
+    let mut ask = |needed: &Needed| {
+        // Without a hub there is nothing to pay for and nothing to say.
+        let go = paid.is_none() || agree(needed, yes);
+        if go {
+            word = Some(hub::Ticker::for_person(stats.clone()));
+        }
+        go
+    };
+    let r = match name {
+        Some(name) => p.keep_fetch_named(root, name, &places, &mut ask),
+        None => p.keep_fetch_asking(root, &places, &mut ask),
+    }
+    .map_err(|e| crate::friendly::plain(&e))?;
     drop(word);
     let Some(r) = r else {
         println!("Nothing was fetched. When you are ready: kibiina fetch <folder> --yes");

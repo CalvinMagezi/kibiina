@@ -53,6 +53,7 @@ use crate::keep_history::{
     self, Brought, KIND_OVER, KIND_RETIRED, Parents, Rival, Seen, VersionId,
 };
 use crate::keep_links::{self, Links, Pending};
+use crate::keep_named::put_under;
 use crate::keep_names::{
     HELD_OPEN, cannot_hold, case_twins, folds_case, held_open, known_spelling, windows_own,
 };
@@ -151,6 +152,9 @@ pub struct KeepReport {
     /// Not touched here since this folder last had them, but changed elsewhere.
     /// Nothing was saved over the newer version: `fetch` brings it here.
     pub behind: Vec<String>,
+    /// With `prune`: kept, not in this folder, and never was (G-859). Not
+    /// taken as removed.
+    pub never_here: Vec<String>,
     /// Replaced a version dated more than a day ahead: some device's date is
     /// wrong.
     pub misdated: Vec<Rival>,
@@ -538,13 +542,24 @@ impl Profile {
     /// files the circle holds that are gone from `root` are recorded as
     /// removed. Without it a wrong or empty folder can never erase anything.
     pub fn keep_folder(&mut self, root: &Path, prune: bool) -> Result<KeepReport, Error> {
+        self.keep_folder_in(root, "", prune)
+    }
+
+    /// `under` is `""` for the whole circle, or `name/` (ADR-0074).
+    pub(crate) fn keep_folder_in(
+        &mut self,
+        root: &Path,
+        under: &str,
+        prune: bool,
+    ) -> Result<KeepReport, Error> {
         let suite = Suite::default();
         let log = self.keep_log()?;
         let view = view_of(&log);
         let mut seen = self.keep_seen(root)?;
         let mine = self.device_id();
         let wrote_before = log.entries.iter().any(|(k, _)| k.author == mine);
-        let (mut files, skipped) = walk(root)?;
+        let (mut files, mut skipped) = walk(root)?;
+        put_under(under, &mut files, &mut skipped);
         known_spelling(&mut files, &view.latest, || folds_case(root));
         let mut r = KeepReport {
             skipped,
@@ -654,11 +669,16 @@ impl Profile {
             // is there.
             let folded: BTreeSet<String> = on_disk.iter().map(|p| p.to_lowercase()).collect();
             let twins_share = folds_case(root);
-            for (path, k) in &view.latest {
+            for (path, k) in view.latest.iter().filter(|(p, _)| p.starts_with(under)) {
                 let could_not_hold = cannot_hold(path).is_some()
                     || path.split('/').any(|n| windows_own(n, false))
                     || (twins_share && folded.contains(&path.to_lowercase()));
                 if k.is_there() && !on_disk.contains(path) && !could_not_hold {
+                    // Deleted here means it was here once (G-859).
+                    if seen.base(path).is_none() {
+                        r.never_here.push(path.clone());
+                        continue;
+                    }
                     let from = made_from(&seen, &log, path, Some(k), mine, wrote_before);
                     let links = links_for(&log, &seen, path, Some(k), from);
                     let record = encode_gone(path, &links);
@@ -958,6 +978,17 @@ impl Profile {
         roads: &Roads<'_>,
         ask: &mut dyn FnMut(&Needed) -> bool,
     ) -> Result<Option<FetchReport>, Error> {
+        self.keep_fetch_in(root, "", roads, ask)
+    }
+
+    /// `under` is `""` for the whole circle, or `name/` (ADR-0074).
+    pub(crate) fn keep_fetch_in(
+        &self,
+        root: &Path,
+        under: &str,
+        roads: &Roads<'_>,
+        ask: &mut dyn FnMut(&Needed) -> bool,
+    ) -> Result<Option<FetchReport>, Error> {
         let log = self.keep_log()?;
         let view = view_of(&log);
         fs::create_dir_all(root).map_err(io)?;
@@ -973,6 +1004,9 @@ impl Profile {
             twins.clear();
         }
         for (path, k) in &view.latest {
+            let Some(here) = path.strip_prefix(under) else {
+                continue;
+            };
             if twins.contains(path) {
                 r.skipped.push((
                     path.clone(),
@@ -980,11 +1014,11 @@ impl Profile {
                 ));
                 continue;
             }
-            if let Err(why) = safe_to_write(root, path) {
+            if let Err(why) = safe_to_write(root, here) {
                 r.skipped.push((path.clone(), why.into()));
                 continue;
             }
-            let dest = root.join(path);
+            let dest = root.join(here);
             let local = if dest.exists() {
                 match keep_big::identity_of_file(&dest) {
                     Ok(h) => Some(h),

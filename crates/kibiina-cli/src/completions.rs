@@ -11,6 +11,7 @@ const OPTIONS: &[&str] = &[
     "--role",
     "--kinds",
     "--prune",
+    "--name",
     "--every",
     "--out",
     "--sqlite",
