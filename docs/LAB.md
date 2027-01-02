@@ -177,7 +177,7 @@ and `keep` and `fetch` for a folder of files.
 4. Carry a file: `kibiina export week1.circle` on one, send it by chat, `kibiina import week1.circle` on the other. It should add nothing new once synced.
 5. Note every pause, odd message and surprise in `docs/GAPS.md`. Watch the folder: only hex names, no readable words.
 6. Name the places: `kibiina place me home`, `kibiina place <start of the other id> farm`.
-7. Once a week: `kibiina status`, and `kibiina restore-test` (type the eight words). Run the weekly checks below for four weeks.
+7. Once a week: `kibiina status`, `kibiina check-copy` (it reads the shared place back and says whether that place alone can rebuild what this device keeps), and `kibiina restore-test` (type the eight words). Run the weekly checks below for four weeks.
 
 ### S53: the recovery card on a cold start (run by someone who was not at setup)
 

@@ -4,6 +4,7 @@
 mod app;
 mod carried;
 mod completions;
+mod copy_check;
 mod db;
 mod doctor;
 mod fetch;
@@ -143,12 +144,17 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "status",
-        "show copies, places and health: status [--json]",
+        "show copies, places and health: status [--json [--probe]] (--probe also asks the shared place and hub)",
         "",
     ),
     (
         "check",
         "check every signature on this device now (opening is fast because it need not)",
+        "",
+    ),
+    (
+        "check-copy",
+        "read the shared folder and hub back, to see they can rebuild what this device keeps: check-copy [--yes]",
         "",
     ),
     (
@@ -252,6 +258,8 @@ struct Args {
     yes: bool,
     /// `status --json` and `init --json`: one line for a program to read.
     json: bool,
+    /// `status --json`: also ask each place whether it answers.
+    probe: bool,
     /// `invite --with-link`: also print the hub's line, for the new device.
     with_link: bool,
     ignore_space: bool,
@@ -294,6 +302,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         keep: None,
         yes: false,
         json: false,
+        probe: false,
         with_link: false,
         ignore_space: false,
         show: false,
@@ -352,6 +361,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             }
             "--yes" => a.yes = true,
             "--json" => a.json = true,
+            "--probe" => a.probe = true,
             "--with-link" => a.with_link = true,
             "--ignore-space" => a.ignore_space = true,
             "--hub" if next.is_none_or(|v| v.starts_with("--")) => a.hub_check = true,
@@ -670,6 +680,9 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
     if a.json && !matches!(cmd, "status" | "init") {
         return Err("--json works with status and init".into());
     }
+    if a.probe && !(cmd == "status" && a.json) {
+        return Err("--probe works with status --json".into());
+    }
     let home = home_dir(a)?;
     friendly::make_home_private(&home)?;
     if cmd == "engine" {
@@ -703,7 +716,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         return hub::serve(&home, &a.hub_opts, None, !a.no_line, |_, _, _| {});
     }
     if cmd == "status" && a.json {
-        return machine::state(&home, &a.label);
+        return machine::state(&home, &a.label, a.probe);
     }
     let mut p = Profile::open(&home, &a.label).map_err(e)?;
     friendly::say_how_far(&mut p);
@@ -814,6 +827,7 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
                 t.elapsed().as_secs_f64()
             );
         }
+        "check-copy" => return copy_check::run(&mut p, &home, a.yes),
         "status" => {
             if let Some(folder) = p.folder().map(std::path::Path::to_path_buf) {
                 let store = kibiina_sync::DirBlindStore::new(folder);

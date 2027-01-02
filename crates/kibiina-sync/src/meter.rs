@@ -81,6 +81,10 @@ impl<S: BlindStore> MeteredStore<S> {
 }
 
 impl<S: BlindStore> BlindStore for MeteredStore<S> {
+    fn there(&self) -> Result<bool, StoreError> {
+        self.inner.there()
+    }
+
     fn put_if_absent(&self, name: &str, bytes: &[u8]) -> Result<bool, StoreError> {
         let wrote = self.inner.put_if_absent(name, bytes)?;
         self.with(|m| {

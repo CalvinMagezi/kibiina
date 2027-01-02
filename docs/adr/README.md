@@ -75,3 +75,4 @@ Format: Context, Decision, Consequences, and what would make us revisit.
 | 0072 | A program can let a device in, and never sees the hub's secret | proposed, built on 0013 |
 | 0073 | Data beside a photo on a record | proposed, built on 0069 |
 | 0074 | Kept folders can have names, and a prune removes only what the folder had | accepted, builds on 0036 and 0049 |
+| 0075 | Say what is known about a copy, and nothing more | accepted, builds on 0012, 0036 and 0072 |

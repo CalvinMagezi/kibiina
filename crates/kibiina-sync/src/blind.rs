@@ -98,6 +98,13 @@ pub trait BlindStore {
     fn place(&self) -> String {
         String::new()
     }
+
+    /// Whether the place itself is there and holds something. A folder that is
+    /// gone or empty says no: writing would make it anew, on whatever disk is
+    /// under that path now (G-860).
+    fn there(&self) -> Result<bool, StoreError> {
+        Ok(true)
+    }
 }
 
 /// Of `names`, the last one in sort order in each directory. Sorted.
@@ -212,6 +219,20 @@ impl DirBlindStore {
 impl BlindStore for DirBlindStore {
     fn place(&self) -> String {
         format!("dir:{}", self.root.display())
+    }
+
+    fn there(&self) -> Result<bool, StoreError> {
+        let read = match fs::read_dir(&self.root) {
+            Ok(r) => r,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+            Err(e) => return Err(e.into()),
+        };
+        for item in read {
+            if !item?.file_name().to_string_lossy().starts_with('.') {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     fn put_if_absent(&self, name: &str, bytes: &[u8]) -> Result<bool, StoreError> {

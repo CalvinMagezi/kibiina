@@ -544,6 +544,32 @@ impl Profile {
         Ok(Some(parts))
     }
 
+    /// Can `store` alone give every part of this snapshot (ADR-0075)?
+    pub(crate) fn db_in_store(
+        &self,
+        s: &Snapshot,
+        store: &dyn BlindStore,
+        looked: &mut BTreeSet<String>,
+    ) -> Result<bool, Error> {
+        let Some(list) = self.in_store(&s.manifest, store, looked)? else {
+            return Ok(false);
+        };
+        let Ok(parts) = keep_big::parse_parts(&list, MANIFEST_MAGIC, s.total, MIN_PART, MAX_PART)
+        else {
+            return Ok(false);
+        };
+        let contents: Vec<[u8; 32]> = parts.iter().map(|p| p.content).collect();
+        if keep_big::identity(s.total, &contents) != s.identity {
+            return Ok(false);
+        }
+        for part in &parts {
+            if self.in_store(part, store, looked)?.is_none() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Write the database of `snapshot` to `dest`, a file that must not exist.
     /// Reads pieces from this device first, then `stores` in the order given.
     /// `false` when some piece has not arrived: nothing is written then.
