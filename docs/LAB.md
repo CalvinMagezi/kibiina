@@ -150,6 +150,16 @@ the hub loop, all in a temporary folder. Run it on each device before the
 dogfood week. If it fails there, the surprise goes in `docs/GAPS.md` before
 anything else.
 
+### Courier journey (a few minutes, one Linux machine)
+
+`sh scripts/lab/courier-smoke.sh <kibiina>` sends a summary and a large file by
+a carried folder with no network, then tries the things that go wrong: a half
+copy, a cut piece, a duplicate, a stranger, a power cut at many moments, a
+removed device, a restore of the files as well as the records, and a hub loop
+that must send what another command wrote. `KIBIINA_REFUSE_LINKS=1` runs it
+with hard links refused, as on Android. Both need `strace` for the full set.
+Open gaps it found: G-861, G-862.
+
 ### The hub today
 
 An always-on device runs `kibiina hub --lan --every 60`. It serves its sealed
