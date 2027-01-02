@@ -33,6 +33,7 @@ use kibiina_sync::{BlindStore, DirBlindStore, Keys, StoreError, SyncReport};
 
 use crate::code::{Invite, JoinRequest};
 use crate::newer::own_kind;
+use crate::places::{PLACE_NOTES, SYNCED};
 use crate::recover::Turn;
 use crate::sealed_keys;
 use crate::snapshot::{
@@ -79,8 +80,6 @@ pub(crate) fn io(e: std::io::Error) -> Error {
 const DELTA_MIN_FILES: usize = 64;
 /// How often a long directory is listed whole.
 const FULL_LISTING_EVERY_MS: u64 = 86_400_000;
-/// What is noted about each place a device syncs with, as `<what>/<place>`.
-const PLACE_NOTES: [&str; 3] = ["last_full_listing", "pushed_through", "pointer_published"];
 
 static CLOCK: std::sync::OnceLock<fn() -> u64> = std::sync::OnceLock::new();
 
@@ -646,6 +645,11 @@ impl Profile {
     }
 
     pub fn set_folder(&mut self, folder: &Path) -> Result<(), Error> {
+        // The same folder named again is not a new place. A script that says
+        // `--folder` every time must still see a drive that is away (G-860).
+        if self.folder.as_deref() == Some(folder) {
+            return Ok(());
+        }
         self.store
             .kv_set("folder", folder.to_string_lossy().as_bytes())?;
         self.forget_places("dir:")?;
@@ -1124,6 +1128,7 @@ impl Profile {
         let me = self.device_id();
         // A device that stays on must see what other commands wrote (G-271).
         self.catch_up()?;
+        self.refuse_a_lost_folder(store)?;
         // A restore that was overtaken must not send what it signed (G-324).
         self.restore_turn(store)?;
         // A long directory is listed whole only now and then; in between each
@@ -1276,6 +1281,8 @@ impl Profile {
         }
         self.leave_keys(store, false)?;
         self.store.kv_set("last_sync", &now_ms().to_be_bytes())?;
+        self.store
+            .kv_set(&format!("{SYNCED}/{place}"), &now_ms().to_be_bytes())?;
         Ok(report)
     }
 
@@ -1299,7 +1306,7 @@ impl Profile {
     }
 
     /// The time a note starts with, if it has one.
-    fn noted_ms(&self, note: &str) -> Result<Option<u64>, Error> {
+    pub(crate) fn noted_ms(&self, note: &str) -> Result<Option<u64>, Error> {
         Ok(self
             .store
             .kv_get(note)?
@@ -1346,7 +1353,7 @@ impl Profile {
 
     /// How much of our own log `place` held after the last whole listing or
     /// push. Zero when unknown.
-    fn pushed_through(&self, place: &str) -> Result<u64, Error> {
+    pub(crate) fn pushed_through(&self, place: &str) -> Result<u64, Error> {
         Ok(self
             .noted_ms(&format!("pushed_through/{place}"))?
             .unwrap_or(0))

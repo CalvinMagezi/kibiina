@@ -7,7 +7,7 @@ use std::path::Path;
 use kibiina_engine::json::Json;
 use kibiina_node::Profile;
 
-use crate::friendly;
+use crate::{friendly, hub};
 
 /// What `invite --with-link` prints before the hub's line, sealed to the new
 /// device (`kib1-link-`), which `join --hub` takes.
@@ -19,9 +19,11 @@ fn line(fields: Vec<(&str, Json)>) {
     println!("{}", Json::Obj(all));
 }
 
-/// `status --json`: is this device in a circle, as what, and who else is. It
-/// reads only: a computer that never ran Kibiina gets no device key from it.
-pub fn state(home: &Path, label: &str) -> Result<(), String> {
+/// `status --json`: is this device in a circle, as what, who else is, and what
+/// can be shown about its copies (ADR-0075). It makes nothing: a computer that
+/// never ran Kibiina gets no device key from it. With `probe` it also asks
+/// each place whether it answers, which costs a little data with a hub.
+pub fn state(home: &Path, label: &str, probe: bool) -> Result<(), String> {
     if !home.join("device.key").exists() {
         line(vec![("circle", Json::Bool(false))]);
         return Ok(());
@@ -64,9 +66,90 @@ pub fn state(home: &Path, label: &str) -> Result<(), String> {
             })
             .collect();
         fields.push(("devices", Json::Arr(devices)));
+        fields.push(("copies", Json::Arr(copies(&p, home, probe)?)));
+        if let Some(at) = p.restore_tested_ms().map_err(e)? {
+            fields.push(("restore_tested_ms", number(at)));
+        }
     }
     line(fields);
     Ok(())
+}
+
+fn number(n: u64) -> Json {
+    Json::Int(i64::try_from(n).unwrap_or(i64::MAX))
+}
+
+/// One entry for each place this device sends to. A fact this device does not
+/// have is left out, so a reader can tell "no" from "not known".
+fn copies(p: &Profile, home: &Path, probe: bool) -> Result<Vec<Json>, String> {
+    if p.hub().is_none() && p.folder().is_none() {
+        return Ok(Vec::new());
+    }
+    let e = |e: kibiina_core::Error| friendly::plain(&e);
+    let mut out = Vec::new();
+    for road in hub::roads(p, home)? {
+        let place = road.store.place();
+        let is_hub = place.starts_with("hub:");
+        let notes = p.place_notes(&place).map_err(e)?;
+        let mut fields = vec![
+            ("route", Json::str(if is_hub { "hub" } else { "folder" })),
+            ("unsent_records", number(notes.unsent_records)),
+            (
+                "held_back_pieces",
+                number(p.keep_held_back(&place).map_err(e)?.pieces),
+            ),
+        ];
+        if let Some(at) = notes.sent_ms {
+            fields.push(("sent_ms", number(at)));
+        }
+        if let Some(c) = notes.checked {
+            fields.push(("checked_ms", number(c.at_ms)));
+            fields.push(("check_ok", Json::Bool(c.whole)));
+            fields.push(("check_current", Json::Bool(c.current)));
+        }
+        if probe {
+            let answers = match reach(p, home, &road, notes.sent_ms.is_some()) {
+                Ok(()) => p
+                    .keep_waiting(road.store.as_ref())
+                    .map_err(|x| friendly::plain(&x)),
+                Err(why) => Err(why),
+            };
+            match answers {
+                Ok(waiting) => {
+                    fields.push(("reach", Json::str("ok")));
+                    fields.push(("waiting_pieces", number(waiting.pieces)));
+                }
+                Err(why) => {
+                    fields.push(("reach", Json::str("unreachable")));
+                    fields.push(("why", Json::Str(why)));
+                }
+            }
+        }
+        let fields = fields.into_iter().map(|(k, v)| (k.to_string(), v));
+        out.push(Json::Obj(fields.collect()));
+    }
+    Ok(out)
+}
+
+/// Is the place there right now? One short try for a hub.
+pub(crate) fn reach(
+    p: &Profile,
+    home: &Path,
+    road: &hub::Road,
+    sent_before: bool,
+) -> Result<(), String> {
+    if let Some(addr) = p.hub()
+        && road.store.place().starts_with("hub:")
+    {
+        return hub::ask(addr, home, &p.channel_secret());
+    }
+    let there = road.store.there().map_err(|x| x.to_string())?;
+    // A folder nothing was ever sent to may be empty, but it has to exist.
+    if there || (!sent_before && p.folder().is_some_and(Path::is_dir)) {
+        Ok(())
+    } else {
+        Err("the folder is not there, or it is empty".into())
+    }
 }
 
 /// `init --json`: start the circle and hand the eight words to the program that

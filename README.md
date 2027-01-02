@@ -102,7 +102,7 @@ cargo run -p kibiina-cli -- help
 
 The command works for two or more devices that share a folder (a synced
 Drive or cloud folder, a shared drive or a USB disk) or pass a `.circle` file by
-hand. Try `kibiina help`. Recovery by eight words (`restore`, `restore-test`), `status` and `remove` work too.
+hand. Try `kibiina help`. Recovery by eight words (`restore`, `restore-test`), `status` and `remove` work too. `check-copy` reads the shared folder or hub back and says whether it alone can rebuild what this device keeps.
 
 ## Try it in a browser
 

@@ -13,6 +13,8 @@ pub mod code;
 #[cfg(feature = "native")]
 pub mod db;
 mod drops;
+#[cfg(feature = "native")]
+pub mod evidence;
 pub mod health;
 #[cfg(feature = "native")]
 pub mod keep;
@@ -39,6 +41,7 @@ pub mod peek;
 mod people;
 #[cfg(feature = "native")]
 mod photo;
+mod places;
 pub mod profile;
 pub mod recover;
 #[cfg(feature = "native")]
