@@ -24,6 +24,7 @@ pub mod keep_history;
 mod keep_links;
 #[cfg(feature = "native")]
 mod keep_named;
+#[cfg(feature = "native")]
 mod keep_names;
 #[cfg(feature = "native")]
 pub mod keep_space;
