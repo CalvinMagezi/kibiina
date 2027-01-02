@@ -73,4 +73,5 @@ says it supersedes the old one.
 Format: Context, Decision, Consequences, and what would make us revisit.
 | 0071 | A database is kept as snapshots with one home, which a person moves | proposed, built on 0036 |
 | 0072 | A program can let a device in, and never sees the hub's secret | proposed, built on 0013 |
+| 0073 | Data beside a photo on a record | proposed, built on 0069 |
 | 0074 | Kept folders can have names, and a prune removes only what the folder had | accepted, builds on 0036 and 0049 |

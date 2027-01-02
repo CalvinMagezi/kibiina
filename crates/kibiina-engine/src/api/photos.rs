@@ -30,6 +30,8 @@ pub(crate) const FOLDER: &str = "pictures";
 /// What a record says about its picture.
 pub(crate) struct Shot {
     pub words: String,
+    /// The app's own string beside the picture (ADR-0073), kept as written.
+    pub data: Option<String>,
     pub blob: BlobRef,
     pub thumb: Option<Vec<u8>>,
 }
@@ -52,13 +54,18 @@ fn kind_of(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
 /// is one object.
 pub(crate) fn of(whole: &str) -> Option<Shot> {
     let (words, data) = split_record(whole);
-    let (object, words) = match data {
-        Some(d) => (Json::parse(d).ok()?, words.to_string()),
+    let (object, words, beside) = match data {
+        Some(d) => {
+            let o = Json::parse(d).ok()?;
+            // Anything but a string here is another writer's: no data, no error.
+            let beside = o.get("data").and_then(Json::as_str).map(str::to_string);
+            (o, words.to_string(), beside)
+        }
         None if whole.starts_with('{') => {
             let o = Json::parse(whole).ok()?;
             let words = o.get("text").and_then(Json::as_str).unwrap_or_default();
             let words = words.to_string();
-            (o, words)
+            (o, words, None)
         }
         None => return None,
     };
@@ -82,6 +89,7 @@ pub(crate) fn of(whole: &str) -> Option<Shot> {
         .and_then(base64_read);
     Some(Shot {
         words,
+        data: beside,
         blob: BlobRef {
             epoch: Epoch(u32::try_from(number("epoch")?).ok()?),
             size,
@@ -115,12 +123,15 @@ fn read_picture(path: &str, most: usize, param: &str) -> Result<Vec<u8>, Failure
     Ok(bytes)
 }
 
-/// Seal the picture, keep its pieces here, and give the record to write.
+/// Seal the picture, keep its pieces here, and give the record to write. The
+/// app's `data`, when it has some, goes beside the picture as a string, never
+/// parsed (ADR-0073).
 pub(crate) fn prepare(
     prof: &Profile,
     words: &str,
     picture: &str,
     thumb: &str,
+    beside: Option<&str>,
 ) -> Result<String, Failure> {
     let picture = read_picture(picture, MAX_PICTURE, "photo_path")?;
     let thumb = read_picture(thumb, MAX_THUMB, "thumb_path")?;
@@ -143,7 +154,11 @@ pub(crate) fn prepare(
         ("mediaType", Json::str(mime)),
         ("thumb", Json::str(base64_write(&thumb))),
     ]);
-    let data = Json::obj([("photo", photo)]);
+    let mut fields = vec![("photo".to_string(), photo)];
+    if let Some(d) = beside {
+        fields.push(("data".to_string(), Json::str(d)));
+    }
+    let data = Json::Obj(fields);
     Ok(format!("{words}{DATA_MARK}{data}"))
 }
 
@@ -302,6 +317,23 @@ mod tests {
         let browser = of(&format!(r#"{{"text":"Page 3",{photo}}}"#)).unwrap();
         assert_eq!(browser.words, "Page 3");
         assert_eq!(browser.blob, ours.blob);
+        // Data beside the picture is read back as written, and anything that is
+        // not a string is ignored: the words and the picture still show.
+        let with = of(&format!(
+            "Cow 4{DATA_MARK}{{{photo},\"data\":\"{{\\\"litres\\\":19}}\"}}"
+        ))
+        .unwrap();
+        assert_eq!(with.words, "Cow 4");
+        assert_eq!(with.data.as_deref(), Some("{\"litres\":19}"));
+        assert_eq!(with.blob, ours.blob);
+        assert_eq!(ours.data, None);
+        for foreign in ["19", "{\"litres\":19}", "[1]", "null", "true"] {
+            let seen = of(&format!("Cow 4{DATA_MARK}{{{photo},\"data\":{foreign}}}")).unwrap();
+            assert_eq!(seen.words, "Cow 4", "{foreign}");
+            assert_eq!(seen.data, None, "{foreign}");
+            assert_eq!(seen.blob, ours.blob, "{foreign}");
+        }
+        assert_eq!(browser.data, None);
         for not in [
             "Cow 4 gave 19 litres".to_string(),
             "{not json".to_string(),
