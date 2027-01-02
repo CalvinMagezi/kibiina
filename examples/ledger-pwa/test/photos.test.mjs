@@ -7,7 +7,7 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
-import { letIn, startCircle, startEnv, syncNow } from "./helpers.mjs";
+import { letIn, openDetails, startCircle, startEnv, syncNow } from "./helpers.mjs";
 
 let env;
 before(async () => {
@@ -283,4 +283,38 @@ test("S55 for photographs: the store sees hex names, the word blobs and sizes, a
     assert.ok(!bytes.subarray(0, 3).equals(jfif.subarray(0, 3)), "no file starts like a picture");
   }
   await a.context.close();
+});
+
+// Getting the records back is not getting the data back: the pictures are read
+// from the shared place after a restore, so check their bytes on a blank browser.
+test("restore brings the pictures back to a blank browser, byte for byte", async () => {
+  const a = await env.device("photo-owner");
+  const words = await startCircle(a);
+  await ready(a);
+  // Passed as text, which the page's content security policy allows and eval does not.
+  const DIGEST = `window.digest = async (blob) => Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()))).join(",");`;
+  await a.page.evaluate(DIGEST);
+  const sent = await a.page.evaluate(async () => {
+    const k = window.__kibiina;
+    const ref = await k.addPhoto(await window.makeImage(31, 1200, 900, 6000), { kind: "ledger.old_record", caption: "keep me" });
+    return { pieces: ref.chunks.length, digest: await window.digest(await k.getPhoto(ref)) };
+  });
+  assert.ok(sent.pieces >= 2, `the picture has several pieces: ${sent.pieces}`);
+  await syncUntilSent(a);
+  await syncNow(a);
+  await a.context.close();
+
+  const blank = await env.device("photo-new-phone");
+  await openDetails(blank.page);
+  await blank.page.fill("#words", words.join(" "));
+  await blank.page.click("#restore");
+  await blank.page.waitForSelector("#add", { timeout: 60000 });
+  await blank.page.evaluate(DIGEST);
+  const got = await blank.page.evaluate(async () => {
+    const k = window.__kibiina;
+    const e = k.entries().find((x) => x.text.includes("keep me"));
+    return window.digest(await k.getPhoto(JSON.parse(e.text).photo));
+  });
+  assert.equal(got, sent.digest);
+  await blank.context.close();
 });
