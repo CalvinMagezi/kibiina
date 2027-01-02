@@ -79,4 +79,8 @@ impl BlindStore for Watched<'_> {
     fn place(&self) -> String {
         self.inner.place()
     }
+
+    fn there(&self) -> Result<bool, StoreError> {
+        self.inner.there()
+    }
 }

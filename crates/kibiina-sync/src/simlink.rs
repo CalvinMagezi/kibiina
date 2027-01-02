@@ -405,6 +405,10 @@ impl<S: BlindStore> SimLink<S> {
 }
 
 impl<S: BlindStore> BlindStore for SimLink<S> {
+    fn there(&self) -> Result<bool, StoreError> {
+        self.inner.there()
+    }
+
     fn put_if_absent(&self, name: &str, bytes: &[u8]) -> Result<bool, StoreError> {
         self.exchange((name.len() + bytes.len()) as u64, || {
             Ok((self.inner.put_if_absent(name, bytes)?, 0))
