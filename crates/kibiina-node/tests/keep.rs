@@ -642,3 +642,106 @@ fn a_file_another_program_holds_is_left_and_the_rest_is_done() {
     assert_eq!(b.keep_fetch(&dst, Some(&store)).unwrap().written, 1);
     assert_eq!(std::fs::read(dst.join("book.csv")).unwrap(), b"two two");
 }
+
+/// G-859. Pruning says what this folder deleted, and nothing else.
+#[test]
+fn prune_leaves_alone_what_this_folder_never_had() {
+    let t = Tmp::new("never-had");
+    let (mut a, mut b, folder) = pair(&t);
+    let store = kibiina_sync::DirBlindStore::new(folder.clone());
+    let (mine, theirs) = (t.path("mine"), t.path("theirs"));
+    put(&theirs, "theirs.txt", b"kept on a");
+    a.keep_folder(&theirs, false).unwrap();
+    sync_both(&mut a, &mut b, &folder);
+
+    // b has never fetched, and prunes a folder of its own.
+    put(&mine, "mine.txt", b"kept on b");
+    let r = b.keep_folder(&mine, true).unwrap();
+    assert_eq!((r.added, r.removed), (1, 0));
+    assert_eq!(r.never_here, ["theirs.txt"]);
+    sync_both(&mut a, &mut b, &folder);
+    let f = a.keep_fetch(&theirs, Some(&store)).unwrap();
+    assert_eq!(f.removed, 0);
+    assert!(theirs.join("theirs.txt").exists());
+
+    // Once b has fetched it, deleting it there is a removal again.
+    b.keep_fetch(&mine, Some(&store)).unwrap();
+    std::fs::remove_file(mine.join("theirs.txt")).unwrap();
+    let r = b.keep_folder(&mine, true).unwrap();
+    assert_eq!(r.removed, 1);
+    assert!(r.never_here.is_empty());
+}
+
+/// ADR-0074. Two folders in one circle do not mix, and one can be had alone.
+#[test]
+fn a_named_folder_travels_alone_and_prunes_only_itself() {
+    let t = Tmp::new("named");
+    let (mut a, mut b, folder) = pair(&t);
+    let store = kibiina_sync::DirBlindStore::new(folder.clone());
+    let (books, photos) = (t.path("books"), t.path("photos"));
+    put(&books, "notes.txt", b"the books");
+    put(&photos, "notes.txt", b"the photos");
+    put(&photos, "deep/cow.jpg", &big(70_000));
+    assert_eq!(
+        a.keep_folder_named(&books, "books", false).unwrap().added,
+        1
+    );
+    assert_eq!(
+        a.keep_folder_named(&photos, "photos", false).unwrap().added,
+        2
+    );
+    sync_both(&mut a, &mut b, &folder);
+
+    let free: [&dyn BlindStore; 1] = [&store];
+    let nearby = Roads {
+        free: &free,
+        paid: None,
+        room: None,
+    };
+    let dst = t.path("dst-b");
+    let f = b
+        .keep_fetch_named(&dst, "photos", &nearby, &mut |_| true)
+        .unwrap()
+        .unwrap();
+    assert_eq!((f.written, f.waiting.len()), (2, 0));
+    assert_eq!(std::fs::read(dst.join("notes.txt")).unwrap(), b"the photos");
+    assert_eq!(
+        std::fs::read(dst.join("deep/cow.jpg")).unwrap(),
+        big(70_000)
+    );
+    assert!(!dst.join("books").exists() && !dst.join("photos").exists());
+
+    // Keeping it again under the name changes nothing. A delete there is a
+    // delete under that name, and the other folder is not touched.
+    let r = b.keep_folder_named(&dst, "photos", true).unwrap();
+    assert_eq!((r.unchanged, r.removed), (2, 0));
+    assert!(r.never_here.is_empty(), "{:?}", r.never_here);
+    std::fs::remove_file(dst.join("notes.txt")).unwrap();
+    let r = b.keep_folder_named(&dst, "photos", true).unwrap();
+    assert_eq!(r.removed, 1);
+    sync_both(&mut a, &mut b, &folder);
+    let f = a
+        .keep_fetch_named(&photos, "photos", &nearby, &mut |_| true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(f.removed, 1);
+    assert!(!photos.join("notes.txt").exists());
+    let view = a.keep_view().unwrap();
+    assert!(view.latest["books/notes.txt"].is_there());
+
+    // Without a name it is the whole circle, as folders.
+    let all = t.path("all");
+    assert_eq!(b.keep_fetch(&all, Some(&store)).unwrap().written, 2);
+    assert!(all.join("books/notes.txt").exists());
+    assert!(all.join("photos/deep/cow.jpg").exists());
+
+    let wrong = a.keep_fetch_named(&all, "photo", &nearby, &mut |_| true);
+    let said = format!("{:?}", wrong.unwrap_err());
+    assert!(
+        said.contains("there are: books, photos"),
+        "a wrong name says what there is: {said}"
+    );
+    for bad in ["../up", "/abs", ".hidden", "a/"] {
+        assert!(a.keep_folder_named(&books, bad, false).is_err(), "{bad}");
+    }
+}

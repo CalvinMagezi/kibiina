@@ -85,12 +85,12 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ),
     (
         "keep",
-        "save the files of a folder in the circle: keep <folder> [--prune]",
+        "save the files of a folder in the circle: keep <folder> [--name N] [--prune] (a name keeps folders apart)",
         "",
     ),
     (
         "fetch",
-        "write the circle's files into a folder: fetch <folder> [--yes] [--ignore-space] (--yes skips the question before a large read from a hub)",
+        "write the circle's files into a folder: fetch <folder> [--name N] [--yes] [--ignore-space] (--name reads one named folder only, --yes skips the question before a large read from a hub)",
         "",
     ),
     (
@@ -245,6 +245,8 @@ struct Args {
     role: String,
     kinds: Vec<String>,
     prune: bool,
+    /// The name a kept folder goes under (ADR-0074).
+    name: Option<String>,
     days: Option<u64>,
     keep: Option<usize>,
     yes: bool,
@@ -287,6 +289,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         role: "writer".into(),
         kinds: Vec::new(),
         prune: false,
+        name: None,
         days: None,
         keep: None,
         yes: false,
@@ -334,6 +337,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--role" => a.role = value()?,
             "--kinds" => a.kinds = value()?.split(',').map(str::to_string).collect(),
             "--prune" => a.prune = true,
+            "--name" => a.name = Some(value()?),
             "--days" => {
                 a.days =
                     Some(value()?.parse().map_err(|_| {
@@ -1197,7 +1201,10 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
             println!("Run `kibiina sync` to send and fetch.");
         }
         "app" => app::run_circle(&mut p, &home, a)?,
-        "keep" => kept::keep(&mut p, Path::new(&need(0, "the folder to keep")?), a.prune)?,
+        "keep" => {
+            let root = need(0, "the folder to keep")?;
+            kept::keep(&mut p, Path::new(&root), a.name.as_deref(), a.prune)?;
+        }
         "tidy" => {
             let roads = hub::roads(&p, &home)?;
             if roads.is_empty() {
@@ -1232,7 +1239,8 @@ fn run(cmd: &str, a: &Args) -> Result<(), String> {
         "db" => db::run(&mut p, &home, a)?,
         "fetch" => {
             let root = need(0, "the folder to write into")?;
-            fetch::run(&p, &home, Path::new(&root), a.yes, a.ignore_space)?;
+            let name = a.name.as_deref();
+            fetch::run(&p, &home, Path::new(&root), name, a.yes, a.ignore_space)?;
         }
         "versions" => kept::versions(&p, a.positional.first().map(String::as_str))?,
         "bring-back" => {
